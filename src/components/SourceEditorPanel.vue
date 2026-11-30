@@ -220,7 +220,7 @@ const revealField = StateField.define<RevealFieldValue>({
       ranges = mapRevealRanges(ranges, tr);
       rangesChanged = true;
     }
-    if (rangesChanged || tr.selectionSet) {
+    if (rangesChanged || tr.selection) {
       return {
         ranges,
         deco: buildRevealDecorations(

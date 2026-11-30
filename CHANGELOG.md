@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 `0.2.x` tracks svg3dx draft 0.2. The last number is the patch.
 
+## [Unreleased]
+
+### Changed
+
+- Document optimize now calls svg3dx-core WASM (`optimizeXml`) instead of the local string-surgery implementation. Explicit-`form` exclusivity only (no reverse form inference).
+
 ## [0.2.1] - 2026-11-27
 
 Patch on the draft 0.2 line. Requires `svg3dx-viewer@^0.2.1`.

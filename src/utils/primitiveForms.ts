@@ -64,7 +64,11 @@ function attrNonEmpty(
   return false;
 }
 
-/** Infer `form` when the attribute is missing (document order / heuristics). */
+/**
+ * UI default when `form` is omitted (inspector / insert drafts).
+ * Official optimize does **not** reverse-infer or write `form` — only strips
+ * inactive sides when `form` is already explicit (svg3dx-core).
+ */
 export function inferPrimitiveForm(
   kind: string,
   attrs: Record<string, string> | null | undefined,

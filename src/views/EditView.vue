@@ -1626,7 +1626,9 @@ async function onDeleteStyleCategory(payload: {
 
 async function onOptimize(): Promise<void> {
   if (!file.value) return;
-  const { content, changed, stats } = optimizeSvg3dxContent(draftContent.value);
+  const { content, changed, stats } = await optimizeSvg3dxContent(
+    draftContent.value
+  );
   if (!changed) {
     MessagePlugin.info(t("app.optimizeNoChange"));
     return;

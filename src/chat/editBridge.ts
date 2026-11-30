@@ -95,6 +95,9 @@ export type StudioEditBridge = {
   updateNodes: (
     edits: { handle: string; updates: Record<string, string> }[]
   ) => Promise<StudioEditToolResult>;
+  validateDocument: () => StudioEditToolResult;
+  ensureNodeIds: () => Promise<StudioEditToolResult>;
+  editDocument: (ops: DocumentOp[]) => Promise<StudioEditToolResult>;
   capturePreview: (
     view: "current" | "front" | "side" | "top" | "iso"
   ) => Promise<StudioEditToolResult>;
