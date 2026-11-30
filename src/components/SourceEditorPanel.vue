@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { basicSetup } from "codemirror";
 import {
+  EditorSelection,
   EditorState,
   StateEffect,
   StateField,
@@ -135,29 +136,103 @@ let lastEmittedPath: string | null | undefined = undefined;
 
 const setRevealEffect = StateEffect.define<TextRange[] | null>();
 
-const revealField = StateField.define<DecorationSet>({
+type RevealFieldValue = {
+  ranges: TextRange[];
+  deco: DecorationSet;
+};
+
+/**
+ * CM draws `.cm-selectionBackground` under content; mark backgrounds sit on
+ * top and (with the same brand tint) hide partial selections. Carve the
+ * non-empty selection out of reveal marks so the selection layer shows.
+ */
+function subtractSelection(
+  range: TextRange,
+  selection: EditorSelection
+): TextRange[] {
+  let pieces: TextRange[] = [range];
+  for (const sel of selection.ranges) {
+    if (sel.empty) continue;
+    const from = Math.min(sel.from, sel.to);
+    const to = Math.max(sel.from, sel.to);
+    const next: TextRange[] = [];
+    for (const p of pieces) {
+      if (to <= p.start || from >= p.end) {
+        next.push(p);
+        continue;
+      }
+      if (from > p.start) next.push({ start: p.start, end: from });
+      if (to < p.end) next.push({ start: to, end: p.end });
+    }
+    pieces = next;
+  }
+  return pieces.filter((p) => p.end > p.start);
+}
+
+function buildRevealDecorations(
+  docLen: number,
+  ranges: TextRange[],
+  selection: EditorSelection
+): DecorationSet {
+  const marks = [];
+  for (const r of ranges) {
+    const start = Math.max(0, Math.min(r.start, docLen));
+    const end = Math.max(0, Math.min(r.end, docLen));
+    if (end <= start) continue;
+    for (const piece of subtractSelection({ start, end }, selection)) {
+      marks.push(
+        Decoration.mark({ class: "cm-svg3dx-reveal" }).range(
+          piece.start,
+          piece.end
+        )
+      );
+    }
+  }
+  return marks.length ? Decoration.set(marks, true) : Decoration.none;
+}
+
+function mapRevealRanges(
+  ranges: TextRange[],
+  tr: Transaction
+): TextRange[] {
+  return ranges
+    .map((r) => ({
+      start: tr.changes.mapPos(r.start, 1),
+      end: tr.changes.mapPos(r.end, -1),
+    }))
+    .filter((r) => r.end > r.start);
+}
+
+const revealField = StateField.define<RevealFieldValue>({
   create() {
-    return Decoration.none;
+    return { ranges: [], deco: Decoration.none };
   },
-  update(deco, tr) {
+  update(value, tr) {
+    let ranges = value.ranges;
+    let rangesChanged = false;
     for (const e of tr.effects) {
       if (e.is(setRevealEffect)) {
-        if (!e.value?.length) return Decoration.none;
-        const marks = [];
-        for (const r of e.value) {
-          if (r.start < 0 || r.end <= r.start || r.end > tr.state.doc.length) {
-            continue;
-          }
-          marks.push(
-            Decoration.mark({ class: "cm-svg3dx-reveal" }).range(r.start, r.end)
-          );
-        }
-        return marks.length ? Decoration.set(marks, true) : Decoration.none;
+        ranges = e.value ?? [];
+        rangesChanged = true;
       }
     }
-    return deco.map(tr.changes);
+    if (!rangesChanged && tr.docChanged) {
+      ranges = mapRevealRanges(ranges, tr);
+      rangesChanged = true;
+    }
+    if (rangesChanged || tr.selectionSet) {
+      return {
+        ranges,
+        deco: buildRevealDecorations(
+          tr.state.doc.length,
+          ranges,
+          tr.state.selection
+        ),
+      };
+    }
+    return value;
   },
-  provide: (f) => EditorView.decorations.from(f),
+  provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
 
 /** Chrome colors follow TDesign tokens so light/dark match the rest of Studio. */
