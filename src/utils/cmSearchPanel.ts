@@ -51,7 +51,7 @@ function iconBtn(
   opts: {
     name: string;
     title: string;
-    label: string;
+    label: string | Node;
     pressed?: boolean;
     className?: string;
     onClick: () => void;
@@ -76,6 +76,35 @@ function iconBtn(
   });
   if (opts.pressed) btn.classList.add("is-active");
   return btn;
+}
+
+function strokeIcon(innerHtml: string): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "15");
+  svg.setAttribute("height", "15");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = innerHtml;
+  return svg;
+}
+
+/** Lucide `replace` — find arrow + replace box. */
+function replaceIcon(): SVGSVGElement {
+  return strokeIcon(
+    '<path d="M14 4a1 1 0 0 1 1-1"/><path d="M15 10a1 1 0 0 1-1-1"/><path d="M21 4a1 1 0 0 0-1-1"/><path d="M21 9a1 1 0 0 1-1 1"/><path d="m3 7 3 3 3-3"/><path d="M6 10V5a2 2 0 0 1 2-2h2"/><rect x="3" y="14" width="7" height="7" rx="1"/>'
+  );
+}
+
+/** Lucide `replace-all` — find arrow + two replace boxes. */
+function replaceAllIcon(): SVGSVGElement {
+  return strokeIcon(
+    '<path d="M14 14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1"/><path d="M14 4a1 1 0 0 1 1-1"/><path d="M15 10a1 1 0 0 1-1-1"/><path d="M19 14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1"/><path d="M21 4a1 1 0 0 0-1-1"/><path d="M21 9a1 1 0 0 1-1 1"/><path d="m3 7 3 3 3-3"/><path d="M6 10V5a2 2 0 0 1 2-2h2"/><rect x="3" y="14" width="7" height="7" rx="1"/>'
+  );
 }
 
 class VsCodeSearchPanel implements Panel {
@@ -171,17 +200,16 @@ class VsCodeSearchPanel implements Panel {
       ]),
     ]);
 
-    const findRow = el("div", { class: "cm-search-row" }, [
-      findWrap,
+    const nav = el("div", { class: "cm-search-nav" }, [
       iconBtn({
         name: "prev",
-        title: phrase(view, "previous"),
+        title: `${phrase(view, "previous")} (Shift+F3)`,
         label: "↑",
         onClick: () => findPrevious(view),
       }),
       iconBtn({
         name: "next",
-        title: phrase(view, "next"),
+        title: `${phrase(view, "next")} (F3)`,
         label: "↓",
         onClick: () => findNext(view),
       }),
@@ -194,28 +222,33 @@ class VsCodeSearchPanel implements Panel {
       }),
     ]);
 
+    const findRow = el("div", { class: "cm-search-row cm-search-row--find" }, [
+      findWrap,
+      nav,
+    ]);
+
     const children: Node[] = [findRow];
     if (!view.state.readOnly) {
       const replaceWrap = el("div", { class: "cm-search-input-wrap" }, [
         this.replaceField,
       ]);
       children.push(
-        el("div", { class: "cm-search-row" }, [
+        el("div", { class: "cm-search-row cm-search-row--replace" }, [
           replaceWrap,
-          iconBtn({
-            name: "replace",
-            title: phrase(view, "replace"),
-            label: phrase(view, "replace"),
-            className: "cm-search-text-btn",
-            onClick: () => replaceNext(view),
-          }),
-          iconBtn({
-            name: "replaceAll",
-            title: phrase(view, "replace all"),
-            label: phrase(view, "replace all"),
-            className: "cm-search-text-btn",
-            onClick: () => replaceAll(view),
-          }),
+          el("div", { class: "cm-search-nav" }, [
+            iconBtn({
+              name: "replace",
+              title: `${phrase(view, "replace")} (Alt+R)`,
+              label: replaceIcon(),
+              onClick: () => replaceNext(view),
+            }),
+            iconBtn({
+              name: "replaceAll",
+              title: `${phrase(view, "replace all")} (Alt+A)`,
+              label: replaceAllIcon(),
+              onClick: () => replaceAll(view),
+            }),
+          ]),
         ])
       );
     }
@@ -252,7 +285,7 @@ class VsCodeSearchPanel implements Panel {
       e.preventDefault();
       return;
     }
-    // VS Code–like option toggles while focus is in the panel.
+    // Option toggles (Alt+R / Alt+A are reserved for replace / replace-all).
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
       const k = e.key.toLowerCase();
       if (k === "c") {
@@ -263,11 +296,6 @@ class VsCodeSearchPanel implements Panel {
       if (k === "w") {
         e.preventDefault();
         this.wordBtn.click();
-        return;
-      }
-      if (k === "r") {
-        e.preventDefault();
-        this.reBtn.click();
         return;
       }
     }

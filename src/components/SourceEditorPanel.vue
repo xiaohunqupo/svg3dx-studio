@@ -4,6 +4,7 @@ import { basicSetup } from "codemirror";
 import {
   EditorSelection,
   EditorState,
+  Prec,
   StateEffect,
   StateField,
   Transaction,
@@ -19,10 +20,15 @@ import { indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { xml } from "@codemirror/lang-xml";
 import {
   closeSearchPanel,
+  findNext,
+  findPrevious,
   openSearchPanel,
+  replaceAll,
+  replaceNext,
   search,
   searchPanelOpen,
 } from "@codemirror/search";
+import type { Command } from "@codemirror/view";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import {
   MoreIcon,
@@ -365,9 +371,19 @@ function chromeTheme(dark: boolean) {
       },
       ".cm-panel.cm-search .cm-search-row": {
         display: "flex",
+        flexWrap: "nowrap",
         alignItems: "center",
         gap: "4px",
         minWidth: 0,
+      },
+      ".cm-panel.cm-search .cm-search-row--find": {
+        width: "100%",
+      },
+      ".cm-panel.cm-search .cm-search-nav": {
+        display: "flex",
+        flexShrink: 0,
+        alignItems: "center",
+        gap: "2px",
       },
       ".cm-panel.cm-search .cm-search-input-wrap": {
         position: "relative",
@@ -458,28 +474,23 @@ function chromeTheme(dark: boolean) {
         lineHeight: 1,
         cursor: "pointer",
       },
+      /* Override CM baseTheme absolute close — keep it in the ↑↓× nav row. */
+      ".cm-panel.cm-search.cm-search--vscode [name=close]": {
+        position: "static",
+        top: "auto",
+        right: "auto",
+        width: "24px",
+        height: "24px",
+        fontSize: "16px",
+        lineHeight: 1,
+      },
       ".cm-panel.cm-search .cm-search-icon-btn:hover": {
         background: "var(--td-bg-color-container-hover)",
         color: "var(--td-text-color-primary)",
       },
-      ".cm-panel.cm-search .cm-search-text-btn": {
+      ".cm-panel.cm-search .cm-search-icon-btn svg": {
+        display: "block",
         flexShrink: 0,
-        height: "24px",
-        margin: 0,
-        padding: "0 8px",
-        border: "1px solid var(--td-component-border)",
-        borderRadius: "var(--td-radius-default, 3px)",
-        background: "var(--td-bg-color-component)",
-        color: "var(--td-text-color-primary)",
-        fontSize: "12px",
-        fontFamily: "inherit",
-        lineHeight: "22px",
-        whiteSpace: "nowrap",
-        cursor: "pointer",
-      },
-      ".cm-panel.cm-search .cm-search-text-btn:hover": {
-        borderColor: "var(--td-brand-color)",
-        color: "var(--td-brand-color)",
       },
       ".cm-searchMatch": {
         backgroundColor:
@@ -538,12 +549,74 @@ function schedulePathEmit(doc: string, offset: number): void {
   }, 80);
 }
 
+/** Run `cmd` only when the find/replace panel is visible; otherwise consume the key. */
+function whenSearchPanelOpen(cmd: Command): Command {
+  return (view) => {
+    if (!searchPanelOpen(view.state)) return true;
+    return cmd(view);
+  };
+}
+
+function searchPanelOnlyKeymap() {
+  return [
+    {
+      key: "Mod-f",
+      run: openSearchPanel,
+      scope: "editor search-panel",
+      preventDefault: true,
+      stopPropagation: true,
+    },
+    {
+      key: "F3",
+      run: whenSearchPanelOpen(findNext),
+      shift: whenSearchPanelOpen(findPrevious),
+      scope: "editor search-panel",
+      preventDefault: true,
+    },
+    {
+      key: "Alt-r",
+      run: whenSearchPanelOpen(replaceNext),
+      scope: "editor search-panel",
+      preventDefault: true,
+    },
+    {
+      key: "Alt-a",
+      run: whenSearchPanelOpen(replaceAll),
+      scope: "editor search-panel",
+      preventDefault: true,
+    },
+  ];
+}
+
+/** Beat the browser find dialog: capture Ctrl/Cmd+F on the editor DOM. */
+function onEditorFindKeydown(e: KeyboardEvent): void {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  if (e.key.toLowerCase() !== "f") return;
+  if (!view) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openSearchPanel(view);
+}
+
 function buildExtensions(scheme: "light" | "dark") {
   return [
     // Undo/redo, find/replace, fold, brackets, multi-cursor, etc.
     basicSetup,
     search({ top: true, createPanel: createVsCodeSearchPanel }),
     EditorState.phrases.of(searchPhrases()),
+    // Find/replace shortcuts (F3 / Alt+R / Alt+A gated; Mod-f always opens).
+    Prec.highest(keymap.of(searchPanelOnlyKeymap())),
+    // Also intercept via CM handler (backup for keymap timing).
+    EditorView.domEventHandlers({
+      keydown(event, v) {
+        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+          return false;
+        }
+        if (event.key.toLowerCase() !== "f") return false;
+        openSearchPanel(v);
+        return true;
+      },
+    }),
     // Tab indent is opt-in (basicSetup intentionally omits it).
     keymap.of([indentWithTab]),
     indentUnit.of("  "),
@@ -574,7 +647,10 @@ function createEditor(): void {
   const parent = hostEl.value;
   if (!parent) return;
   const reopenSearch = view != null && searchPanelOpen(view.state);
-  view?.destroy();
+  if (view) {
+    view.dom.removeEventListener("keydown", onEditorFindKeydown, true);
+    view.destroy();
+  }
   lastEmittedPath = undefined;
   view = new EditorView({
     parent,
@@ -583,6 +659,8 @@ function createEditor(): void {
       extensions: buildExtensions(colorScheme.value),
     }),
   });
+  // Capture phase so Ctrl+F never reaches the browser find UI.
+  view.dom.addEventListener("keydown", onEditorFindKeydown, true);
   if (reopenSearch) openSearchPanel(view);
 }
 
@@ -763,7 +841,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearEmitTimer();
   clearPathTimer();
-  view?.destroy();
+  if (view) {
+    view.dom.removeEventListener("keydown", onEditorFindKeydown, true);
+    view.destroy();
+  }
   view = null;
 });
 
