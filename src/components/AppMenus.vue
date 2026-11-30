@@ -43,7 +43,6 @@ const emit = defineEmits<{
   back: [];
   undo: [];
   redo: [];
-  format: [];
   optimize: [];
   "toggle-model": [];
   "toggle-source": [];
@@ -63,8 +62,7 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
     if (props.canUndo) emit("undo");
   } else if (key === "redo") {
     if (props.canRedo) emit("redo");
-  } else if (key === "format") emit("format");
-  else if (key === "optimize") emit("optimize");
+  } else if (key === "optimize") emit("optimize");
   else if (key === "view-model") emit("toggle-model");
   else if (key === "view-source") emit("toggle-source");
   else if (key === "view-anim-tools") emit("toggle-anim-tools");
@@ -112,10 +110,6 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
         {{ t("app.redo") }}
       </t-menu-item>
       <li class="app-menu-divider" role="separator" />
-      <t-menu-item value="format">
-        <template #icon><CodeIcon /></template>
-        {{ t("app.formatCode") }}
-      </t-menu-item>
       <t-menu-item value="optimize">
         <template #icon><FilterClearIcon /></template>
         {{ t("app.optimize") }}

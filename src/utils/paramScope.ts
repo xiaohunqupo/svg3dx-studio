@@ -1,6 +1,7 @@
 /**
  * Collect CSS custom-property sources visible to a geometry node,
  * grouped by style origin, with cascade override marking.
+ * Also appends loop-injected auto params when the node is under a loop.
  */
 
 import {
@@ -8,8 +9,17 @@ import {
   extractRootProps,
   normalizePropName,
 } from "@/utils/styleClasses";
-import { findOpenTagAtPath, parseTreePath } from "@/utils/nodeXmlEdit";
+import {
+  findOpenTagAtPath,
+  nodeKindAtPath,
+  parseTreePath,
+} from "@/utils/nodeXmlEdit";
 import { bareParamName } from "@/utils/exprAttr";
+
+export type LoopKind = "loop-range" | "loop-points";
+
+/** Stable group id for loop-injected params in the expression picker. */
+export const AUTO_LOOP_PARAM_GROUP_ID = "auto:loop";
 
 export type ParamListItem = {
   /** Display / bare name without `--`. */
@@ -61,6 +71,44 @@ export function ancestorPathsInclusive(path: string): string[] {
     );
   }
   return out;
+}
+
+/**
+ * Nearest `loop-range` / `loop-points` ancestor of `path` (excludes self).
+ * Loop locals are injected for descendants during eval, not for the loop
+ * element’s own attributes.
+ */
+export function nearestLoopAncestor(
+  content: string,
+  path: string
+): { kind: LoopKind; path: string } | null {
+  const chain = ancestorPathsInclusive(path);
+  for (const p of chain.slice(1)) {
+    const kind = nodeKindAtPath(content, p)?.kind;
+    if (kind === "loop-range" || kind === "loop-points") {
+      return { kind, path: p };
+    }
+  }
+  return null;
+}
+
+function loopAutoParamItems(kind: LoopKind): ParamListItem[] {
+  const item = (bare: string, value: string): ParamListItem => ({
+    bare,
+    dashed: `--${bare}`,
+    value,
+    overridden: false,
+  });
+  if (kind === "loop-points") {
+    return [
+      item("loop-index", "0"),
+      item("loop-value", "0 0 0"),
+      item("loop-value-x", "0"),
+      item("loop-value-y", "0"),
+      item("loop-value-z", "0"),
+    ];
+  }
+  return [item("loop-index", "0"), item("loop-value", "0")];
 }
 
 type RawGroup = {
@@ -138,7 +186,20 @@ export function collectParamSourceGroups(
   }
 
   // Outer → inner order; drop empty groups.
-  return marked.filter((g) => g.items.length > 0);
+  const groups = marked.filter((g) => g.items.length > 0);
+
+  // Loop-injected locals (only for nodes under a loop ancestor).
+  const loop = nearestLoopAncestor(content, path);
+  if (loop) {
+    groups.push({
+      id: AUTO_LOOP_PARAM_GROUP_ID,
+      // Translated in the picker UI (`app.exprAutoParams`).
+      label: "auto",
+      items: loopAutoParamItems(loop.kind),
+    });
+  }
+
+  return groups;
 }
 
 /** Bare names that are selectable (not overridden). */

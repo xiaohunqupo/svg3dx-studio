@@ -87,5 +87,8 @@
     "vue-tsc": "^2.1.10",
     "wrangler": "^4.169.0"
   },
+  "overrides": {
+    "three-mesh-bvh": "0.9.18"
+  },
   "license": "MIT OR MulanPSL-2.0"
 }

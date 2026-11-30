@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Boolean preview no longer swiss-cheeses: pin transitive `three-mesh-bvh` to `0.9.18` (0.10+ breaks `three-bvh-csg@0.0.16` indirect BVH); keep `svg3dx-viewer` / CSG peers out of Vite `optimizeDeps` so the pin is not frozen into a stale prebundle
 - Inspector condition preview uses absolute tolerance `1e-9` for `=` / `<>` (and treats `NaN` comparisons as false), matching draft §2.6 / core
 - Bare angle-unit literals such as `90deg` are stored as `calc(90deg)` so geometry attributes stay valid numeric expressions
 - Vector / TRS previews no longer split spaced operators inside a component (`R * cos(...)` → `80 ? ?`); components with spaces are wrapped so token splits stay intact

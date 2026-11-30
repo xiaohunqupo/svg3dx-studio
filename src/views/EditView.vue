@@ -59,12 +59,7 @@ import {
   setRootRuleProps,
 } from "@/utils/styleClasses";
 import { rewriteMaterialIdRefs } from "@/utils/documentMaterials";
-import {
-  formatXml,
-  persistSourceFormatMode,
-  readSourceFormatMode,
-  type FormatXmlMode,
-} from "@/utils/formatXml";
+import { formatXml, type FormatXmlMode } from "@/utils/formatXml";
 import {
   applyAttrsAtPath,
   insertXmlAtPath,
@@ -369,29 +364,22 @@ const sourcePanel = ref<{
   measureEditorPrintWidth: () => number;
   focus: () => void;
 } | null>(null);
-/** Active source format style (pretty | compact). */
-const sourceFormatMode = ref<FormatXmlMode>(readSourceFormatMode());
 /** True while applying a caret→tree selection (skip source re-reveal scroll). */
 let syncingFromSource = false;
 
-function onSourceFormatModeChange(mode: FormatXmlMode): void {
-  sourceFormatMode.value = mode;
-  persistSourceFormatMode(mode);
-}
-
-/** Reformat XML using the active source format mode (for inspector edits). */
-async function formatDraftContent(content: string): Promise<string> {
+/** Explicit format only (menu / toolbar click) — never auto-run on edits. */
+async function formatSourceContent(
+  content: string,
+  mode: FormatXmlMode = "pretty"
+): Promise<string> {
   if (sourcePanel.value) {
-    return sourcePanel.value.applyFormat(content, sourceFormatMode.value);
+    return sourcePanel.value.applyFormat(content, mode);
   }
   const printWidth =
-    sourceFormatMode.value === "pretty"
+    mode === "pretty"
       ? Math.max(40, Math.floor((sourceWidth.value - 48) / 8))
       : undefined;
-  const result = await formatXml(content, {
-    mode: sourceFormatMode.value,
-    printWidth,
-  });
+  const result = await formatXml(content, { mode, printWidth });
   return result.ok ? result.content : content;
 }
 
@@ -656,7 +644,7 @@ async function commitAiContent(
   syncPath?: string
 ): Promise<StudioEditToolResult> {
   if (!file.value) return editFail("no active file");
-  const formatted = await formatDraftContent(normalizeXmlNewlines(next));
+  const formatted = normalizeXmlNewlines(next);
   if (formatted === draftContent.value) return editOk(message, data);
   draftContent.value = formatted;
   await store.updateContent(file.value.id, formatted, true);
@@ -1318,14 +1306,10 @@ async function onRedo(options: { focusSource?: boolean } = {}): Promise<void> {
 
 async function onFormatMenu(): Promise<void> {
   if (!file.value) return;
-  const formatted = await formatDraftContent(draftContent.value);
-  if (formatted === draftContent.value) {
-    MessagePlugin.info(t("app.formatCodeNoChange"));
-    return;
-  }
+  const formatted = await formatSourceContent(draftContent.value, "pretty");
+  if (formatted === draftContent.value) return;
   draftContent.value = formatted;
   await store.updateContent(file.value.id, formatted, true);
-  MessagePlugin.success(t("app.formatCodeDone"));
 }
 
 function onEditKeydown(e: KeyboardEvent): void {
@@ -1437,7 +1421,7 @@ async function onAddRootAnimate(): Promise<void> {
 async function onAddStyleCategory(): Promise<void> {
   if (!file.value) return;
   const { content, name } = insertEmptyStyleCategory(draftContent.value);
-  const next = await formatDraftContent(content);
+  const next = normalizeXmlNewlines(content);
   draftContent.value = next;
   await store.updateContent(file.value.id, next, true);
   await nextTick();
@@ -1612,7 +1596,7 @@ async function onDeleteStyleCategory(payload: {
 
   let next = removeStyleCategory(draftContent.value, name);
   if (next === draftContent.value) return;
-  next = await formatDraftContent(next);
+  next = normalizeXmlNewlines(next);
   draftContent.value = next;
   if (selected.value?.kind === "style" && selected.value.path === payload.path) {
     selected.value = null;
@@ -1727,7 +1711,7 @@ async function onSectionProfileConfirm(childrenXml: string): Promise<void> {
     MessagePlugin.warning(t("app.shapeEditorSaveFailed"));
     return;
   }
-  const formatted = await formatDraftContent(next);
+  const formatted = normalizeXmlNewlines(next);
   draftContent.value = formatted;
   await store.updateContent(file.value.id, formatted, true);
   await nextTick();
@@ -1831,7 +1815,7 @@ async function onStyleParamsChange(propsMap: Record<string, string>): Promise<vo
     selected.value = { ...sel, props: propsMap };
     return;
   }
-  next = await formatDraftContent(next);
+  next = normalizeXmlNewlines(next);
   draftContent.value = next;
   selected.value = { ...sel, props: propsMap };
   await store.updateContent(file.value.id, next, true);
@@ -1856,7 +1840,7 @@ async function onStyleCategoryRename(payload: {
     MessagePlugin.warning(t("app.styleCategoryDuplicate"));
     return;
   }
-  next = await formatDraftContent(next);
+  next = normalizeXmlNewlines(next);
   const newPath = `style:.${to}`;
   draftContent.value = next;
   selected.value = {
@@ -1893,7 +1877,7 @@ async function onNodeAttrsChange(payload: {
     if (newId !== oldId) {
       next = rewriteMaterialIdRefs(next, oldId, newId);
     }
-    next = await formatDraftContent(next);
+    next = normalizeXmlNewlines(next);
     const newPath = `material:${newId}`;
     selected.value = {
       kind: "material",
@@ -1928,7 +1912,7 @@ async function onNodeAttrsChange(payload: {
   if (sel?.kind === "model" && payload.path.startsWith("model:")) {
     const oldId = payload.path.slice("model:".length).split(".")[0]!;
     const newId = (payload.updates.id ?? oldId).trim() || oldId;
-    next = await formatDraftContent(next);
+    next = normalizeXmlNewlines(next);
     const newPath = `model:${newId}`;
     selected.value = {
       kind: "model",
@@ -1951,7 +1935,7 @@ async function onNodeAttrsChange(payload: {
     return;
   }
 
-  next = await formatDraftContent(next);
+  next = normalizeXmlNewlines(next);
   draftContent.value = next;
   await store.updateContent(file.value.id, next, true);
   await nextTick();
@@ -2098,7 +2082,6 @@ onBeforeUnmount(() => {
         @back="goBrowse"
         @undo="() => onUndo({ focusSource: true })"
         @redo="() => onRedo({ focusSource: true })"
-        @format="onFormatMenu"
         @optimize="onOptimize"
         @toggle-model="setShowModel(!showModel)"
         @toggle-source="setShowSource(!showSource)"
@@ -2210,11 +2193,9 @@ onBeforeUnmount(() => {
               class="source"
               :heading="t('app.sourceCode')"
               :model-value="draftContent"
-              :format-mode="sourceFormatMode"
               :dock="sourceDock"
               :loading="contentLoading"
               @update:model-value="onSourceContent"
-              @update:format-mode="onSourceFormatModeChange"
               @update:dock="setSourceDock"
               @cursor-path="onSourceCursorPath"
               @hide="setShowSource(false)"

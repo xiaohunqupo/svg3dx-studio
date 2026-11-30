@@ -157,7 +157,10 @@ export default defineConfig(({ command }) => ({
   },
   build: { target: "esnext" },
   optimizeDeps: {
-    exclude: ["svg3dx-ffi-wasm"],
+    // Keep viewer + CSG peers out of the dep optimizer so npm `overrides` on
+    // `three-mesh-bvh` (pin 0.9.18 for three-bvh-csg) take effect without a
+    // stale prebundle that swiss-cheeses boolean results.
+    exclude: ["svg3dx-ffi-wasm", "svg3dx-viewer", "three-bvh-csg", "three-mesh-bvh"],
     ...(command === "serve"
       ? { esbuildOptions: { plugins: [viewHelperEsbuildPlugin()] } }
       : {}),

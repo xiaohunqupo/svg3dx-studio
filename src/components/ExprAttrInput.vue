@@ -6,15 +6,36 @@ import {
   colorizeExprDisplay,
   expandExprInput,
   findParamTokens,
+  identSpanAtCaret,
   insertParamAtCaret,
+  insertTextAtCaret,
   paramTokenAtCaret,
   replaceParamToken,
+  replaceRangeWithText,
   replaceSelectionWithParam,
   simplifyExprDisplay,
 } from "@/utils/exprAttr";
 import { blankIfEqualsDefault } from "@/utils/attrDefault";
 import { previewExprResult } from "@/utils/exprEval";
-import type { ParamSourceGroup } from "@/utils/paramScope";
+import {
+  EXPR_CONSTANT_ITEMS,
+  EXPR_FUNCTION_ITEMS,
+} from "@/utils/exprKeywords";
+import {
+  AUTO_LOOP_PARAM_GROUP_ID,
+  type ParamListItem,
+  type ParamSourceGroup,
+} from "@/utils/paramScope";
+
+type PickerInsertKind = "param" | "constant" | "function";
+
+type PickerItem = ParamListItem & { insert: PickerInsertKind };
+
+type PickerGroup = {
+  id: string;
+  label: string;
+  items: PickerItem[];
+};
 
 const props = withDefaults(
   defineProps<{
@@ -105,6 +126,39 @@ const showPicker = computed(
   () => focused.value && !props.readonly && !props.disabled
 );
 
+/** Param groups + builtin constants / functions for the suggestion menu. */
+const pickerGroups = computed((): PickerGroup[] => {
+  const groups: PickerGroup[] = props.paramGroups.map((g) => ({
+    id: g.id,
+    label:
+      g.id === AUTO_LOOP_PARAM_GROUP_ID ? t("app.exprAutoParams") : g.label,
+    items: g.items.map((item) => ({ ...item, insert: "param" as const })),
+  }));
+  groups.push({
+    id: "builtin:constants",
+    label: t("app.exprConstants"),
+    items: EXPR_CONSTANT_ITEMS.map((item) => ({
+      bare: item.bare,
+      dashed: item.bare,
+      value: item.hint,
+      overridden: false,
+      insert: "constant" as const,
+    })),
+  });
+  groups.push({
+    id: "builtin:functions",
+    label: t("app.exprFunctions"),
+    items: EXPR_FUNCTION_ITEMS.map((item) => ({
+      bare: item.bare,
+      dashed: item.bare,
+      value: item.hint,
+      overridden: false,
+      insert: "function" as const,
+    })),
+  });
+  return groups;
+});
+
 watch(
   () => props.modelValue,
   (v) => {
@@ -138,12 +192,24 @@ function syncCaretFromInput(): void {
   selEnd.value = end;
   const text = editText.value;
   if (start !== end) {
-    // Selection: mark active only when the range sits on one param token.
+    // Selection: mark active only when the range sits on one param/ident token.
     const tokens = findParamTokens(text);
     const hit = tokens.find((t) => start >= t.start && end <= t.end);
-    activeBare.value = hit?.bare ?? null;
+    if (hit) {
+      activeBare.value = hit.bare;
+      return;
+    }
+    const ident = identSpanAtCaret(text, start);
+    activeBare.value =
+      ident && end <= ident.end ? ident.raw.toLowerCase() : null;
   } else {
-    activeBare.value = paramTokenAtCaret(text, start)?.bare ?? null;
+    const param = paramTokenAtCaret(text, start);
+    if (param) {
+      activeBare.value = param.bare;
+      return;
+    }
+    const ident = identSpanAtCaret(text, start);
+    activeBare.value = ident ? ident.raw.toLowerCase() : null;
   }
 }
 
@@ -191,18 +257,28 @@ function updateMenuPosition(): void {
   const el = fieldEl.value;
   if (!el) return;
   const r = el.getBoundingClientRect();
-  const maxH = 200;
-  const spaceBelow = window.innerHeight - r.bottom - 8;
-  const openUp = spaceBelow < 120 && r.top > spaceBelow;
+  const gap = 4;
+  const pad = 8;
+  const preferred = 320;
+  const spaceBelow = window.innerHeight - r.bottom - gap - pad;
+  const spaceAbove = r.top - gap - pad;
+  // Prefer down only when it can fit the preferred height; otherwise open to the side with more room.
+  const openUp = spaceBelow < preferred && spaceAbove > spaceBelow;
+  const available = Math.max(80, openUp ? spaceAbove : spaceBelow);
+  const maxH = Math.min(preferred, available);
+  const width = Math.round(r.width);
+  let left = Math.round(r.left);
+  left = Math.min(left, window.innerWidth - width - pad);
+  left = Math.max(pad, left);
   menuStyle.value = {
     position: "fixed",
-    left: `${Math.round(r.left)}px`,
-    width: `${Math.round(r.width)}px`,
+    left: `${left}px`,
+    width: `${width}px`,
     maxHeight: `${maxH}px`,
     zIndex: "4000",
     ...(openUp
-      ? { bottom: `${Math.round(window.innerHeight - r.top + 4)}px`, top: "auto" }
-      : { top: `${Math.round(r.bottom + 4)}px`, bottom: "auto" }),
+      ? { bottom: `${Math.round(window.innerHeight - r.top + gap)}px`, top: "auto" }
+      : { top: `${Math.round(r.bottom + gap)}px`, bottom: "auto" }),
   };
 }
 
@@ -295,6 +371,61 @@ function applyEdit(next: string, nextCaret: number): void {
   });
 }
 
+function pickConstant(bare: string): void {
+  const text = editText.value;
+  const el = inputEl.value;
+  const start = el?.selectionStart ?? caret.value;
+  const end = el?.selectionEnd ?? selEnd.value;
+  if (start !== end) {
+    const r = replaceRangeWithText(text, start, end, bare);
+    applyEdit(r.text, r.caret);
+    return;
+  }
+  const ident = identSpanAtCaret(text, start);
+  if (ident) {
+    const r = replaceRangeWithText(text, ident.start, ident.end, bare);
+    applyEdit(r.text, r.caret);
+    return;
+  }
+  const r = insertTextAtCaret(text, start, bare);
+  applyEdit(r.text, r.caret);
+}
+
+function pickFunction(bare: string): void {
+  const text = editText.value;
+  const el = inputEl.value;
+  const start = el?.selectionStart ?? caret.value;
+  const end = el?.selectionEnd ?? selEnd.value;
+  if (start !== end) {
+    const piece = `${bare}()`;
+    const r = replaceRangeWithText(text, start, end, piece, bare.length + 1);
+    applyEdit(r.text, r.caret);
+    return;
+  }
+  const ident = identSpanAtCaret(text, start);
+  if (ident) {
+    // Rename existing call (`sin(x)` → `cos(x)`); otherwise replace with `name()`.
+    if (text[ident.end] === "(") {
+      const r = replaceRangeWithText(text, ident.start, ident.end, bare);
+      applyEdit(r.text, ident.start + bare.length);
+      return;
+    }
+    const piece = `${bare}()`;
+    const r = replaceRangeWithText(
+      text,
+      ident.start,
+      ident.end,
+      piece,
+      bare.length + 1
+    );
+    applyEdit(r.text, r.caret);
+    return;
+  }
+  const piece = `${bare}()`;
+  const r = insertTextAtCaret(text, start, piece, bare.length + 1);
+  applyEdit(r.text, r.caret);
+}
+
 function pickParam(bare: string, overridden: boolean): void {
   if (overridden) return;
   const text = editText.value;
@@ -323,6 +454,18 @@ function pickParam(bare: string, overridden: boolean): void {
     applyEdit(next, nextCaret);
     return;
   }
+  // 2b) Caret on a builtin ident → replace with a param (var() when needed).
+  const ident = identSpanAtCaret(text, start);
+  if (ident) {
+    const rebuilt = replaceSelectionWithParam(
+      text,
+      ident.start,
+      ident.end,
+      bare
+    );
+    applyEdit(rebuilt.text, rebuilt.caret);
+    return;
+  }
   // 3) Otherwise insert at caret.
   const { text: next, caret: nextCaret } = insertParamAtCaret(
     text,
@@ -330,6 +473,19 @@ function pickParam(bare: string, overridden: boolean): void {
     bare
   );
   applyEdit(next, nextCaret);
+}
+
+function pickItem(item: PickerItem): void {
+  if (item.overridden) return;
+  if (item.insert === "constant") {
+    pickConstant(item.bare);
+    return;
+  }
+  if (item.insert === "function") {
+    pickFunction(item.bare);
+    return;
+  }
+  pickParam(item.bare, item.overridden);
 }
 
 function onPickerMouseDown(e: MouseEvent): void {
@@ -411,11 +567,8 @@ onBeforeUnmount(() => {
         :style="menuStyle"
         @mousedown="onPickerMouseDown"
       >
-        <div v-if="!paramGroups.length" class="picker-empty">
-          {{ t("app.noParamsAvailable") }}
-        </div>
         <div
-          v-for="group in paramGroups"
+          v-for="group in pickerGroups"
           :key="group.id"
           class="picker-group"
         >
@@ -428,17 +581,18 @@ onBeforeUnmount(() => {
             :class="{
               overridden: item.overridden,
               current: !item.overridden && activeBare === item.bare,
+              'is-constant': item.insert === 'constant',
+              'is-function': item.insert === 'function',
             }"
             :disabled="item.overridden"
-            @mousedown.prevent="pickParam(item.bare, item.overridden)"
+            @mousedown.prevent="pickItem(item)"
           >
-            <span class="picker-check-slot" aria-hidden="true">
-              <CheckIcon
-                v-if="!item.overridden && activeBare === item.bare"
-                class="picker-check"
-              />
-            </span>
             <span class="picker-name">{{ item.bare }}</span>
+            <CheckIcon
+              v-if="!item.overridden && activeBare === item.bare"
+              class="picker-check"
+              aria-hidden="true"
+            />
             <span class="picker-value">{{ item.value }}</span>
           </button>
         </div>
@@ -625,6 +779,8 @@ onBeforeUnmount(() => {
 <style>
 .expr-param-menu {
   --expr-purple: #7c4dff;
+  --expr-fn: #00897b;
+  --expr-constant: #fb8c00;
   overflow: auto;
   box-sizing: border-box;
   border: 1px solid var(--td-component-border);
@@ -683,6 +839,22 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
+.expr-param-menu .picker-item.is-constant .picker-name {
+  color: var(--expr-constant);
+}
+
+.expr-param-menu .picker-item.is-function .picker-name {
+  color: var(--expr-fn);
+}
+
+.expr-param-menu .picker-item.is-constant.current .picker-check {
+  color: var(--expr-constant);
+}
+
+.expr-param-menu .picker-item.is-function.current .picker-check {
+  color: var(--expr-fn);
+}
+
 .expr-param-menu .picker-item.overridden .picker-name {
   color: inherit;
   font-weight: 500;
@@ -697,17 +869,8 @@ onBeforeUnmount(() => {
   color: var(--td-text-color-secondary);
 }
 
-/* Fixed slot so checkmark never shifts name/value columns. */
-.expr-param-menu .picker-check-slot {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-}
-
 .expr-param-menu .picker-check {
+  flex-shrink: 0;
   font-size: 14px;
   color: var(--expr-purple);
 }

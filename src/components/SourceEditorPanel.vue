@@ -17,12 +17,24 @@ import {
 import { indentWithTab } from "@codemirror/commands";
 import { indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { xml } from "@codemirror/lang-xml";
+import {
+  closeSearchPanel,
+  openSearchPanel,
+  search,
+  searchPanelOpen,
+} from "@codemirror/search";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
-import { MoreIcon } from "tdesign-icons-vue-next";
-import { MessagePlugin, type DropdownOption } from "tdesign-vue-next";
+import {
+  MoreIcon,
+  SearchIcon,
+  TextformatWrapIcon,
+  ViewListIcon,
+} from "tdesign-icons-vue-next";
+import type { DropdownOption } from "tdesign-vue-next";
 import SourceSkeleton from "@/components/skeletons/SourceSkeleton.vue";
 import { useTheme } from "@/theme";
 import { useI18n } from "@/i18n";
+import { createVsCodeSearchPanel } from "@/utils/cmSearchPanel";
 import {
   formatXml,
   type FormatXmlMode,
@@ -42,8 +54,6 @@ const props = withDefaults(
     modelValue: string;
     /** Panel header label (already translated). */
     heading?: string;
-    /** Active format style (mutually exclusive). */
-    formatMode?: FormatXmlMode;
     /** Dock relative to the model pane. */
     dock?: SourceDock;
     /** Show code-line skeleton while the document is evaluating. */
@@ -56,36 +66,38 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
-  "update:formatMode": [mode: FormatXmlMode];
   "update:dock": [dock: SourceDock];
   /** Deepest tree path under the caret (null when outside known nodes). */
   cursorPath: [path: string | null];
   hide: [];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
-const activeFormatMode = computed<FormatXmlMode>(
-  () => props.formatMode ?? "pretty"
-);
+/** CodeMirror `EditorState.phrases` keys must match English source strings. */
+function searchPhrases(): Record<string, string> {
+  return {
+    Find: t("app.cmSearch.find"),
+    Replace: t("app.cmSearch.replace"),
+    next: t("app.cmSearch.next"),
+    previous: t("app.cmSearch.previous"),
+    all: t("app.cmSearch.all"),
+    "match case": t("app.cmSearch.matchCase"),
+    regexp: t("app.cmSearch.regexp"),
+    "by word": t("app.cmSearch.byWord"),
+    replace: t("app.cmSearch.replaceOne"),
+    "replace all": t("app.cmSearch.replaceAll"),
+    close: t("app.cmSearch.close"),
+    "Go to line": t("app.cmSearch.goToLine"),
+    go: t("app.cmSearch.go"),
+    "replaced match on line $": t("app.cmSearch.replacedMatchOnLine"),
+    "replaced $ matches": t("app.cmSearch.replacedMatches"),
+    "current match": t("app.cmSearch.currentMatch"),
+    "on line": t("app.cmSearch.onLine"),
+  };
+}
 
 const moreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.formatCode"),
-    value: "format",
-    children: [
-      {
-        content: t("app.formatCodePretty"),
-        value: "format-pretty",
-        active: activeFormatMode.value === "pretty",
-      },
-      {
-        content: t("app.formatCodeCompact"),
-        value: "format-compact",
-        active: activeFormatMode.value === "compact",
-      },
-    ],
-  },
   {
     content: t("app.dock"),
     value: "dock",
@@ -301,23 +313,181 @@ function chromeTheme(dark: boolean) {
       ".cm-panels": {
         backgroundColor: "var(--td-bg-color-secondarycontainer)",
         color: "var(--td-text-color-primary)",
-        borderColor: "var(--td-component-border)",
+        borderTop: "1px solid var(--td-component-border)",
+        borderBottom: "1px solid var(--td-component-border)",
+        fontSize: "12px",
+        fontFamily: "inherit",
       },
       ".cm-panels .cm-button": {
         backgroundImage: "none",
         backgroundColor: "var(--td-bg-color-component)",
         color: "var(--td-text-color-primary)",
         border: "1px solid var(--td-component-border)",
-        borderRadius: "3px",
+        borderRadius: "var(--td-radius-default, 3px)",
+        height: "24px",
+        padding: "0 8px",
+        margin: "0 6px 0 0",
+        fontSize: "12px",
+        lineHeight: "22px",
+        verticalAlign: "middle",
+        cursor: "pointer",
+      },
+      ".cm-panels .cm-button:hover": {
+        backgroundColor: "var(--td-bg-color-component-hover)",
+        borderColor: "var(--td-component-border)",
       },
       ".cm-panels .cm-textfield": {
         backgroundColor: "var(--td-bg-color-container)",
         color: "var(--td-text-color-primary)",
         border: "1px solid var(--td-component-border)",
-        borderRadius: "3px",
+        borderRadius: "var(--td-radius-default, 3px)",
+        height: "24px",
+        padding: "0 8px",
+        margin: "0 6px 0 0",
+        fontSize: "12px",
+        lineHeight: "22px",
+        minWidth: "148px",
+        verticalAlign: "middle",
+        outline: "none",
+        boxSizing: "border-box",
       },
-      ".cm-panel.cm-search label": {
+      ".cm-panels .cm-textfield:focus": {
+        borderColor: "var(--td-brand-color)",
+        boxShadow: "0 0 0 1px var(--td-brand-color)",
+      },
+      ".cm-panel.cm-search.cm-search--vscode": {
+        display: "flex",
+        flexDirection: "column",
+        gap: "6px",
+        padding: "8px 10px",
+        fontSize: "12px",
+        lineHeight: "1.4",
+      },
+      ".cm-panel.cm-search .cm-search-row": {
+        display: "flex",
+        alignItems: "center",
+        gap: "4px",
+        minWidth: 0,
+      },
+      ".cm-panel.cm-search .cm-search-input-wrap": {
+        position: "relative",
+        display: "flex",
+        alignItems: "center",
+        flex: "1 1 auto",
+        minWidth: 0,
+        height: "28px",
+        border: "1px solid var(--td-component-border)",
+        borderRadius: "var(--td-radius-default, 3px)",
+        background: "var(--td-bg-color-container)",
+        boxSizing: "border-box",
+      },
+      ".cm-panel.cm-search .cm-search-input-wrap:focus-within": {
+        borderColor: "var(--td-brand-color)",
+        boxShadow: "0 0 0 1px var(--td-brand-color)",
+      },
+      ".cm-panel.cm-search .cm-search-input-wrap .cm-textfield": {
+        flex: "1 1 auto",
+        minWidth: 0,
+        height: "100%",
+        margin: 0,
+        padding: "0 8px",
+        border: "none",
+        borderRadius: 0,
+        background: "transparent",
+        boxShadow: "none",
+        outline: "none",
+        fontSize: "12px",
+        fontFamily: "inherit",
+        color: "var(--td-text-color-primary)",
+        boxSizing: "border-box",
+      },
+      ".cm-panel.cm-search .cm-search-input-wrap .cm-textfield:focus": {
+        border: "none",
+        boxShadow: "none",
+      },
+      ".cm-panel.cm-search .cm-search-toggles": {
+        display: "flex",
+        flexShrink: 0,
+        alignItems: "center",
+        gap: "1px",
+        paddingRight: "4px",
+      },
+      ".cm-panel.cm-search .cm-search-toggle": {
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: "22px",
+        height: "22px",
+        margin: 0,
+        padding: 0,
+        border: "none",
+        borderRadius: "3px",
+        background: "transparent",
         color: "var(--td-text-color-secondary)",
+        fontSize: "11px",
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        lineHeight: 1,
+        cursor: "pointer",
+      },
+      ".cm-panel.cm-search .cm-search-toggle--word": {
+        textDecoration: "underline",
+        textUnderlineOffset: "2px",
+      },
+      ".cm-panel.cm-search .cm-search-toggle:hover": {
+        background: "var(--td-bg-color-container-hover)",
+        color: "var(--td-text-color-primary)",
+      },
+      ".cm-panel.cm-search .cm-search-toggle.is-active": {
+        background: "var(--td-brand-color-light)",
+        color: "var(--td-brand-color)",
+      },
+      ".cm-panel.cm-search .cm-search-icon-btn": {
+        display: "inline-flex",
+        flexShrink: 0,
+        alignItems: "center",
+        justifyContent: "center",
+        width: "24px",
+        height: "24px",
+        margin: 0,
+        padding: 0,
+        border: "none",
+        borderRadius: "3px",
+        background: "transparent",
+        color: "var(--td-text-color-secondary)",
+        fontSize: "13px",
+        lineHeight: 1,
+        cursor: "pointer",
+      },
+      ".cm-panel.cm-search .cm-search-icon-btn:hover": {
+        background: "var(--td-bg-color-container-hover)",
+        color: "var(--td-text-color-primary)",
+      },
+      ".cm-panel.cm-search .cm-search-text-btn": {
+        flexShrink: 0,
+        height: "24px",
+        margin: 0,
+        padding: "0 8px",
+        border: "1px solid var(--td-component-border)",
+        borderRadius: "var(--td-radius-default, 3px)",
+        background: "var(--td-bg-color-component)",
+        color: "var(--td-text-color-primary)",
+        fontSize: "12px",
+        fontFamily: "inherit",
+        lineHeight: "22px",
+        whiteSpace: "nowrap",
+        cursor: "pointer",
+      },
+      ".cm-panel.cm-search .cm-search-text-btn:hover": {
+        borderColor: "var(--td-brand-color)",
+        color: "var(--td-brand-color)",
+      },
+      ".cm-searchMatch": {
+        backgroundColor:
+          "color-mix(in srgb, var(--td-warning-color) 35%, transparent)",
+      },
+      ".cm-searchMatch.cm-searchMatch-selected": {
+        backgroundColor:
+          "color-mix(in srgb, var(--td-warning-color) 55%, transparent)",
       },
       ".cm-foldPlaceholder": {
         backgroundColor: "var(--td-bg-color-component)",
@@ -372,6 +542,8 @@ function buildExtensions(scheme: "light" | "dark") {
   return [
     // Undo/redo, find/replace, fold, brackets, multi-cursor, etc.
     basicSetup,
+    search({ top: true, createPanel: createVsCodeSearchPanel }),
+    EditorState.phrases.of(searchPhrases()),
     // Tab indent is opt-in (basicSetup intentionally omits it).
     keymap.of([indentWithTab]),
     indentUnit.of("  "),
@@ -401,6 +573,7 @@ function buildExtensions(scheme: "light" | "dark") {
 function createEditor(): void {
   const parent = hostEl.value;
   if (!parent) return;
+  const reopenSearch = view != null && searchPanelOpen(view.state);
   view?.destroy();
   lastEmittedPath = undefined;
   view = new EditorView({
@@ -410,6 +583,7 @@ function createEditor(): void {
       extensions: buildExtensions(colorScheme.value),
     }),
   });
+  if (reopenSearch) openSearchPanel(view);
 }
 
 function setDoc(
@@ -448,7 +622,7 @@ function focusEditor(): void {
   view?.focus();
 }
 
-/** Approx. printable columns from the live editor width (auto format). */
+/** Approx. printable columns from the live editor width (pretty format). */
 function measureEditorPrintWidth(): number {
   if (!view) return 100;
   const charW = view.defaultCharacterWidth || 8;
@@ -458,7 +632,11 @@ function measureEditorPrintWidth(): number {
   return Math.max(40, Math.floor(contentW / charW));
 }
 
-async function applyFormat(text: string, mode = activeFormatMode.value): Promise<string> {
+/** Format on demand only — never auto-run on edits. */
+async function applyFormat(
+  text: string,
+  mode: FormatXmlMode = "pretty"
+): Promise<string> {
   const result = await formatXml(text, {
     mode,
     printWidth: mode === "pretty" ? measureEditorPrintWidth() : undefined,
@@ -466,33 +644,29 @@ async function applyFormat(text: string, mode = activeFormatMode.value): Promise
   return result.ok ? result.content : text;
 }
 
-async function onFormatModePick(mode: FormatXmlMode): Promise<void> {
-  emit("update:formatMode", mode);
+async function onFormatClick(mode: FormatXmlMode): Promise<void> {
   if (!view) return;
   const current = view.state.doc.toString();
-  const result = await formatXml(current, {
-    mode,
-    printWidth: mode === "pretty" ? measureEditorPrintWidth() : undefined,
-  });
-  if (!result.ok) {
-    MessagePlugin.warning(t("app.formatCodeFailed"));
-    return;
-  }
-  if (!result.changed) {
-    MessagePlugin.info(t("app.formatCodeNoChange"));
-    return;
-  }
+  const next = await applyFormat(current, mode);
+  if (next === current) return;
   clearEmitTimer();
-  setDoc(result.content, { addToHistory: true });
+  setDoc(next, { addToHistory: true });
   lastEmittedPath = undefined;
-  emit("update:modelValue", result.content);
-  MessagePlugin.success(t("app.formatCodeDone"));
+  emit("update:modelValue", next);
+}
+
+function onToggleSearch(): void {
+  if (!view) return;
+  if (searchPanelOpen(view.state)) {
+    closeSearchPanel(view);
+    view.focus();
+    return;
+  }
+  openSearchPanel(view);
 }
 
 function onMoreClick(item: DropdownOption): void {
-  if (item.value === "format-pretty") void onFormatModePick("pretty");
-  else if (item.value === "format-compact") void onFormatModePick("compact");
-  else if (item.value === "dock-left") emit("update:dock", "left");
+  if (item.value === "dock-left") emit("update:dock", "left");
   else if (item.value === "dock-right") emit("update:dock", "right");
   else if (item.value === "dock-top") emit("update:dock", "top");
   else if (item.value === "dock-bottom") emit("update:dock", "bottom");
@@ -578,6 +752,10 @@ watch(colorScheme, () => {
   createEditor();
 });
 
+watch(locale, () => {
+  createEditor();
+});
+
 onMounted(() => {
   createEditor();
 });
@@ -604,26 +782,64 @@ defineExpose({
   >
     <div class="panel-head">
       <span class="panel-head-title">{{ heading || t("app.sourceCode") }}</span>
-      <t-dropdown
-        :options="moreOptions"
-        :max-column-width="200"
-        :min-column-width="160"
-        trigger="click"
-        placement="bottom-right"
-        @click="onMoreClick"
-      >
+      <div class="panel-head-actions">
         <t-button
-          class="panel-more"
+          class="panel-tool"
           theme="default"
           shape="square"
           variant="text"
           size="small"
-          :title="t('app.moreActions')"
-          :aria-label="t('app.moreActions')"
+          :title="t('app.formatCodePretty')"
+          :aria-label="t('app.formatCodePretty')"
+          @click="onFormatClick('pretty')"
         >
-          <template #icon><MoreIcon /></template>
+          <template #icon><TextformatWrapIcon /></template>
         </t-button>
-      </t-dropdown>
+        <t-button
+          class="panel-tool"
+          theme="default"
+          shape="square"
+          variant="text"
+          size="small"
+          :title="t('app.formatCodeCompact')"
+          :aria-label="t('app.formatCodeCompact')"
+          @click="onFormatClick('compact')"
+        >
+          <template #icon><ViewListIcon /></template>
+        </t-button>
+        <t-button
+          class="panel-tool"
+          theme="default"
+          shape="square"
+          variant="text"
+          size="small"
+          :title="t('app.searchSource')"
+          :aria-label="t('app.searchSource')"
+          @click="onToggleSearch"
+        >
+          <template #icon><SearchIcon /></template>
+        </t-button>
+        <t-dropdown
+          :options="moreOptions"
+          :max-column-width="200"
+          :min-column-width="160"
+          trigger="click"
+          placement="bottom-right"
+          @click="onMoreClick"
+        >
+          <t-button
+            class="panel-tool"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
+      </div>
     </div>
     <div class="editor-body">
       <SourceSkeleton v-if="loading" />
@@ -688,7 +904,14 @@ defineExpose({
   white-space: nowrap;
 }
 
-.panel-more {
+.panel-head-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.panel-tool {
   flex-shrink: 0;
   color: var(--td-text-color-secondary);
 }

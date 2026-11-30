@@ -438,6 +438,48 @@ export function replaceSelectionWithParam(
   return { text: next, caret: a + piece.length };
 }
 
+/** Any ident span under caret (params, constants, functions). */
+export function identSpanAtCaret(
+  text: string,
+  caret: number
+): { start: number; end: number; raw: string } | null {
+  IDENT_TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = IDENT_TOKEN_RE.exec(text))) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (caret >= start && caret <= end) {
+      return { start, end, raw: m[0] };
+    }
+  }
+  return null;
+}
+
+/** Insert arbitrary text at caret; `caretOffset` is relative to `piece`. */
+export function insertTextAtCaret(
+  text: string,
+  caret: number,
+  piece: string,
+  caretOffset = piece.length
+): { text: string; caret: number } {
+  const next = text.slice(0, caret) + piece + text.slice(caret);
+  return { text: next, caret: caret + caretOffset };
+}
+
+/** Replace `[start, end)` with `piece`; `caretOffset` is relative to `piece`. */
+export function replaceRangeWithText(
+  text: string,
+  start: number,
+  end: number,
+  piece: string,
+  caretOffset = piece.length
+): { text: string; caret: number } {
+  const a = Math.min(start, end);
+  const b = Math.max(start, end);
+  const next = text.slice(0, a) + piece + text.slice(b);
+  return { text: next, caret: a + caretOffset };
+}
+
 export type ExprColorKind =
   | "literal"
   | "param-ok"

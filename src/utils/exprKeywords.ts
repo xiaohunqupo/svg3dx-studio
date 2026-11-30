@@ -34,12 +34,9 @@ export const MATH_FUNC_NAMES = [
 
 export const MATH_FUNC_SET: ReadonlySet<string> = new Set(MATH_FUNC_NAMES);
 
-export const EXPR_CONSTANTS: ReadonlySet<string> = new Set([
-  "pi",
-  "e",
-  "infinity",
-  "nan",
-]);
+export const EXPR_CONSTANT_NAMES = ["pi", "e", "infinity", "nan"] as const;
+
+export const EXPR_CONSTANTS: ReadonlySet<string> = new Set(EXPR_CONSTANT_NAMES);
 
 export const ROUND_STRATEGIES: ReadonlySet<string> = new Set([
   "nearest",
@@ -55,6 +52,46 @@ export const LOGIC_KEYWORDS: ReadonlySet<string> = new Set([
   "true",
   "false",
 ]);
+
+/** Picker row for a builtin constant or math function. */
+export type ExprBuiltinItem = {
+  bare: string;
+  /** Signature / value hint shown in the picker value column. */
+  hint: string;
+};
+
+/** Constants offered in the expression picker (order stable for UI). */
+export const EXPR_CONSTANT_ITEMS: readonly ExprBuiltinItem[] = [
+  { bare: "pi", hint: "π ≈ 3.14159" },
+  { bare: "e", hint: "≈ 2.71828" },
+  { bare: "infinity", hint: "∞" },
+  { bare: "nan", hint: "NaN" },
+];
+
+/** Math functions offered in the expression picker (order matches MATH_FUNC_NAMES). */
+export const EXPR_FUNCTION_ITEMS: readonly ExprBuiltinItem[] = [
+  { bare: "calc", hint: "calc(…)" },
+  { bare: "min", hint: "min(a, b, …)" },
+  { bare: "max", hint: "max(a, b, …)" },
+  { bare: "clamp", hint: "clamp(min, val, max)" },
+  { bare: "round", hint: "round(value)" },
+  { bare: "mod", hint: "mod(a, b)" },
+  { bare: "rem", hint: "rem(a, b)" },
+  { bare: "sin", hint: "sin(angle)" },
+  { bare: "cos", hint: "cos(angle)" },
+  { bare: "tan", hint: "tan(angle)" },
+  { bare: "asin", hint: "asin(x)" },
+  { bare: "acos", hint: "acos(x)" },
+  { bare: "atan2", hint: "atan2(y, x)" },
+  { bare: "atan", hint: "atan(x)" },
+  { bare: "pow", hint: "pow(base, exp)" },
+  { bare: "sqrt", hint: "sqrt(x)" },
+  { bare: "hypot", hint: "hypot(x, …)" },
+  { bare: "log", hint: "log(x[, base])" },
+  { bare: "exp", hint: "exp(x)" },
+  { bare: "abs", hint: "abs(x)" },
+  { bare: "sign", hint: "sign(x)" },
+];
 
 /**
  * Names injected by `loop-range` / `loop-points` (not in `:root`).

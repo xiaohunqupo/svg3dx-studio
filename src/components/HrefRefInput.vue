@@ -119,18 +119,28 @@ function updateMenuPosition(): void {
   const el = fieldEl.value;
   if (!el) return;
   const r = el.getBoundingClientRect();
-  const maxH = 200;
-  const spaceBelow = window.innerHeight - r.bottom - 8;
-  const openUp = spaceBelow < 120 && r.top > spaceBelow;
+  const gap = 4;
+  const pad = 8;
+  const preferred = 320;
+  const spaceBelow = window.innerHeight - r.bottom - gap - pad;
+  const spaceAbove = r.top - gap - pad;
+  // Prefer down only when it can fit the preferred height; otherwise open to the side with more room.
+  const openUp = spaceBelow < preferred && spaceAbove > spaceBelow;
+  const available = Math.max(80, openUp ? spaceAbove : spaceBelow);
+  const maxH = Math.min(preferred, available);
+  const width = Math.round(r.width);
+  let left = Math.round(r.left);
+  left = Math.min(left, window.innerWidth - width - pad);
+  left = Math.max(pad, left);
   menuStyle.value = {
     position: "fixed",
-    left: `${Math.round(r.left)}px`,
-    width: `${Math.round(r.width)}px`,
+    left: `${left}px`,
+    width: `${width}px`,
     maxHeight: `${maxH}px`,
     zIndex: "4000",
     ...(openUp
-      ? { bottom: `${Math.round(window.innerHeight - r.top + 4)}px`, top: "auto" }
-      : { top: `${Math.round(r.bottom + 4)}px`, bottom: "auto" }),
+      ? { bottom: `${Math.round(window.innerHeight - r.top + gap)}px`, top: "auto" }
+      : { top: `${Math.round(r.bottom + gap)}px`, bottom: "auto" }),
   };
 }
 
@@ -284,10 +294,12 @@ onBeforeUnmount(() => {
           :class="{ current: currentBare === id }"
           @mousedown.prevent="pickId(id)"
         >
-          <span class="picker-check-slot" aria-hidden="true">
-            <CheckIcon v-if="currentBare === id" class="picker-check" />
-          </span>
           <span class="picker-name">#{{ id }}</span>
+          <CheckIcon
+            v-if="currentBare === id"
+            class="picker-check"
+            aria-hidden="true"
+          />
         </button>
       </div>
     </Teleport>
@@ -455,16 +467,9 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--href-accent) 12%, transparent);
 }
 
-.href-ref-menu .picker-check-slot {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-}
-
 .href-ref-menu .picker-check {
+  flex-shrink: 0;
+  margin-left: auto;
   font-size: 14px;
   color: var(--href-accent);
 }
