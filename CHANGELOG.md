@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Inspector expression preview covers CSS Values Level 4 math functions (`min` / `sin` / `clamp`, etc.; unitless angles as degrees)
+- Expression mirror highlighting for math functions (teal) and constants such as `pi` / `e` (amber); reserved names are no longer mistaken for params
+
+### Fixed
+
+- Inspector condition preview uses absolute tolerance `1e-9` for `=` / `<>` (and treats `NaN` comparisons as false), matching draft §2.6 / core
+- Bare angle-unit literals such as `90deg` are stored as `calc(90deg)` so geometry attributes stay valid numeric expressions
+- Vector / TRS previews no longer split spaced operators inside a component (`R * cos(...)` → `80 ? ?`); components with spaces are wrapped so token splits stay intact
+- Expression preview defaults missing `loop-value` / `loop-index` to `0` (first iteration) so loop-body attrs can show a numeric result
+- Committing simplified loop expressions no longer drops `var(--…)` around `loop-value` / `loop-index` (bare names made every ring post collapse to the origin)
+
 ### Changed
 
 - Document optimize now calls svg3dx-core WASM (`optimizeXml`) instead of the local string-surgery implementation. Explicit-`form` exclusivity only (no reverse form inference).

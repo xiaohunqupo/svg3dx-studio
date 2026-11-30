@@ -341,6 +341,8 @@ function onPickerMouseDown(e: MouseEvent): void {
 function tokenClass(k: string): string {
   if (k === "param-ok") return "text-ok";
   if (k === "param-bad") return "text-bad";
+  if (k === "fn") return "text-fn";
+  if (k === "constant") return "text-constant";
   return "text-literal";
 }
 
@@ -449,6 +451,8 @@ onBeforeUnmount(() => {
 .expr-attr {
   --expr-purple: #7c4dff;
   --expr-blue: #448aff;
+  --expr-fn: #00897b;
+  --expr-constant: #fb8c00;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -559,6 +563,16 @@ onBeforeUnmount(() => {
 
 .text-literal {
   color: var(--td-text-color-primary);
+}
+
+.text-fn {
+  color: var(--expr-fn);
+  font-weight: 600;
+}
+
+.text-constant {
+  color: var(--expr-constant);
+  font-weight: 600;
 }
 
 .native {

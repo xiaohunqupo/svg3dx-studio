@@ -6,6 +6,7 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { BLEND_VALUES } from "@/utils/blendSchematic";
 import { DEFAULT_FILL_HEX8 } from "@/utils/fillColor";
+import { containsExprCall } from "@/utils/exprKeywords";
 
 export type AttrField = {
   name: string;
@@ -23,7 +24,7 @@ export type AttrField = {
   /** Boolean attr — inspector shows a checkbox (`"true"` / `"false"`). */
   boolean?: boolean;
   /**
-   * Point-typed attr: literals / var / calc, or live `ref(#id)` to an
+   * Point-typed attr: literals / var / math functions, or live `ref(#id)` to an
    * `<s3dx:point>` (draft 0.2). Inspector offers a point picker.
    */
   pointAttr?: boolean;
@@ -743,7 +744,7 @@ function vec3TokensHaveExpr(raw: string): boolean {
   return toks.some((t) => !isNumericTransformTok(t));
 }
 
-/** True if any transform component is not a plain number (var/calc/bare name). */
+/** True if any transform component is not a plain number (var/math/bare name). */
 export function transformHasExprTokens(raw: string): boolean {
   const s = raw.trim();
   if (!s) return false;
@@ -757,7 +758,7 @@ export function transformHasExprTokens(raw: string): boolean {
     return false;
   }
   const toks = parseTransform12Components(transformToDisplay(s));
-  if (!toks) return /var\s*\(|calc\s*\(/i.test(s);
+  if (!toks) return containsExprCall(s);
   return toks.some((t) => !isNumericTransformTok(t));
 }
 

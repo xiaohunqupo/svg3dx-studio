@@ -1,16 +1,44 @@
 /**
  * Display / edit helpers for expression-capable scalar attrs
- * (`var(--name)`, `calc(var(--name))`, literals).
+ * (`var(--name)`, `calc(...)`, math functions, literals).
  * Multi-component vectors are expanded / simplified per token.
  */
 
+import {
+  EXPR_CONSTANTS,
+  EXPR_RESERVED,
+  LOGIC_KEYWORDS,
+  LOOP_INJECTED_PARAM_SET,
+  MATH_FUNC_SET,
+  ROUND_STRATEGIES,
+  containsExprCall,
+  isExprReservedIdent,
+} from "@/utils/exprKeywords";
 import { splitVecTokens } from "@/utils/nodeSchema";
+
+/** `:root` params plus loop-injected names used when expanding editor display. */
+export function withLoopInjectedNames(
+  effectiveBareNames: ReadonlySet<string>
+): ReadonlySet<string> {
+  let missing = false;
+  for (const n of LOOP_INJECTED_PARAM_SET) {
+    if (!effectiveBareNames.has(n)) {
+      missing = true;
+      break;
+    }
+  }
+  if (!missing) return effectiveBareNames;
+  const merged = new Set(effectiveBareNames);
+  for (const n of LOOP_INJECTED_PARAM_SET) merged.add(n);
+  return merged;
+}
 
 const PURE_VAR_RE = /^var\(\s*(--([A-Za-z_][\w-]*))\s*\)$/i;
 const PURE_CALC_VAR_RE =
   /^calc\(\s*var\(\s*(--([A-Za-z_][\w-]*))\s*\)\s*\)$/i;
 const BARE_IDENT_RE = /^[A-Za-z_][\w-]*$/;
 const DASHED_IDENT_RE = /^--([A-Za-z_][\w-]*)$/;
+const ANGLE_UNIT_RE = /^(deg|rad|grad|turn)$/i;
 
 /** Bare param name without `--`, or null if not a pure var / calc(var) form. */
 export function bareNameFromPureVarExpr(stored: string): string | null {
@@ -23,6 +51,17 @@ export function bareNameFromPureVarExpr(stored: string): string | null {
   return null;
 }
 
+/**
+ * Spaced operators (`R * cos(...)`) must stay one vector component when joined
+ * into `x y z`. Wrap so `splitVecTokens` does not break on inner spaces.
+ */
+function asSingleVecToken(expr: string): string {
+  const s = expr.trim();
+  if (!s) return s;
+  if (splitVecTokens(s).length <= 1) return s;
+  return `(${s})`;
+}
+
 function simplifyExprDisplayOne(stored: string): string {
   const bare = bareNameFromPureVarExpr(stored);
   if (bare) return bare;
@@ -30,13 +69,14 @@ function simplifyExprDisplayOne(stored: string): string {
   if (!s) return "";
   const calcBody = /^calc\s*\(([\s\S]*)\)\s*$/i.exec(s);
   if (calcBody) s = calcBody[1]!.trim();
+  const beforeVars = s;
   s = s.replace(/var\(\s*--([A-Za-z_][\w-]*)\s*\)/gi, "$1");
   // Mixed arithmetic → spaced operators (`60+angle` → `60 + angle`).
   if (needsCalcWrapper(s)) {
-    return beautifyCalcBody(s);
+    return asSingleVecToken(beautifyCalcBody(s));
   }
-  // Unwrapped calc of a single token, or unchanged literal.
-  if (calcBody) return s;
+  // Unwrapped calc / math call with simplified vars, or unchanged literal.
+  if (calcBody || s !== beforeVars) return asSingleVecToken(s);
   return stored.trim();
 }
 
@@ -60,31 +100,85 @@ export function classifyExprDisplay(
   displayOrStored: string,
   effectiveBareNames: ReadonlySet<string>
 ): ExprDisplayKind {
+  const names = withLoopInjectedNames(effectiveBareNames);
   const s = displayOrStored.trim();
   if (!s) return "empty";
   const fromPure = bareNameFromPureVarExpr(s);
   if (fromPure) {
-    return effectiveBareNames.has(fromPure) ? "param-ok" : "param-bad";
+    return names.has(fromPure) ? "param-ok" : "param-bad";
   }
   if (BARE_IDENT_RE.test(s)) {
-    return effectiveBareNames.has(s) ? "param-ok" : "param-bad";
+    if (isExprReservedIdent(s)) return "literal";
+    return names.has(s) ? "param-ok" : "param-bad";
   }
   if (DASHED_IDENT_RE.test(s)) {
     const bare = s.slice(2);
-    return effectiveBareNames.has(bare) ? "param-ok" : "param-bad";
+    return names.has(bare) ? "param-ok" : "param-bad";
   }
-  if (/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(s)) return "literal";
-  if (s.includes("var(") || s.includes("calc(")) return "raw";
+  if (/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?:deg|rad|grad|turn)?$/i.test(s)) {
+    return "literal";
+  }
   return "raw";
 }
 
-/** True when `expr` has arithmetic ops outside of `var(...)`. */
+/** True when `expr` has arithmetic ops outside of `var(...)` / math calls. */
 function needsCalcWrapper(expr: string): boolean {
   const s = expr.trim();
+  // Bare angle-unit literal (`90deg`) must be stored as `calc(90deg)` (§2.6 geometry attrs).
+  if (
+    /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?:deg|rad|grad|turn)$/i.test(s)
+  ) {
+    return true;
+  }
   // Signed numeric literal (`-1`, `+.5`) is not arithmetic — do not wrap as calc().
-  if (/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/.test(s)) return false;
-  const stripped = s.replace(/var\s*\(\s*--[A-Za-z_][\w-]*\s*\)/gi, "0");
+  if (/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/i.test(s)) {
+    return false;
+  }
+  // Standalone math call / constant — no calc() wrapper required.
+  if (!/[+\-*/]/.test(s) && !s.includes("(")) return false;
+
+  let stripped = stripProtectedCalls(s, "0");
+  stripped = stripped.replace(/var\s*\(\s*--[A-Za-z_][\w-]*\s*\)/gi, "0");
   return /[+\-*/]/.test(stripped);
+}
+
+/** Walk balanced `name(...)` for known math funcs; `replace` returns the new span text. */
+function mapMathCalls(
+  expr: string,
+  replace: (call: string) => string
+): string {
+  let s = expr;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const re = /[A-Za-z_][\w-]*/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(s))) {
+      const name = m[0].toLowerCase();
+      if (!MATH_FUNC_SET.has(name)) continue;
+      if (m[0].includes("\0")) continue;
+      const open = m.index + m[0].length;
+      if (s[open] !== "(") continue;
+      let depth = 1;
+      let i = open + 1;
+      while (i < s.length && depth > 0) {
+        if (s[i] === "(") depth++;
+        else if (s[i] === ")") depth--;
+        i++;
+      }
+      if (depth !== 0) break;
+      const call = s.slice(m.index, i);
+      s = s.slice(0, m.index) + replace(call) + s.slice(i);
+      changed = true;
+      break;
+    }
+  }
+  return s;
+}
+
+/** Replace balanced `name(...)` for known math funcs with `placeholder`. */
+function stripProtectedCalls(expr: string, placeholder: string): string {
+  return mapMathCalls(expr, () => placeholder);
 }
 
 /** Expand bare / `--name` param tokens to `var(--name)` (skip existing var()). */
@@ -111,23 +205,32 @@ function expandParamsInExpr(
   return out;
 }
 
-/** Spaces around binary + - * /; keep `var(--x)` intact. */
+/** Spaces around binary + - * /; keep `var(--x)` and math calls intact. */
 function beautifyCalcBody(expr: string): string {
   const parts: string[] = [];
-  const protectedExpr = expr.replace(
+  const protect = (m: string) => {
+    parts.push(m.replace(/\s+/g, ""));
+    return `\0${parts.length - 1}\0`;
+  };
+
+  let protectedExpr = expr.replace(
     /var\s*\(\s*--[A-Za-z_][\w-]*\s*\)/gi,
-    (m) => {
-      parts.push(m.replace(/\s+/g, ""));
-      return `\0${parts.length - 1}\0`;
-    }
+    (m) => protect(m)
   );
+  protectedExpr = mapMathCalls(protectedExpr, (call) => protect(call));
+
   let t = protectedExpr.replace(/\s+/g, "");
   t = t.replace(/([+*/])/g, " $1 ");
-  t = t.replace(/-/g, " - ");
+  // Do not split scientific-notation exponents (`1e-3`).
+  t = t.replace(/(^|[^eE])-/g, "$1 - ");
   t = t.replace(/^\s*-\s+/, "-");
   t = t.replace(/\(\s*-\s+/g, "(-");
   t = t.replace(/\s+/g, " ").trim();
-  t = t.replace(/\0(\d+)\0/g, (_, idx: string) => parts[Number(idx)]!);
+  // Nested protects (math call wrapping a prior `var()` protect) need repeated restore.
+  for (let n = 0; n < parts.length + 2; n++) {
+    if (!/\0\d+\0/.test(t)) break;
+    t = t.replace(/\0(\d+)\0/g, (_, idx: string) => parts[Number(idx)]!);
+  }
   return t;
 }
 
@@ -147,6 +250,7 @@ function expandExprInputOne(
     return s;
   }
   if (BARE_IDENT_RE.test(s)) {
+    if (isExprReservedIdent(s)) return s;
     return effectiveBareNames.has(s) ? `var(--${s})` : s;
   }
 
@@ -191,6 +295,7 @@ function unwrapBalancedOuterParens(expr: string): string {
  * Editor display → stored attribute value.
  * - Bare name → `var(--name)` when it matches an effective param
  * - Mixed math with params → `calc(60 + var(--radius))`
+ * - Standalone math calls stay unwrapped (`sin(var(--A))`)
  * - Literals / unknown text kept as typed
  * - Vectors: expand each component independently
  */
@@ -198,13 +303,12 @@ export function expandExprInput(
   display: string,
   effectiveBareNames: ReadonlySet<string>
 ): string {
+  const names = withLoopInjectedNames(effectiveBareNames);
   const s = display.trim();
   if (!s) return "";
   const toks = splitVecTokens(s);
-  if (toks.length <= 1) return expandExprInputOne(s, effectiveBareNames);
-  return toks
-    .map((tok) => expandExprInputOne(tok, effectiveBareNames))
-    .join(" ");
+  if (toks.length <= 1) return expandExprInputOne(s, names);
+  return toks.map((tok) => expandExprInputOne(tok, names)).join(" ");
 }
 
 export function bareParamName(dashedOrBare: string): string {
@@ -226,7 +330,8 @@ const IDENT_TOKEN_RE = /--[A-Za-z_][\w-]*|[A-Za-z_][\w-]*/g;
 
 /**
  * Find parameter tokens in editor text.
- * Includes `var(--name)`, `--name`, and bare idents (except `calc` / `var`).
+ * Includes `var(--name)`, `--name`, and bare idents
+ * (skips math / logic / constant reserved words).
  */
 export function findParamTokens(text: string): ParamTokenSpan[] {
   const tokens: ParamTokenSpan[] = [];
@@ -247,7 +352,6 @@ export function findParamTokens(text: string): ParamTokenSpan[] {
     const end = start + m[0].length;
     if (tokens.some((t) => start >= t.start && end <= t.end)) continue;
     const raw = m[0];
-    if (raw === "calc" || raw === "var") continue;
     if (raw.startsWith("--")) {
       tokens.push({
         start,
@@ -255,9 +359,15 @@ export function findParamTokens(text: string): ParamTokenSpan[] {
         bare: raw.slice(2),
         kind: "dashed",
       });
-    } else {
-      tokens.push({ start, end, bare: raw, kind: "bare" });
+      continue;
     }
+    if (isExprReservedIdent(raw)) continue;
+    // Angle unit immediately after a number is not a param.
+    if (ANGLE_UNIT_RE.test(raw)) {
+      const before = text.slice(0, start).trimEnd();
+      if (/\d(?:\.\d*)?(?:[eE][+-]?\d+)?$/.test(before)) continue;
+    }
+    tokens.push({ start, end, bare: raw, kind: "bare" });
   }
 
   tokens.sort((a, b) => a.start - b.start);
@@ -296,13 +406,13 @@ export function replaceParamToken(
 }
 
 function paramPieceForContext(text: string, newBare: string): string {
-  const useVarForm = /var\s*\(|calc\s*\(/i.test(text);
+  const useVarForm = containsExprCall(text);
   return useVarForm ? `var(--${newBare})` : newBare;
 }
 
 /**
- * Insert a param at caret. Inside `var(`/`calc(` expressions use `var(--name)`;
- * otherwise insert the bare name (matches simplified editor).
+ * Insert a param at caret. Inside `var(` / math-function expressions use
+ * `var(--name)`; otherwise insert the bare name (matches simplified editor).
  */
 export function insertParamAtCaret(
   text: string,
@@ -328,33 +438,95 @@ export function replaceSelectionWithParam(
   return { text: next, caret: a + piece.length };
 }
 
+export type ExprColorKind =
+  | "literal"
+  | "param-ok"
+  | "param-bad"
+  | "fn"
+  | "constant";
+
 export type ExprColorToken = {
   text: string;
-  /** literal = number/ops; param-ok/bad = parameter spans. */
-  kind: "literal" | "param-ok" | "param-bad";
+  kind: ExprColorKind;
 };
+
+type ColorSpan = { start: number; end: number; kind: ExprColorKind };
 
 /**
  * Segment editor text for colored mirror:
- * `100+length` → literal `100+` + purple/red `length`.
+ * `sin(A) * 100` → fn `sin` + literal `(` + param `A` + …
  */
 export function colorizeExprDisplay(
   text: string,
   effectiveBareNames: ReadonlySet<string>
 ): ExprColorToken[] {
   if (!text) return [];
-  const params = findParamTokens(text);
+
+  const names = withLoopInjectedNames(effectiveBareNames);
+  const spans: ColorSpan[] = [];
+
+  for (const p of findParamTokens(text)) {
+    spans.push({
+      start: p.start,
+      end: p.end,
+      kind: names.has(p.bare) ? "param-ok" : "param-bad",
+    });
+  }
+
+  // Reserved idents: math funcs, constants, logic, round strategies.
+  IDENT_TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = IDENT_TOKEN_RE.exec(text))) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (spans.some((s) => start < s.end && end > s.start)) continue;
+    const raw = m[0];
+    if (raw.startsWith("--")) continue;
+    const lower = raw.toLowerCase();
+    if (ANGLE_UNIT_RE.test(raw)) {
+      const before = text.slice(0, start).trimEnd();
+      if (/\d(?:\.\d*)?(?:[eE][+-]?\d+)?$/.test(before)) {
+        spans.push({ start, end, kind: "literal" });
+        continue;
+      }
+    }
+    if (MATH_FUNC_SET.has(lower) || LOGIC_KEYWORDS.has(lower) || ROUND_STRATEGIES.has(lower)) {
+      spans.push({ start, end, kind: "fn" });
+    } else if (EXPR_CONSTANTS.has(lower)) {
+      spans.push({ start, end, kind: "constant" });
+    } else if (EXPR_RESERVED.has(lower)) {
+      spans.push({ start, end, kind: "fn" });
+    }
+  }
+
+  // `var` keyword in `var(--x)` — color the `var` part as fn, leave `--x` as param.
+  const varKw = /var(?=\s*\()/gi;
+  while ((m = varKw.exec(text))) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (spans.some((s) => start < s.end && end > s.start)) continue;
+    spans.push({ start, end, kind: "fn" });
+  }
+
+  spans.sort((a, b) => a.start - b.start || b.end - a.end);
+
+  // Drop fully nested spans (keep outer / earlier).
+  const flat: ColorSpan[] = [];
+  for (const s of spans) {
+    if (flat.some((p) => s.start >= p.start && s.end <= p.end)) continue;
+    flat.push(s);
+  }
+
   const out: ExprColorToken[] = [];
   let i = 0;
-  for (const p of params) {
-    if (p.start > i) {
-      out.push({ text: text.slice(i, p.start), kind: "literal" });
+  for (const s of flat) {
+    if (s.start > i) {
+      out.push({ text: text.slice(i, s.start), kind: "literal" });
     }
-    out.push({
-      text: text.slice(p.start, p.end),
-      kind: effectiveBareNames.has(p.bare) ? "param-ok" : "param-bad",
-    });
-    i = p.end;
+    if (s.start >= i) {
+      out.push({ text: text.slice(s.start, s.end), kind: s.kind });
+      i = s.end;
+    }
   }
   if (i < text.length) {
     out.push({ text: text.slice(i), kind: "literal" });
