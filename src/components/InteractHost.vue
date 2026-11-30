@@ -310,9 +310,9 @@ defineExpose({
     </t-radio-group>
     <t-button
       class="frame-toggle"
-      variant="outline"
+      variant="base"
       shape="square"
-      size="large"
+      size="small"
       :theme="frameOnHighlight ? 'primary' : 'default'"
       :aria-pressed="frameOnHighlight"
       :aria-label="t('app.frameOnHighlight')"
@@ -427,16 +427,21 @@ defineExpose({
   display: none;
 }
 
+/* Match viewer .svg3dx-settings-bar__btn (28×28, 16px icon). */
 .frame-toggle {
   position: absolute;
   right: 12px;
   bottom: 12px;
   z-index: 2;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
 }
 
 .frame-toggle :deep(svg) {
   display: block;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
 }
 </style>
