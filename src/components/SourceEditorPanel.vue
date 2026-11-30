@@ -588,14 +588,51 @@ function searchPanelOnlyKeymap() {
   ];
 }
 
-/** Beat the browser find dialog: capture Ctrl/Cmd+F on the editor DOM. */
-function onEditorFindKeydown(e: KeyboardEvent): void {
+/** True when keyboard focus is inside the CodeMirror editor (content or search panel). */
+function isSourceEditorFocused(): boolean {
+  if (!view) return false;
+  if (view.hasFocus) return true;
+  const ae = document.activeElement;
+  return !!ae && view.dom.contains(ae);
+}
+
+/**
+ * Window capture: steal Ctrl/Cmd+F from the browser, but only while the
+ * source editor itself has focus (tree / inspector / etc. keep browser find).
+ */
+function onWindowFindKeydown(e: KeyboardEvent): void {
   if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
   if (e.key.toLowerCase() !== "f") return;
-  if (!view) return;
+  if (!view || !isSourceEditorFocused()) return;
   e.preventDefault();
   e.stopPropagation();
   openSearchPanel(view);
+}
+
+/**
+ * CodeMirror's contenteditable keeps focus when clicking non-focusable UI
+ * (canvas, empty panels). Blur it so the caret does not stick.
+ *
+ * Do NOT blur during topbar / TDesign popup interaction: blurring in the
+ * pointerdown capture phase closes Edge popup menus before the pointer can
+ * reach the teleported items (Cursor's embedded browser is less sensitive).
+ */
+function onWindowPointerDownBlurSource(e: PointerEvent): void {
+  if (!view || !isSourceEditorFocused()) return;
+  const t = e.target as Node | null;
+  if (!t || !(t instanceof Element)) return;
+  // Clicks inside the source panel (editor + toolbar) keep focus.
+  const panel = hostEl.value?.closest(".source-editor-panel");
+  if (panel?.contains(t)) return;
+  if (view.dom.contains(t)) return;
+  if (
+    t.closest(
+      ".topbar, .app-menus, .t-head-menu, .t-popup, .t-dialog, .t-drawer, .t-message, .t-notification"
+    )
+  ) {
+    return;
+  }
+  view.contentDOM.blur();
 }
 
 function buildExtensions(scheme: "light" | "dark") {
@@ -604,19 +641,8 @@ function buildExtensions(scheme: "light" | "dark") {
     basicSetup,
     search({ top: true, createPanel: createVsCodeSearchPanel }),
     EditorState.phrases.of(searchPhrases()),
-    // Find/replace shortcuts (F3 / Alt+R / Alt+A gated; Mod-f always opens).
+    // Find/replace shortcuts (F3 / Alt+R / Alt+A gated; Mod-f opens when editor focused).
     Prec.highest(keymap.of(searchPanelOnlyKeymap())),
-    // Also intercept via CM handler (backup for keymap timing).
-    EditorView.domEventHandlers({
-      keydown(event, v) {
-        if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
-          return false;
-        }
-        if (event.key.toLowerCase() !== "f") return false;
-        openSearchPanel(v);
-        return true;
-      },
-    }),
     // Tab indent is opt-in (basicSetup intentionally omits it).
     keymap.of([indentWithTab]),
     indentUnit.of("  "),
@@ -647,10 +673,7 @@ function createEditor(): void {
   const parent = hostEl.value;
   if (!parent) return;
   const reopenSearch = view != null && searchPanelOpen(view.state);
-  if (view) {
-    view.dom.removeEventListener("keydown", onEditorFindKeydown, true);
-    view.destroy();
-  }
+  view?.destroy();
   lastEmittedPath = undefined;
   view = new EditorView({
     parent,
@@ -659,8 +682,6 @@ function createEditor(): void {
       extensions: buildExtensions(colorScheme.value),
     }),
   });
-  // Capture phase so Ctrl+F never reaches the browser find UI.
-  view.dom.addEventListener("keydown", onEditorFindKeydown, true);
   if (reopenSearch) openSearchPanel(view);
 }
 
@@ -836,15 +857,16 @@ watch(locale, () => {
 
 onMounted(() => {
   createEditor();
+  window.addEventListener("keydown", onWindowFindKeydown, true);
+  window.addEventListener("pointerdown", onWindowPointerDownBlurSource, true);
 });
 
 onBeforeUnmount(() => {
   clearEmitTimer();
   clearPathTimer();
-  if (view) {
-    view.dom.removeEventListener("keydown", onEditorFindKeydown, true);
-    view.destroy();
-  }
+  window.removeEventListener("keydown", onWindowFindKeydown, true);
+  window.removeEventListener("pointerdown", onWindowPointerDownBlurSource, true);
+  view?.destroy();
   view = null;
 });
 
@@ -1005,6 +1027,11 @@ defineExpose({
 
 .editor-host :deep(.cm-editor) {
   height: 100%;
+  overflow: hidden;
+}
+
+.editor-host :deep(.cm-scroller) {
+  overflow: auto;
 }
 
 .editor-host :deep(.cm-editor.cm-focused) {

@@ -149,6 +149,8 @@ function onScrollOrResize(): void {
 }
 
 function commitAndClose(): void {
+  // Clear sticky suppress-blur so menus/other fields aren't re-focused later.
+  ignoreBlurOnce = false;
   const stored = normalizeHref(editText.value);
   emit("update:modelValue", stored);
   focused.value = false;
@@ -176,7 +178,10 @@ function onFocus(): void {
 function onBlur(): void {
   if (ignoreBlurOnce) {
     ignoreBlurOnce = false;
-    nextTick(() => inputEl.value?.focus());
+    // Only bounce focus back while still editing (picker mousedown).
+    nextTick(() => {
+      if (focused.value) inputEl.value?.focus();
+    });
     return;
   }
   if (!focused.value) return;

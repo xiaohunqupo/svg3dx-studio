@@ -239,6 +239,8 @@ function normalizeStored(stored: string): string {
 }
 
 function commitAndClose(): void {
+  // Clear sticky suppress-blur so menus/other fields aren't re-focused later.
+  ignoreBlurOnce = false;
   const stored = normalizeStored(
     expandExprInput(editText.value, effective.value)
   );
@@ -312,7 +314,10 @@ function onFocus(): void {
 function onBlur(): void {
   if (ignoreBlurOnce) {
     ignoreBlurOnce = false;
-    nextTick(() => inputEl.value?.focus());
+    // Only bounce focus back while still editing (picker mousedown).
+    nextTick(() => {
+      if (focused.value) inputEl.value?.focus();
+    });
     return;
   }
   // Real blur (e.g. Tab). Outside click is handled by onDocPointerDown.

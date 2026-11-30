@@ -13,7 +13,7 @@ import {
   SaveIcon,
   ViewListIcon,
 } from "tdesign-icons-vue-next";
-import type { HeadMenuProps } from "tdesign-vue-next";
+import type { HeadMenuProps, PopupProps } from "tdesign-vue-next";
 import { AnimateIcon } from "@/components/icons/lucideIcons";
 import { useI18n } from "@/i18n";
 
@@ -52,6 +52,14 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
+/**
+ * Submenu already owns hover open/close on the <li>. Popup defaults to
+ * trigger=hover as well, so its own mouseleave can race Submenu — disable it.
+ */
+const submenuPopupProps: PopupProps = {
+  trigger: "focus",
+};
+
 const onChange: HeadMenuProps["onChange"] = (active) => {
   const key = String(active);
   if (key === "save") emit("save");
@@ -75,7 +83,6 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
     class="app-menus"
     theme="light"
     expand-type="popup"
-    :value="undefined"
     @change="onChange"
   >
     <t-menu-item value="back">
@@ -83,7 +90,7 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
       {{ t("app.backBrowse") }}
     </t-menu-item>
 
-    <t-submenu value="file" :title="t('app.file')">
+    <t-submenu value="file" :title="t('app.file')" :popup-props="submenuPopupProps">
       <template #icon><FileIcon /></template>
       <t-menu-item value="save">
         <template #icon><SaveIcon /></template>
@@ -99,7 +106,11 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
       </t-menu-item>
     </t-submenu>
 
-    <t-submenu value="edit-menu" :title="t('app.edit')">
+    <t-submenu
+      value="edit-menu"
+      :title="t('app.edit')"
+      :popup-props="submenuPopupProps"
+    >
       <template #icon><EditIcon /></template>
       <t-menu-item value="undo" :disabled="!canUndo">
         <template #icon><RollbackIcon /></template>
@@ -116,7 +127,7 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
       </t-menu-item>
     </t-submenu>
 
-    <t-submenu value="view" :title="t('app.view')">
+    <t-submenu value="view" :title="t('app.view')" :popup-props="submenuPopupProps">
       <template #icon><ViewListIcon /></template>
       <t-menu-item value="view-model">
         <template #icon><Chart3DIcon /></template>
@@ -166,6 +177,9 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
   line-height: 28px;
   padding: 0;
   margin: 0;
+  /* Default .t-head-menu uses overflow:hidden for the "more" slot; we hide that
+     slot and need visible overflow so opened-state reflow does not clip hit tests. */
+  overflow: visible !important;
 }
 
 .app-menus :deep(.t-head-menu__inner) {
@@ -174,6 +188,7 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
   line-height: 28px;
   display: inline-flex;
   align-items: center;
+  overflow: visible;
 }
 
 .app-menus :deep(.t-head-menu__inner > .t-menu) {
@@ -253,12 +268,31 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
 </style>
 
 <style>
-/* Popup menu is teleported — unscoped divider for Edit submenu. */
+/* Popup menu is teleported — unscoped rules for Edit divider + Edge hover fix. */
 .t-popup.t-is-head-menu .app-menu-divider {
   list-style: none;
   height: 0;
   margin: 4px 8px;
   border-top: 1px solid var(--td-component-border);
   pointer-events: none;
+}
+
+/*
+ * Edge root cause (CDP-confirmed, not remount): TDesign sizes head-menu popup
+ * margin-top for a 64px bar, then uses .t-menu__spacer::before (absolute,
+ * overflowing the box) as a hover continuum. In Edge, moving from that
+ * overflowing ::before into the spacer's child <ul> synthesizes mouseleave on
+ * the spacer → Submenu's 100ms hide timer closes the menu while the pointer is
+ * still over items. Width/activeElement stay stable (no refresh).
+ *
+ * Our topbar is 28px, so drop the mismatched margin and disable the overflowing
+ * ::before so leave/enter stay on real layout boxes.
+ */
+.t-popup.t-is-head-menu .t-menu__popup {
+  margin-top: 0 !important;
+}
+
+.t-popup.t-is-head-menu .t-menu__spacer--bottom::before {
+  content: none !important;
 }
 </style>
