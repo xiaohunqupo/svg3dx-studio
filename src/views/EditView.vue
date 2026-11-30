@@ -1683,6 +1683,17 @@ async function onDownloadPackage(): Promise<void> {
 
 function onSelect(payload: TreeSelectPayload | null): void {
   selected.value = payload;
+  // Keep Vue model bar in sync when the tree targets another `<s3dx:model>`.
+  // InteractHost.setHighlight also switches evaluation when needed.
+  const modelId =
+    payload?.kind === "model"
+      ? payload.modelId
+      : payload?.path?.startsWith("model:")
+        ? payload.path.slice("model:".length).split(".")[0] || null
+        : null;
+  if (modelId && modelId !== activeModelId.value) {
+    activeModelId.value = modelId;
+  }
   interactHost.value?.setHighlight(payload?.path ?? null);
 }
 

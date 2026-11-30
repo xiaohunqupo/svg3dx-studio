@@ -191,6 +191,13 @@ function isTransformablePath(path: string | null | undefined): boolean {
   return false;
 }
 
+/** `model:id` / `model:id.N` → `id`; other tree paths → null. */
+function modelIdFromTreePath(path: string): string | null {
+  if (!path.startsWith("model:")) return null;
+  const id = path.slice("model:".length).split(".")[0];
+  return id || null;
+}
+
 /** Named defs group root (`defs:id`) — not a nested `defs:id.N` child. */
 function isBareDefsGroupPath(path: string | null | undefined): boolean {
   if (!path?.startsWith("defs:")) return false;
@@ -739,6 +746,8 @@ export class InteractViewport {
    * Still on the model-entry branch (path ancestors, defs root / siblings under
    * that root): keep `locationChain` prefix, only move the tip.
    * True branch switch (other defs group / 定义集): defs-only chain.
+   * Selecting `model:other` (or a use under it) switches the active model first
+   * so locate/frame can find objects that are not in the current evaluation.
    */
   setHighlight(path: string | null | undefined): void {
     const next = path || null;
@@ -749,6 +758,29 @@ export class InteractViewport {
       void this.ensureExtraDefForPath(next);
       return;
     }
+
+    const wantModel = next ? modelIdFromTreePath(next) : null;
+    const active =
+      this.viewer.getModel() ??
+      this.getResult()?.active_model ??
+      null;
+    if (wantModel && wantModel !== active) {
+      this.echoSelection = null;
+      this.highlightPath = next;
+      this.selection = next;
+      void this.setModel(wantModel, { fitCamera: true }).then(() => {
+        // setModel clears selection/chain — restore the intended highlight.
+        if (this.highlightPath !== next && this.selection !== next) return;
+        this.applyHighlightSelection(next);
+      });
+      return;
+    }
+
+    this.applyHighlightSelection(next);
+  }
+
+  /** Core highlight/location update after the active model is correct. */
+  private applyHighlightSelection(next: string | null): void {
     this.echoSelection = null;
     this.highlightPath = next;
     this.selection = next;
