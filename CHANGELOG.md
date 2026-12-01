@@ -9,13 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [0.2.3] - 2026-12-01
 
-- Optimize opens a dialog with selectable cleanup passes (unset uses, empty nodes, unreferenced defs, unused materials/params, empty styles, invalid class, form exclusivity, orphan standard nodes, unused standards) instead of a yes/no confirm
+Requires `svg3dx-viewer@^0.2.3`.
 
 ### Added
 
-- Optimize options to strip undeclared vendor-prefixed markup and drop unused vendor `xmlns` / metadata profiles
+- Optimize dialog with selectable cleanup passes (unset uses, empty nodes, unreferenced defs, unused materials/params, empty styles, invalid class, form exclusivity, orphan standard nodes, unused standards), plus options to strip undeclared vendor-prefixed markup and drop unused vendor `xmlns` / metadata profiles
+- Save As and related menu / keyboard shortcuts
+- Folder import and folder-oriented file list management; vendor standard add/remove in the tree and settings
+- `sync:official-standard` in dev/build; viewport `spaceReady` / progressive load progress colors
+
+### Fixed
+
+- Source editor find/replace shortcuts and panel UX; Edge overflow and focus races in menus / expression inputs
+
+### Changed
+
+- Draft 0.2 sample / asset path handling for local sibling builds
 
 ## [0.2.2] - 2026-11-30
 
@@ -64,6 +75,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.3]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.1.2...v0.2.0
