@@ -13,6 +13,7 @@ import { MoreIcon } from "tdesign-icons-vue-next";
 import {
   Button as TButton,
   DialogPlugin,
+  Input as TInput,
   MessagePlugin,
   type DropdownOption,
 } from "tdesign-vue-next";
@@ -44,7 +45,12 @@ import type { EmbedViewer } from "svg3dx-viewer";
 import { useI18n } from "@/i18n";
 import type { RegistryEntry } from "@/standards/types";
 import { useChatStore } from "@/stores/chat";
-import { useFilesStore } from "@/stores/files";
+import { FileNameConflictError, useFilesStore } from "@/stores/files";
+import { nextCopyFileName } from "@/utils/emptyDocument";
+import {
+  pickDropdownSubmenuDirection,
+  type DropdownSubmenuDirection,
+} from "@/utils/dropdownSubmenuDirection";
 import { useStandardsStore } from "@/stores/standards";
 import type { AddChildKind } from "@/types/file";
 import {
@@ -290,6 +296,15 @@ function onNodeParamsMoreClick(item: DropdownOption): void {
   else if (item.value === "hide") setShowNodeParams(false);
 }
 
+/** Nested「停靠」opens right unless the trigger is too close to the viewport edge. */
+const nodeParamsMoreDirection = ref<DropdownSubmenuDirection>("right");
+const nodeParamsMoreBtn = ref<{ $el?: HTMLElement } | null>(null);
+
+function updateNodeParamsMoreDirection(): void {
+  const el = nodeParamsMoreBtn.value?.$el ?? null;
+  nodeParamsMoreDirection.value = pickDropdownSubmenuDirection(el, 140);
+}
+
 const treeWidth = ref(readStoredWidth(TREE_W_KEY, TREE_W_DEFAULT, TREE_W_MIN, TREE_W_MAX));
 const inspectorWidth = ref(
   readStoredWidth(INSPECTOR_W_KEY, INSPECTOR_W_DEFAULT, INSPECTOR_W_MIN, INSPECTOR_W_MAX)
@@ -383,6 +398,7 @@ const sourcePanel = ref<{
   ) => void;
   applyFormat: (text: string, mode?: FormatXmlMode) => Promise<string>;
   measureEditorPrintWidth: () => number;
+  flushPending: () => void;
   focus: () => void;
 } | null>(null);
 /** True while applying a caret→tree selection (skip source re-reveal scroll). */
@@ -710,7 +726,8 @@ onMounted(async () => {
   window.addEventListener("pointermove", onResizeMove);
   window.addEventListener("pointerup", stopResize);
   window.addEventListener("pointercancel", stopResize);
-  window.addEventListener("keydown", onEditKeydown);
+  // Capture so source Ctrl+Z/Y never reaches a private editor history.
+  window.addEventListener("keydown", onEditKeydown, true);
   bootstrapping.value = true;
   if (!store.ready) await store.hydrate();
   syncFromStore();
@@ -1320,7 +1337,13 @@ async function applyHistoryContent(
   }
 }
 
+/** Commit any in-flight source typing so document undo sees the latest text. */
+function flushSourcePending(): void {
+  sourcePanel.value?.flushPending();
+}
+
 async function onUndo(options: { focusSource?: boolean } = {}): Promise<void> {
+  flushSourcePending();
   if (!undoStack.value.length || !file.value) return;
   const prev = undoStack.value.pop()!;
   redoStack.value.push(draftContent.value);
@@ -1328,6 +1351,7 @@ async function onUndo(options: { focusSource?: boolean } = {}): Promise<void> {
 }
 
 async function onRedo(options: { focusSource?: boolean } = {}): Promise<void> {
+  flushSourcePending();
   if (!redoStack.value.length || !file.value) return;
   const next = redoStack.value.pop()!;
   undoStack.value.push(draftContent.value);
@@ -1344,17 +1368,45 @@ async function onFormatMenu(): Promise<void> {
 
 function onEditKeydown(e: KeyboardEvent): void {
   const mod = e.ctrlKey || e.metaKey;
-  if (!mod) return;
-  const target = e.target as HTMLElement | null;
-  // Let CodeMirror keep its own undo/redo while the source editor is focused.
-  if (target?.closest?.(".cm-editor")) return;
+  if (!mod || e.altKey) return;
   const key = e.key.toLowerCase();
+
+  // Save / Save As always win (including inspector fields).
+  if (key === "s") {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.shiftKey) void onSaveAs();
+    else void onSave();
+    return;
+  }
+
+  const target = e.target as HTMLElement | null;
+  // Keep native undo in inspector / dialog fields; CM is contenteditable and
+  // must use the document stack instead.
+  if (
+    target?.closest?.(
+      "input, textarea, select, [contenteditable='true']"
+    ) &&
+    !target.closest(".cm-editor")
+  ) {
+    return;
+  }
   if (key === "z" && !e.shiftKey) {
     e.preventDefault();
+    e.stopImmediatePropagation();
     void onUndo();
   } else if (key === "y" || (key === "z" && e.shiftKey)) {
     e.preventDefault();
+    e.stopImmediatePropagation();
     void onRedo();
+  } else if (!e.shiftKey && (key === "1" || key === "2" || key === "3" || key === "4")) {
+    // View toggles: 1 node params / 2 model / 3 source / 4 anim tools.
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (key === "1") setShowNodeParams(!showNodeParams.value);
+    else if (key === "2") setShowModel(!showModel.value);
+    else if (key === "3") setShowSource(!showSource.value);
+    else setShowAnimTools(!showAnimTools.value);
   }
 }
 
@@ -1466,7 +1518,15 @@ async function goBrowse(): Promise<void> {
   nav.goBrowse();
 }
 
+/** Skip leave prompt when Save As intentionally switches to the new file. */
+let skipLeaveConfirm = false;
+
 onBeforeRouteLeave(async (_to, _from, next) => {
+  if (skipLeaveConfirm) {
+    skipLeaveConfirm = false;
+    next();
+    return;
+  }
   if (await confirmLeaveIfDirty()) next();
   else next(false);
 });
@@ -1798,6 +1858,95 @@ async function onSave(): Promise<void> {
   await store.updateContent(file.value.id, draftContent.value, false);
   await store.persist(file.value.id);
   MessagePlugin.success(t("app.saved"));
+}
+
+function askSaveAsName(defaultName: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const state = { name: defaultName };
+    const finish = (name: string | null) => {
+      if (settled) return;
+      settled = true;
+      dialog.hide();
+      dialog.destroy();
+      resolve(name);
+    };
+    const dialog = DialogPlugin.confirm({
+      header: t("app.saveAsHeader"),
+      body: () =>
+        h(
+          "div",
+          {
+            style: {
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+            },
+          },
+          [
+            h(
+              "label",
+              {
+                style: {
+                  fontSize: "14px",
+                  color: "var(--td-text-color-secondary)",
+                },
+              },
+              t("app.saveAsName")
+            ),
+            h(TInput, {
+              defaultValue: defaultName,
+              autofocus: true,
+              clearable: true,
+              onChange: (v) => {
+                state.name = String(v ?? "");
+              },
+              onEnter: (v) => {
+                const next = String(v ?? state.name).trim();
+                if (next) finish(next);
+              },
+            }),
+          ]
+        ),
+      confirmBtn: { content: t("app.saveAs"), theme: "primary" },
+      cancelBtn: { content: t("app.cancel"), theme: "default" },
+      closeOnOverlayClick: false,
+      onConfirm: () => {
+        const next = state.name.trim();
+        if (!next) return false;
+        finish(next);
+        return false;
+      },
+      onClose: () => finish(null),
+      onCancel: () => finish(null),
+    });
+  });
+}
+
+async function onSaveAs(): Promise<void> {
+  if (!file.value) return;
+  const defaultName = nextCopyFileName(
+    file.value.name,
+    store.files.map((f) => f.name)
+  );
+  const name = await askSaveAsName(defaultName);
+  if (!name) return;
+  try {
+    const created = await store.duplicateDocument(file.value.id, {
+      name,
+      content: draftContent.value,
+      select: true,
+    });
+    MessagePlugin.success(t("app.saveAsDone", { name: created.name }));
+    skipLeaveConfirm = true;
+    nav.goEdit(created.id);
+  } catch (e) {
+    if (e instanceof FileNameConflictError) {
+      MessagePlugin.warning(t("app.saveAsConflict"));
+      return;
+    }
+    MessagePlugin.error(e instanceof Error ? e.message : String(e));
+  }
 }
 
 function onDownload(): void {
@@ -2209,7 +2358,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("pointermove", onResizeMove);
   window.removeEventListener("pointerup", stopResize);
   window.removeEventListener("pointercancel", stopResize);
-  window.removeEventListener("keydown", onEditKeydown);
+  window.removeEventListener("keydown", onEditKeydown, true);
   stopResize();
   chatStore.setMountEl(null);
   clearGltfCache();
@@ -2234,6 +2383,7 @@ onBeforeUnmount(() => {
         :can-undo="canUndo"
         :can-redo="canRedo"
         @save="onSave"
+        @save-as="onSaveAs"
         @export="onDownload"
         @export-package="onDownloadPackage"
         @back="goBrowse"
@@ -2443,9 +2593,11 @@ onBeforeUnmount(() => {
                   :min-column-width="140"
                   trigger="click"
                   placement="bottom-right"
+                  :direction="nodeParamsMoreDirection"
                   @click="onNodeParamsMoreClick"
                 >
                   <t-button
+                    ref="nodeParamsMoreBtn"
                     class="panel-more"
                     theme="default"
                     shape="square"
@@ -2453,6 +2605,7 @@ onBeforeUnmount(() => {
                     size="small"
                     :title="t('app.moreActions')"
                     :aria-label="t('app.moreActions')"
+                    @mousedown="updateNodeParamsMoreDirection"
                   >
                     <template #icon><MoreIcon /></template>
                   </t-button>

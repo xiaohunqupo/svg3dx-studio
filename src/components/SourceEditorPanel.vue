@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { basicSetup } from "codemirror";
 import {
   EditorSelection,
   EditorState,
@@ -10,25 +9,54 @@ import {
   Transaction,
 } from "@codemirror/state";
 import {
+  crosshairCursor,
   Decoration,
+  type Command,
   type DecorationSet,
+  drawSelection,
+  dropCursor,
   EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  type KeyBinding,
   keymap,
+  lineNumbers,
+  rectangularSelection,
 } from "@codemirror/view";
-import { indentWithTab } from "@codemirror/commands";
-import { indentUnit, syntaxHighlighting } from "@codemirror/language";
-import { xml } from "@codemirror/lang-xml";
+import {
+  defaultKeymap,
+  indentWithTab,
+} from "@codemirror/commands";
+import {
+  bracketMatching,
+  defaultHighlightStyle,
+  foldGutter,
+  foldKeymap,
+  indentOnInput,
+  indentUnit,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+} from "@codemirror/autocomplete";
 import {
   closeSearchPanel,
   findNext,
   findPrevious,
+  highlightSelectionMatches,
   openSearchPanel,
   replaceAll,
   replaceNext,
   search,
+  searchKeymap,
   searchPanelOpen,
 } from "@codemirror/search";
-import type { Command } from "@codemirror/view";
+import { lintKeymap } from "@codemirror/lint";
+import { xml } from "@codemirror/lang-xml";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import {
   MoreIcon,
@@ -45,6 +73,10 @@ import {
   formatXml,
   type FormatXmlMode,
 } from "@/utils/formatXml";
+import {
+  pickDropdownSubmenuDirection,
+  type DropdownSubmenuDirection,
+} from "@/utils/dropdownSubmenuDirection";
 import {
   findRangeForTreePath,
   findTreePathAtOffset,
@@ -140,6 +172,15 @@ const moreOptions = computed<DropdownOption[]>(() => [
     value: "hide",
   },
 ]);
+
+/** Nested「停靠」opens right unless the trigger is too close to the viewport edge. */
+const moreMenuDirection = ref<DropdownSubmenuDirection>("right");
+const moreTriggerBtn = ref<{ $el?: HTMLElement } | null>(null);
+
+function updateMoreMenuDirection(): void {
+  const el = moreTriggerBtn.value?.$el ?? null;
+  moreMenuDirection.value = pickDropdownSubmenuDirection(el, 160);
+}
 
 const hostEl = ref<HTMLElement | null>(null);
 const { colorScheme } = useTheme();
@@ -532,6 +573,13 @@ function scheduleEmit(doc: string): void {
   }, 300);
 }
 
+/** Push any debounced source edit into the document before undo/redo. */
+function flushPending(): void {
+  if (!view || emitTimer == null) return;
+  clearEmitTimer();
+  emit("update:modelValue", view.state.doc.toString());
+}
+
 /**
  * Caret → tree only. Reveal marks are owned exclusively by `revealPath`
  * (driven from EditView `selected`), so caret and tree never paint two marks.
@@ -557,7 +605,7 @@ function whenSearchPanelOpen(cmd: Command): Command {
   };
 }
 
-function searchPanelOnlyKeymap() {
+function searchPanelOnlyKeymap(): KeyBinding[] {
   return [
     {
       key: "Mod-f",
@@ -585,6 +633,40 @@ function searchPanelOnlyKeymap() {
       scope: "editor search-panel",
       preventDefault: true,
     },
+  ];
+}
+
+/**
+ * Like CodeMirror `basicSetup`, but without `history` / `historyKeymap`.
+ * Document undo lives in EditView — a private CM stack caused split-brain
+ * (menu Ctrl+Z vs source Ctrl+Z) and polluted the document redo stack.
+ */
+function editorSetupWithoutHistory() {
+  return [
+    lineNumbers(),
+    highlightActiveLineGutter(),
+    highlightSpecialChars(),
+    foldGutter(),
+    drawSelection(),
+    dropCursor(),
+    EditorState.allowMultipleSelections.of(true),
+    indentOnInput(),
+    syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    bracketMatching(),
+    closeBrackets(),
+    autocompletion(),
+    rectangularSelection(),
+    crosshairCursor(),
+    highlightActiveLine(),
+    highlightSelectionMatches(),
+    keymap.of([
+      ...closeBracketsKeymap,
+      ...defaultKeymap,
+      ...searchKeymap,
+      ...foldKeymap,
+      ...completionKeymap,
+      ...lintKeymap,
+    ]),
   ];
 }
 
@@ -637,8 +719,8 @@ function onWindowPointerDownBlurSource(e: PointerEvent): void {
 
 function buildExtensions(scheme: "light" | "dark") {
   return [
-    // Undo/redo, find/replace, fold, brackets, multi-cursor, etc.
-    basicSetup,
+    // No CM history — EditView owns undo/redo for the whole document.
+    ...editorSetupWithoutHistory(),
     search({ top: true, createPanel: createVsCodeSearchPanel }),
     EditorState.phrases.of(searchPhrases()),
     // Find/replace shortcuts (F3 / Alt+R / Alt+A gated; Mod-f opens when editor focused).
@@ -685,33 +767,24 @@ function createEditor(): void {
   if (reopenSearch) openSearchPanel(view);
 }
 
-function setDoc(
-  text: string,
-  options: { addToHistory?: boolean } = {}
-): void {
+function setDoc(text: string): void {
   if (!view) return;
   const normalized = normalizeXmlNewlines(text);
   const cur = view.state.doc.toString();
   const change = minimalStringChange(cur, normalized);
   if (!change) return;
-  const addToHistory = options.addToHistory === true;
-  applyingExternal = !addToHistory;
+  // Document-level history owns undo; never feed CodeMirror's private stack.
+  applyingExternal = true;
   suppressPathEmit = true;
   const insertLen = change.insert.length;
   const head = change.from + insertLen;
-  // Local replace (shared prefix/suffix). For external sync, park the caret
-  // on the changed span so undo/redo does not leave a mapped ghost position.
+  // Local replace (shared prefix/suffix). Park the caret on the changed span
+  // so undo/redo does not leave a mapped ghost position.
   view.dispatch({
     changes: change,
-    selection: addToHistory
-      ? undefined
-      : { anchor: change.from, head: Math.max(change.from, head) },
-    // External sync must not create undo steps (would break Ctrl+Z).
-    // User actions like Format should remain undoable.
-    annotations: Transaction.addToHistory.of(addToHistory),
-    effects: addToHistory
-      ? undefined
-      : EditorView.scrollIntoView(change.from, { y: "nearest" }),
+    selection: { anchor: change.from, head: Math.max(change.from, head) },
+    annotations: Transaction.addToHistory.of(false),
+    effects: EditorView.scrollIntoView(change.from, { y: "nearest" }),
   });
   applyingExternal = false;
   suppressPathEmit = false;
@@ -749,7 +822,7 @@ async function onFormatClick(mode: FormatXmlMode): Promise<void> {
   const next = await applyFormat(current, mode);
   if (next === current) return;
   clearEmitTimer();
-  setDoc(next, { addToHistory: true });
+  setDoc(next);
   lastEmittedPath = undefined;
   emit("update:modelValue", next);
 }
@@ -874,6 +947,7 @@ defineExpose({
   revealPath,
   applyFormat,
   measureEditorPrintWidth,
+  flushPending,
   focus: focusEditor,
 });
 </script>
@@ -928,9 +1002,11 @@ defineExpose({
           :min-column-width="160"
           trigger="click"
           placement="bottom-right"
+          :direction="moreMenuDirection"
           @click="onMoreClick"
         >
           <t-button
+            ref="moreTriggerBtn"
             class="panel-tool"
             theme="default"
             shape="square"
@@ -938,6 +1014,7 @@ defineExpose({
             size="small"
             :title="t('app.moreActions')"
             :aria-label="t('app.moreActions')"
+            @mousedown="updateMoreMenuDirection"
           >
             <template #icon><MoreIcon /></template>
           </t-button>

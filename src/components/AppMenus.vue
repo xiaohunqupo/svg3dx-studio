@@ -5,6 +5,7 @@ import {
   CodeIcon,
   DownloadIcon,
   EditIcon,
+  FileCopyIcon,
   FileIcon,
   FilterClearIcon,
   ForwardIcon,
@@ -38,6 +39,7 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   save: [];
+  "save-as": [];
   export: [];
   "export-package": [];
   back: [];
@@ -52,6 +54,19 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
+const isMac =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+const modKey = isMac ? "⌘" : "Ctrl+";
+const undoShortcut = `${modKey}Z`;
+const redoShortcut = `${modKey}Y`;
+const saveShortcut = `${modKey}S`;
+const saveAsShortcut = isMac ? "⇧⌘S" : "Ctrl+Shift+S";
+const viewNodeParamsShortcut = `${modKey}1`;
+const viewModelShortcut = `${modKey}2`;
+const viewSourceShortcut = `${modKey}3`;
+const viewAnimToolsShortcut = `${modKey}4`;
+
 /**
  * Submenu already owns hover open/close on the <li>. Popup defaults to
  * trigger=hover as well, so its own mouseleave can race Submenu — disable it.
@@ -63,6 +78,7 @@ const submenuPopupProps: PopupProps = {
 const onChange: HeadMenuProps["onChange"] = (active) => {
   const key = String(active);
   if (key === "save") emit("save");
+  else if (key === "save-as") emit("save-as");
   else if (key === "export") emit("export");
   else if (key === "export-package") emit("export-package");
   else if (key === "back") emit("back");
@@ -94,15 +110,32 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
       <template #icon><FileIcon /></template>
       <t-menu-item value="save">
         <template #icon><SaveIcon /></template>
-        {{ t("app.save") }}
+        <span class="menu-item-row">
+          <span>{{ t("app.save") }}</span>
+          <span class="menu-shortcut">{{ saveShortcut }}</span>
+        </span>
       </t-menu-item>
+      <t-menu-item value="save-as">
+        <template #icon><FileCopyIcon /></template>
+        <span class="menu-item-row">
+          <span>{{ t("app.saveAs") }}</span>
+          <span class="menu-shortcut">{{ saveAsShortcut }}</span>
+        </span>
+      </t-menu-item>
+      <li class="app-menu-divider" role="separator" />
       <t-menu-item value="export">
         <template #icon><DownloadIcon /></template>
-        {{ t("app.export") }}
+        <span class="menu-item-row">
+          <span>{{ t("app.export") }}</span>
+          <span class="menu-shortcut">{{ t("app.menuTargetLocal") }}</span>
+        </span>
       </t-menu-item>
       <t-menu-item value="export-package">
         <template #icon><DownloadIcon /></template>
-        {{ t("app.exportPackage") }}
+        <span class="menu-item-row">
+          <span>{{ t("app.exportPackage") }}</span>
+          <span class="menu-shortcut">{{ t("app.menuTargetLocal") }}</span>
+        </span>
       </t-menu-item>
     </t-submenu>
 
@@ -114,51 +147,71 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
       <template #icon><EditIcon /></template>
       <t-menu-item value="undo" :disabled="!canUndo">
         <template #icon><RollbackIcon /></template>
-        {{ t("app.undo") }}
+        <span class="menu-item-row">
+          <span>{{ t("app.undo") }}</span>
+          <span class="menu-shortcut">{{ undoShortcut }}</span>
+        </span>
       </t-menu-item>
       <t-menu-item value="redo" :disabled="!canRedo">
         <template #icon><ForwardIcon /></template>
-        {{ t("app.redo") }}
+        <span class="menu-item-row">
+          <span>{{ t("app.redo") }}</span>
+          <span class="menu-shortcut">{{ redoShortcut }}</span>
+        </span>
       </t-menu-item>
       <li class="app-menu-divider" role="separator" />
       <t-menu-item value="optimize">
         <template #icon><FilterClearIcon /></template>
-        {{ t("app.optimize") }}
+        <span class="menu-item-row">
+          <span>{{ t("app.optimize") }}</span>
+        </span>
       </t-menu-item>
     </t-submenu>
 
     <t-submenu value="view" :title="t('app.view')" :popup-props="submenuPopupProps">
       <template #icon><ViewListIcon /></template>
+      <t-menu-item value="view-node-params">
+        <template #icon><RootListIcon /></template>
+        <span class="menu-item-row">
+          <span class="menu-check-row">
+            <CheckIcon v-if="showNodeParams" class="menu-check" size="16px" />
+            <span v-else class="menu-check-slot" />
+            {{ t("app.viewNodeParams") }}
+          </span>
+          <span class="menu-shortcut">{{ viewNodeParamsShortcut }}</span>
+        </span>
+      </t-menu-item>
       <t-menu-item value="view-model">
         <template #icon><Chart3DIcon /></template>
-        <span class="menu-check-row">
-          <CheckIcon v-if="showModel" class="menu-check" size="16px" />
-          <span v-else class="menu-check-slot" />
-          {{ t("app.viewModel") }}
+        <span class="menu-item-row">
+          <span class="menu-check-row">
+            <CheckIcon v-if="showModel" class="menu-check" size="16px" />
+            <span v-else class="menu-check-slot" />
+            {{ t("app.viewModel") }}
+          </span>
+          <span class="menu-shortcut">{{ viewModelShortcut }}</span>
         </span>
       </t-menu-item>
       <t-menu-item value="view-source">
         <template #icon><CodeIcon /></template>
-        <span class="menu-check-row">
-          <CheckIcon v-if="showSource" class="menu-check" size="16px" />
-          <span v-else class="menu-check-slot" />
-          {{ t("app.viewSource") }}
+        <span class="menu-item-row">
+          <span class="menu-check-row">
+            <CheckIcon v-if="showSource" class="menu-check" size="16px" />
+            <span v-else class="menu-check-slot" />
+            {{ t("app.viewSource") }}
+          </span>
+          <span class="menu-shortcut">{{ viewSourceShortcut }}</span>
         </span>
       </t-menu-item>
       <t-menu-item value="view-anim-tools">
-        <template #icon><AnimateIcon /></template>
-        <span class="menu-check-row">
-          <CheckIcon v-if="showAnimTools" class="menu-check" size="16px" />
-          <span v-else class="menu-check-slot" />
-          {{ t("app.viewAnimTools") }}
-        </span>
-      </t-menu-item>
-      <t-menu-item value="view-node-params">
-        <template #icon><RootListIcon /></template>
-        <span class="menu-check-row">
-          <CheckIcon v-if="showNodeParams" class="menu-check" size="16px" />
-          <span v-else class="menu-check-slot" />
-          {{ t("app.viewNodeParams") }}
+        <template #icon><AnimateIcon :size="16" /></template>
+        <span class="menu-item-row">
+          <span class="menu-check-row">
+            <CheckIcon v-if="showAnimTools" class="menu-check" size="16px" />
+            <span v-else class="menu-check-slot" />
+            {{ t("app.viewAnimTools") }}
+          </span>
+          <span class="menu-shortcut">{{ viewAnimToolsShortcut }}</span>
         </span>
       </t-menu-item>
     </t-submenu>
@@ -275,6 +328,56 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
   margin: 4px 8px;
   border-top: 1px solid var(--td-component-border);
   pointer-events: none;
+}
+
+/*
+ * Head-menu items default to text-align/justify center. After we stretch
+ * `.t-menu__content` for trailing hints, plain labels (e.g. 优化) sat in the
+ * middle of the row — force start/left alignment for popup items.
+ */
+.t-popup.t-is-head-menu .t-menu__popup .t-menu__item {
+  display: flex !important;
+  align-items: center;
+  justify-content: flex-start !important;
+  text-align: left !important;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.t-popup.t-is-head-menu .t-menu__popup .t-menu__item .t-menu__content {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  text-align: left !important;
+}
+
+/* Keep leading icons (TDesign + Lucide) on one 16px track so labels align. */
+.t-popup.t-is-head-menu .t-menu__popup .t-menu__item > svg {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
+.t-popup.t-is-head-menu .menu-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  width: 100%;
+  min-width: 168px;
+  box-sizing: border-box;
+}
+
+.t-popup.t-is-head-menu .menu-shortcut {
+  margin-left: auto;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--td-text-color-placeholder);
+  font-variant-numeric: tabular-nums;
 }
 
 /*

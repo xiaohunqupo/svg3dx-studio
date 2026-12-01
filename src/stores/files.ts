@@ -170,7 +170,7 @@ export const useFilesStore = defineStore("files", () => {
   /** Copy a document and its sidecar assets under a new id. */
   async function duplicateDocument(
     sourceId: string,
-    opts?: { name?: string; select?: boolean }
+    opts?: { name?: string; select?: boolean; content?: string }
   ): Promise<StudioDocument> {
     const source = files.value.find((f) => f.id === sourceId);
     if (!source) throw new Error(`file not found: ${sourceId}`);
@@ -180,7 +180,7 @@ export const useFilesStore = defineStore("files", () => {
           source.name,
           files.value.map((f) => f.name)
         );
-    const file = await insertNewDocument(name, source.content, {
+    const file = await insertNewDocument(name, opts?.content ?? source.content, {
       select: opts?.select,
       documentBaseUrl: source.documentBaseUrl,
       browseFolder: getBrowseFolder(source),
