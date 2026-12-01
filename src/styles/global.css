@@ -14,6 +14,8 @@
   --svg3dx-chrome-input-bg: var(--td-bg-color-secondarycontainer);
   --svg3dx-chrome-divider: var(--td-component-stroke);
   --svg3dx-chrome-shadow: var(--td-shadow-1);
+  --svg3dx-progress-fill: var(--td-brand-color);
+  --svg3dx-progress-track: var(--td-brand-color-light);
 
   /* Studio shell layout (override in host CSS) */
   --svg3dx-studio-topbar-height: 40px;

@@ -49,6 +49,11 @@ const emit = defineEmits<{
   result: [EvaluationResult];
   error: [string];
   ready: [InteractViewport];
+  /**
+   * Three.js / interact viewport is mounted — hide viewport skeleton; the
+   * in-viewer progress line covers document load.
+   */
+  spaceReady: [];
   /** Viewport pick → Studio tree path (null = empty click). */
   pick: [path: string | null];
   /** Live gizmo values while dragging (inspector preview only). */
@@ -140,6 +145,7 @@ async function ensureInteract(): Promise<InteractViewport | null> {
   });
   interact.setFrameOnHighlight(frameOnHighlight.value);
   emit("ready", interact);
+  emit("spaceReady");
   syncGizmoUi();
   return interact;
 }

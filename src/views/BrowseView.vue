@@ -379,7 +379,7 @@ function onMainDrop(e: DragEvent): void {
                 :document-base-url="activeDocumentBaseUrl"
                 :document-asset-urls="previewAssetUrls"
                 @error="(m) => MessagePlugin.error(m)"
-                @result="previewReady = true"
+                @space-ready="previewReady = true"
               />
               <div v-else class="viewport-empty">
                 <t-empty :title="t('browse.selectToPreview')" />

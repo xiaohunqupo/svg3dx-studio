@@ -39,6 +39,11 @@ const emit = defineEmits<{
   result: [EvaluationResult];
   error: [string];
   ready: [EmbedViewer];
+  /**
+   * Three.js / EmbedViewer is mounted — hide viewport skeleton; the in-viewer
+   * progress line covers document load.
+   */
+  spaceReady: [];
 }>();
 
 const host = ref<HTMLElement | null>(null);
@@ -64,6 +69,7 @@ async function ensureViewer(): Promise<EmbedViewer | null> {
     onWarnings: (w) => w.forEach((m) => console.warn("[svg3dx]", m)),
   });
   emit("ready", embed);
+  emit("spaceReady");
   return embed;
 }
 

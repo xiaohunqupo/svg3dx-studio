@@ -596,6 +596,15 @@ const contentLoading = computed(
     !!draftContent.value &&
     !result.value
 );
+/** Viewport overlay only — cleared once Three.js / interact is mounted. */
+const viewportSpaceReady = ref(false);
+const showViewportSkeleton = computed(
+  () =>
+    pageReady.value &&
+    showModel.value &&
+    !!draftContent.value &&
+    !viewportSpaceReady.value
+);
 
 function editOk(
   message: string,
@@ -1344,6 +1353,7 @@ function syncFromStore(): void {
   resetHistory();
   selected.value = null;
   result.value = null;
+  viewportSpaceReady.value = false;
   activeModelId.value = "";
   interactHost.value?.exitDrill({ select: null });
   void nextTick(() => {
@@ -2217,7 +2227,7 @@ onBeforeUnmount(() => {
           />
           <main v-if="showModel" class="viewport">
             <slot name="viewport-chrome">
-              <ViewportSkeleton v-if="contentLoading" />
+              <ViewportSkeleton v-if="showViewportSkeleton" />
               <InteractHost
                 ref="interactHost"
                 :key="file.id"
@@ -2225,6 +2235,7 @@ onBeforeUnmount(() => {
                 :model="activeModelId || undefined"
                 :document-base-url="file.documentBaseUrl"
                 :document-asset-urls="documentAssetUrls"
+                @space-ready="viewportSpaceReady = true"
                 @result="onResult"
                 @error="(m) => MessagePlugin.error(m)"
                 @pick="onViewportPick"
