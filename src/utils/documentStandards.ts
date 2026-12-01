@@ -271,6 +271,28 @@ export function introduceVendorStandard(
   return next;
 }
 
+/** Prefixes that are never treated as removable vendor standards. */
+export function isReservedXmlPrefix(prefix: string): boolean {
+  const p = prefix.trim().toLowerCase();
+  return (
+    p === "s3dx" ||
+    p === "svg" ||
+    p === "xml" ||
+    p === "xmlns" ||
+    p === "xlink"
+  );
+}
+
+/** Core / official bindings that must stay on the document root. */
+export function isCoreNamespaceBinding(binding: RootNamespaceBinding): boolean {
+  const ns = binding.namespace.trim().toLowerCase();
+  if (binding.prefix.toLowerCase() === "s3dx") return true;
+  if (ns.startsWith("urn:s3dx:")) return true;
+  if (ns === "http://www.w3.org/2000/svg") return true;
+  if (ns === "http://www.w3.org/1999/xlink") return true;
+  return isReservedXmlPrefix(binding.prefix);
+}
+
 /**
  * Count elements / attributes that use `prefix:` (excluding root `xmlns:prefix`).
  * Used when asking whether to strip standard-defined node data on remove.
@@ -295,6 +317,81 @@ export function countVendorPrefixedNodes(
     count += 1;
   }
   return count;
+}
+
+/** Count `prefix:*` usage excluding document `<prefix:profile>` stubs. */
+export function countVendorBodyUsage(content: string, prefix: string): number {
+  const total = countVendorPrefixedNodes(content, prefix);
+  if (total === 0) return 0;
+  const esc = escapeRegExp(prefix.trim());
+  const profiles =
+    content.match(new RegExp(`<${esc}:profile\\b`, "gi"))?.length ?? 0;
+  return Math.max(0, total - profiles);
+}
+
+/** Collect element/attribute prefixes used in the document body. */
+export function collectUsedXmlPrefixes(content: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of content.matchAll(/<\/?([A-Za-z_][\w.-]*):[\w.-]+\b/g)) {
+    out.add(m[1]!);
+  }
+  for (const m of content.matchAll(
+    /(?:^|\s)([A-Za-z_][\w.-]*):[\w.-]+\s*=\s*(?:"[^"]*"|'[^']*')/g
+  )) {
+    const prefix = m[1]!;
+    if (prefix.toLowerCase() === "xmlns") continue;
+    out.add(prefix);
+  }
+  return out;
+}
+
+export type StandardOptimizeStats = {
+  removedOrphanStandardNodes: number;
+  removedUnusedStandards: number;
+};
+
+/**
+ * Strip `prefix:*` markup whose prefix is not declared on the root `<svg>`.
+ * Typical leftovers after unbinding a vendor standard without stripping nodes.
+ */
+export function removeOrphanStandardNodes(content: string): {
+  content: string;
+  removed: number;
+} {
+  const declared = new Set(
+    listRootNamespaceBindings(content).map((b) => b.prefix)
+  );
+  let out = content;
+  let removed = 0;
+  for (const prefix of collectUsedXmlPrefixes(out)) {
+    if (isReservedXmlPrefix(prefix) || declared.has(prefix)) continue;
+    const before = countVendorPrefixedNodes(out, prefix);
+    if (before === 0) continue;
+    out = stripVendorPrefixedMarkup(out, prefix);
+    out = removeDocumentProfile(out, prefix);
+    removed += before;
+  }
+  return { content: out, removed };
+}
+
+/**
+ * Drop vendor `xmlns:prefix` (+ metadata profile) with no body usage.
+ * Does not remove official `s3dx` / SVG / xlink bindings.
+ */
+export function removeUnusedStandards(content: string): {
+  content: string;
+  removed: number;
+} {
+  let out = content;
+  let removed = 0;
+  for (const binding of listRootNamespaceBindings(out)) {
+    if (isCoreNamespaceBinding(binding)) continue;
+    if (countVendorBodyUsage(out, binding.prefix) > 0) continue;
+    out = removeDocumentProfile(out, binding.prefix);
+    out = patchRootAttr(out, `xmlns:${binding.prefix}`, null);
+    removed += 1;
+  }
+  return { content: out, removed };
 }
 
 /**

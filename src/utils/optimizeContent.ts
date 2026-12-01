@@ -1,12 +1,90 @@
 /**
- * Official svg3dx optimize via svg3dx-core WASM.
+ * Official svg3dx optimize via svg3dx-core WASM, plus studio standard cleanups.
  * Structural cleanup + explicit-`form` exclusivity (no reverse form inference).
  */
 
+import {
+  removeOrphanStandardNodes,
+  removeUnusedStandards,
+} from "@/utils/documentStandards";
+
 type WasmPkg = {
   default?: (module_or_path?: unknown) => Promise<unknown>;
-  optimizeXml: (input: string) => string;
+  optimizeXml: (input: string, optionsJson?: string | null) => string;
 };
+
+/** Which optimize passes to run (all on by default for AI / tools). */
+export type OptimizeOptions = {
+  removeUnsetUses: boolean;
+  removeUnreferencedGroups: boolean;
+  removeEmptyNodes: boolean;
+  removeUnusedMaterials: boolean;
+  removeUnusedParams: boolean;
+  removeEmptyStyles: boolean;
+  removeInvalidClasses: boolean;
+  normalizeForms: boolean;
+  removeOrphanStandardNodes: boolean;
+  removeUnusedStandards: boolean;
+};
+
+export type OptimizeOptionKey = keyof OptimizeOptions;
+
+/** Options handled by svg3dx-core WASM. */
+export const WASM_OPTIMIZE_OPTION_KEYS = [
+  "removeUnsetUses",
+  "removeUnreferencedGroups",
+  "removeEmptyNodes",
+  "removeUnusedMaterials",
+  "removeUnusedParams",
+  "removeEmptyStyles",
+  "removeInvalidClasses",
+  "normalizeForms",
+] as const satisfies readonly OptimizeOptionKey[];
+
+export const OPTIMIZE_OPTION_KEYS: OptimizeOptionKey[] = [
+  ...WASM_OPTIMIZE_OPTION_KEYS,
+  "removeOrphanStandardNodes",
+  "removeUnusedStandards",
+];
+
+export function defaultOptimizeOptions(): OptimizeOptions {
+  return {
+    removeUnsetUses: true,
+    removeUnreferencedGroups: true,
+    removeEmptyNodes: true,
+    removeUnusedMaterials: true,
+    removeUnusedParams: true,
+    removeEmptyStyles: true,
+    removeInvalidClasses: true,
+    normalizeForms: true,
+    removeOrphanStandardNodes: true,
+    removeUnusedStandards: true,
+  };
+}
+
+/** Dialog initial state: nothing selected until the user opts in. */
+export function emptyOptimizeOptions(): OptimizeOptions {
+  return {
+    removeUnsetUses: false,
+    removeUnreferencedGroups: false,
+    removeEmptyNodes: false,
+    removeUnusedMaterials: false,
+    removeUnusedParams: false,
+    removeEmptyStyles: false,
+    removeInvalidClasses: false,
+    normalizeForms: false,
+    removeOrphanStandardNodes: false,
+    removeUnusedStandards: false,
+  };
+}
+
+export function anyOptimizeOptionEnabled(opts: OptimizeOptions): boolean {
+  return OPTIMIZE_OPTION_KEYS.some((key) => opts[key]);
+}
+
+function anyWasmOptimizeOptionEnabled(opts: OptimizeOptions): boolean {
+  return WASM_OPTIMIZE_OPTION_KEYS.some((key) => opts[key]);
+}
 
 export type OptimizeStats = {
   removedUses: number;
@@ -17,6 +95,8 @@ export type OptimizeStats = {
   removedStyles: number;
   removedClassAttrs: number;
   removedFormAttrs: number;
+  removedOrphanStandardNodes: number;
+  removedUnusedStandards: number;
 };
 
 export type OptimizeResult = {
@@ -53,6 +133,8 @@ function emptyStats(): OptimizeStats {
     removedStyles: 0,
     removedClassAttrs: 0,
     removedFormAttrs: 0,
+    removedOrphanStandardNodes: 0,
+    removedUnusedStandards: 0,
   };
 }
 
@@ -72,25 +154,80 @@ function readStats(raw: unknown): OptimizeStats {
     removedStyles: n("removedStyles"),
     removedClassAttrs: n("removedClassAttrs"),
     removedFormAttrs: n("removedFormAttrs"),
+    removedOrphanStandardNodes: 0,
+    removedUnusedStandards: 0,
   };
 }
 
-/** Optimize document XML through svg3dx-core. */
+function wasmOptionsJson(options: OptimizeOptions): string {
+  const payload: Record<string, boolean> = {};
+  for (const key of WASM_OPTIMIZE_OPTION_KEYS) {
+    payload[key] = options[key];
+  }
+  return JSON.stringify(payload);
+}
+
+export function totalOptimizeRemoved(stats: OptimizeStats): number {
+  return (
+    stats.removedUses +
+    stats.removedGroups +
+    stats.removedContainers +
+    stats.removedMaterials +
+    stats.removedParams +
+    stats.removedStyles +
+    stats.removedClassAttrs +
+    stats.removedFormAttrs +
+    stats.removedOrphanStandardNodes +
+    stats.removedUnusedStandards
+  );
+}
+
+/** Optimize document XML through svg3dx-core (+ optional studio standard passes). */
 export async function optimizeSvg3dxContent(
-  content: string
+  content: string,
+  options: OptimizeOptions = defaultOptimizeOptions()
 ): Promise<OptimizeResult> {
-  if (!content) {
+  if (!content || !anyOptimizeOptionEnabled(options)) {
     return { content, stats: emptyStats(), changed: false };
   }
-  const wasm = await ensureWasm();
-  const raw = wasm.optimizeXml(content);
-  const parsed = JSON.parse(raw) as {
-    xml?: string;
-    changed?: boolean;
-    stats?: unknown;
-  };
-  const xml = typeof parsed.xml === "string" ? parsed.xml : content;
-  const changed =
-    typeof parsed.changed === "boolean" ? parsed.changed : xml !== content;
-  return { content: xml, stats: readStats(parsed.stats), changed };
+
+  let next = content;
+  const stats = emptyStats();
+
+  // Orphan prefixed markup can make the document invalid XML — strip first.
+  if (options.removeOrphanStandardNodes) {
+    const orphan = removeOrphanStandardNodes(next);
+    next = orphan.content;
+    stats.removedOrphanStandardNodes = orphan.removed;
+  }
+
+  if (options.removeUnusedStandards) {
+    const unused = removeUnusedStandards(next);
+    next = unused.content;
+    stats.removedUnusedStandards = unused.removed;
+  }
+
+  if (anyWasmOptimizeOptionEnabled(options)) {
+    const wasm = await ensureWasm();
+    const raw = wasm.optimizeXml(next, wasmOptionsJson(options));
+    const parsed = JSON.parse(raw) as {
+      xml?: string;
+      changed?: boolean;
+      stats?: unknown;
+    };
+    const xml = typeof parsed.xml === "string" ? parsed.xml : next;
+    const wasmStats = readStats(parsed.stats);
+    next = xml;
+    stats.removedUses = wasmStats.removedUses;
+    stats.removedGroups = wasmStats.removedGroups;
+    stats.removedContainers = wasmStats.removedContainers;
+    stats.removedMaterials = wasmStats.removedMaterials;
+    stats.removedParams = wasmStats.removedParams;
+    stats.removedStyles = wasmStats.removedStyles;
+    stats.removedClassAttrs = wasmStats.removedClassAttrs;
+    stats.removedFormAttrs = wasmStats.removedFormAttrs;
+  }
+
+  const changed = next !== content || totalOptimizeRemoved(stats) > 0;
+  return { content: next, stats, changed };
 }

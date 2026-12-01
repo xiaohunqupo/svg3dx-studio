@@ -856,48 +856,9 @@ const panelMoreOptions = computed<DropdownOption[]>(() => [
   },
 ]);
 
-/** Destructive confirm: red confirm, cancel as safer default. */
-function openDangerConfirm(options: {
-  header: string;
-  body: string;
-  confirmText: string;
-  onConfirm: () => void | Promise<void>;
-}): void {
-  const dialog = DialogPlugin.confirm({
-    header: options.header,
-    body: options.body,
-    theme: "danger",
-    confirmBtn: { content: options.confirmText, theme: "danger" },
-    cancelBtn: { content: t("app.cancel"), theme: "default" },
-    confirmOnEnter: false,
-    onOpened: () => {
-      const root = document.querySelector(
-        ".t-dialog__ctx--active .t-dialog__footer"
-      );
-      const cancel = root?.querySelector<HTMLButtonElement>(
-        ".t-button:not(.t-button--theme-danger)"
-      );
-      cancel?.focus();
-    },
-    onConfirm: async () => {
-      dialog.hide();
-      try {
-        await options.onConfirm();
-      } finally {
-        dialog.destroy();
-      }
-    },
-  });
-}
-
 function onPanelMoreClick(item: DropdownOption): void {
   if (item.value !== "optimize") return;
-  openDangerConfirm({
-    header: t("app.optimizeHeader"),
-    body: t("app.optimizeBody"),
-    confirmText: t("app.optimizeConfirm"),
-    onConfirm: () => emit("optimize"),
-  });
+  emit("optimize");
 }
 
 /** Submenu targets for「添加引用到」— models in the current document. */

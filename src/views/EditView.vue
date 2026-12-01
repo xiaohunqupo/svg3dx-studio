@@ -26,6 +26,7 @@ import NodeInspectorPanel from "@/components/NodeInspectorPanel.vue";
 import NodeTreePanel, {
   type TreeSelectPayload,
 } from "@/components/NodeTreePanel.vue";
+import OptimizeDialog from "@/components/OptimizeDialog.vue";
 import SectionProfileEditorDialog from "@/components/SectionProfileEditorDialog.vue";
 import SourceEditorPanel from "@/components/SourceEditorPanel.vue";
 import EditPageSkeleton from "@/components/skeletons/EditPageSkeleton.vue";
@@ -76,7 +77,12 @@ import {
   removeModelById,
   snippetForPathInsert,
 } from "@/utils/svgEdit";
-import { optimizeSvg3dxContent } from "@/utils/optimizeContent";
+import {
+  defaultOptimizeOptions,
+  optimizeSvg3dxContent,
+  totalOptimizeRemoved,
+  type OptimizeOptions,
+} from "@/utils/optimizeContent";
 import {
   insertEmptyStyleCategory,
   removeStyleCategory,
@@ -787,7 +793,8 @@ onMounted(async () => {
     optimize: async () => {
       if (!file.value) return editFail("no active file");
       const before = draftContent.value;
-      await onOptimize();
+      // AI / tools skip the dialog and run every pass.
+      await runOptimize(defaultOptimizeOptions());
       if (draftContent.value === before) return editOk("optimize unchanged");
       return editOk("optimized", { length: draftContent.value.length });
     },
@@ -1825,10 +1832,18 @@ async function onDeleteStyleCategory(payload: {
   MessagePlugin.success(`${t("app.deletedNode")} ${name}`);
 }
 
-async function onOptimize(): Promise<void> {
+const optimizeDialogVisible = ref(false);
+
+function onOptimize(): void {
+  if (!file.value) return;
+  optimizeDialogVisible.value = true;
+}
+
+async function runOptimize(options: OptimizeOptions): Promise<void> {
   if (!file.value) return;
   const { content, changed, stats } = await optimizeSvg3dxContent(
-    draftContent.value
+    draftContent.value,
+    options
   );
   if (!changed) {
     MessagePlugin.info(t("app.optimizeNoChange"));
@@ -1840,17 +1855,9 @@ async function onOptimize(): Promise<void> {
   await store.updateContent(file.value.id, content, true);
   await nextTick();
   treePanel.value?.syncAfterEdit("models", { select: "self" });
-  const n =
-    stats.removedUses +
-    stats.removedGroups +
-    stats.removedContainers +
-    stats.removedMaterials +
-    stats.removedParams +
-    stats.removedStyles +
-    stats.removedClassAttrs +
-    stats.removedFormAttrs;
-  const msg = t("app.optimizeDone", { n: String(n) });
-  MessagePlugin.success(msg);
+  MessagePlugin.success(
+    t("app.optimizeDone", { n: String(totalOptimizeRemoved(stats)) })
+  );
 }
 
 async function onSave(): Promise<void> {
@@ -2632,6 +2639,10 @@ onBeforeUnmount(() => {
             v-model:visible="sectionEditorOpen"
             :section-xml="sectionEditorXml"
             @confirm="onSectionProfileConfirm"
+          />
+          <OptimizeDialog
+            v-model:visible="optimizeDialogVisible"
+            @confirm="runOptimize"
           />
         </template>
       </div>

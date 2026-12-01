@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Optimize opens a dialog with selectable cleanup passes (unset uses, empty nodes, unreferenced defs, unused materials/params, empty styles, invalid class, form exclusivity, orphan standard nodes, unused standards) instead of a yes/no confirm
+
+### Added
+
+- Optimize options to strip undeclared vendor-prefixed markup and drop unused vendor `xmlns` / metadata profiles
+
 ## [0.2.2] - 2026-11-30
 
 Requires `svg3dx-viewer@^0.2.2`.
