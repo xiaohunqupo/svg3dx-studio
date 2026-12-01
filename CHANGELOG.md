@@ -45,7 +45,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 - Animation timeline: insert, zoom, and dock
 - Optional AI assistant (`showAiAssistant`), CopilotKit runtime with an OpenAI-compatible provider, and file tools
 - Create-document action. New files use `urn:s3dx:draft:0.2`
-- Local sibling builds: `build:all`, `build:all:dev`, `dev:local`
+- Local sibling builds use `:local` scripts (`build:all:local`, `dev:local`); plain `dev` / `build` / `build:all` use npm packages
 
 ### Changed
 

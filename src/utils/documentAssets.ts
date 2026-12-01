@@ -22,9 +22,25 @@ function assetKey(fileId: string, path: string): string {
   return `${fileId}::${normalizeAssetPath(path)}`;
 }
 
-/** Normalize to forward-slash relative path without leading `./`. */
+/**
+ * Normalize to forward-slash relative path without leading `./`.
+ * Collapses in-tree `..` (e.g. `assets/../a.glb` → `a.glb`). Paths that
+ * escape the document directory (`../x`) are returned as `""` (reject).
+ */
 export function normalizeAssetPath(path: string): string {
-  return path.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  const trimmed = path.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!trimmed || trimmed.startsWith("/")) return "";
+  const parts: string[] = [];
+  for (const part of trimmed.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (parts.length === 0) return "";
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return parts.join("/");
 }
 
 export function defaultAssetHref(fileName: string): string {
@@ -47,6 +63,11 @@ export async function putDocumentAsset(
   mime?: string
 ): Promise<string> {
   const normalized = normalizeAssetPath(path);
+  if (!normalized) {
+    throw new Error(
+      `asset path escapes the document directory or is empty: ${path}`
+    );
+  }
   const resolvedMime = mime || file.type || "model/gltf-binary";
   await getAssetRepository().write(fileId, normalized, file, resolvedMime);
   revokeKey(assetKey(fileId, normalized));

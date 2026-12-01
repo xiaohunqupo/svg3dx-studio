@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  needsCoreFsAccess,
   resolveAliases,
   studioPaths,
   useLocalStack,
@@ -16,11 +17,12 @@ import {
 const studioRoot = path.dirname(fileURLToPath(import.meta.url));
 const { viewerRoot, coreRoot, svg3dxRoot } = studioPaths(studioRoot);
 const local = useLocalStack();
+const allowCoreFs = needsCoreFsAccess(studioRoot);
 
 function resolveSamplePath(): string | null {
   const candidates = [
-    path.join(svg3dxRoot, "samples", "draft-0.1-example.svg3dx"),
-    path.join(svg3dxRoot, "samples", "draft-0.1-example.svg"),
+    path.join(svg3dxRoot, "samples", "draft-0.2", "draft-0.2-example.svg3dx"),
+    path.join(svg3dxRoot, "samples", "draft-0.2", "draft-0.2-point-ref.svg3dx"),
   ];
   return candidates.find((p) => fs.existsSync(p)) ?? null;
 }
@@ -141,7 +143,9 @@ export default defineConfig(({ command }) => ({
     fs: {
       allow: local
         ? [studioRoot, viewerRoot, coreRoot, svg3dxRoot]
-        : [studioRoot, svg3dxRoot],
+        : allowCoreFs
+          ? [studioRoot, coreRoot, svg3dxRoot]
+          : [studioRoot, svg3dxRoot],
     },
     // CopilotKit Runtime (`npm run copilot`) — chat + LLM settings API.
     proxy: {

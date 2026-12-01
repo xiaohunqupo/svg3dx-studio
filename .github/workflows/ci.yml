@@ -1,5 +1,5 @@
 # Build + deploy: npm packages only (no sibling checkouts / wasm-pack).
-# Local full stack: `npm run build:all` (sets SVG3DX_USE_LOCAL=1).
+# Local full stack: `npm run build:all:local` (SVG3DX_USE_LOCAL=1).
 name: CI
 
 # Pages and the Copilot Worker both publish from RELEASE_BRANCH.

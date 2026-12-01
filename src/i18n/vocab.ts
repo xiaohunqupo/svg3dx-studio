@@ -77,7 +77,6 @@ export const ATTR_LABELS = {
   form: { zh: "形式", en: "form" },
   test: { zh: "条件", en: "test" },
   active: { zh: "激活", en: "active" },
-  svg3d: { zh: "三维开关", en: "svg3d" },
 
   // appearance §8
   fill: { zh: "填充", en: "fill" },

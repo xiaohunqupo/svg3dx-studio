@@ -1,18 +1,18 @@
 /**
- * One-shot local stack build (sibling layout):
- *   svg3dx-core → svg3dx-viewer → svg3dx-studio
+ * One-shot **local** sibling stack build:
+ *   svg3dx-core (wasm) → svg3dx-viewer → svg3dx-studio (local aliases)
  *
  * Usage (from svg3dx-studio):
- *   node scripts/build-all.mjs
- *   npm run build:all
+ *   npm run build:all:local
+ *   npm run build:all:local:dev    # stop after wasm + viewer
+ *   npm run build:all:local:full   # + C DLL / header / dump_json
+ *
+ * For npm-only studio artifacts (CI-like): `npm run build:all`
  *
  * Flags:
  *   --skip-tests   skip `cargo test -p svg3dx-core`
  *   --full-core    also build C DLL + header + dump_json (cmake)
- *   --dev          stop after core wasm + viewer lib (for `npm run dev:local`)
- *
- * Sets SVG3DX_USE_LOCAL=1 so studio Vite/tsconfig resolve sibling viewer+wasm
- * instead of npm packages (CI / plain `npm run build` always use packages).
+ *   --dev          stop after core wasm + viewer lib (then `npm run dev:local`)
  *
  * Env:
  *   SVG3DX_CORE_ROOT / SVG3DX_VIEWER_ROOT  override sibling paths
@@ -91,7 +91,7 @@ const next = (title) => step(++n, total, title);
 const coreTarget = path.join(coreRoot, "target");
 const coreEnv = { CARGO_TARGET_DIR: coreTarget };
 
-console.log("svg3dx local stack build");
+console.log("svg3dx build:all:local (sibling stack)");
 console.log(`  core:   ${coreRoot}`);
 console.log(`  viewer: ${viewerRoot}`);
 console.log(`  studio: ${studioRoot}`);
@@ -160,10 +160,16 @@ run(
 next("svg3dx-viewer: tsc (build:lib)");
 run("npm", ["run", "build:lib"], viewerRoot);
 
+// Keep studio/node_modules/svg3dx-ffi-wasm in sync with the wasm just built so
+// plain `npm run dev` (no SVG3DX_USE_LOCAL) can resolve the import.
+console.log("\n==> svg3dx-studio: link local svg3dx-ffi-wasm from ../svg3dx-core/pkg");
+run("npm", ["install", "--no-save", path.join(coreRoot, "pkg")], studioRoot);
+
 if (devOnly) {
-  console.log("\n✓ stack ready for development.");
+  console.log("\n✓ local stack ready for development.");
   console.log(`  cd ${studioRoot}`);
-  console.log("  npm run dev:local");
+  console.log("  npm run dev:local   # sibling viewer + local wasm");
+  console.log("  npm run dev         # npm packages (default)");
   process.exit(0);
 }
 
@@ -181,6 +187,7 @@ console.log("\n✓ done.");
 console.log(`  studio dist:     ${path.join(studioRoot, "dist")}`);
 console.log(`  studio dist-lib: ${path.join(studioRoot, "dist-lib")}`);
 console.log(`  core wasm:       ${path.join(coreRoot, "pkg")}`);
+console.log("  run SPA:         npm run dev:local");
 if (fullCore) {
   console.log(`  core DLL:        ${path.join(coreRoot, "target", "release")}`);
 }

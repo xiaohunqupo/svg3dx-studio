@@ -8,14 +8,22 @@ import {
   packageDisplayName,
 } from "@/utils/svg3dxz";
 
+/**
+ * Draft track this Studio build follows (new docs / official sample fetch).
+ * Keep in sync with emptyDocument / svgEdit namespace URI.
+ */
+export const OFFICIAL_SAMPLES_DRAFT = "0.2";
+
+const SAMPLES_DIR = `samples/draft-${OFFICIAL_SAMPLES_DRAFT}`;
+
 const SAMPLES_API =
-  "https://api.github.com/repos/xiaohunqupo/svg3dx/contents/samples?ref=main";
+  `https://api.github.com/repos/xiaohunqupo/svg3dx/contents/${SAMPLES_DIR}?ref=main`;
 
 /** Document base for relative `s3dx:gltf` hrefs in official samples. */
 export const OFFICIAL_SAMPLES_BASE_URL =
-  "https://raw.githubusercontent.com/xiaohunqupo/svg3dx/main/samples/";
+  `https://raw.githubusercontent.com/xiaohunqupo/svg3dx/main/${SAMPLES_DIR}/`;
 
-const PREFERRED_SAMPLE = "draft-0.1-example.svg3dx";
+const PREFERRED_SAMPLE = "draft-0.2-example.svg3dx";
 
 type GithubContentEntry = {
   name: string;
@@ -76,13 +84,15 @@ export function supersededLooseNames(samples: OfficialSample[]): string[] {
   return out;
 }
 
-/** List and download all sample documents under `samples/` on main. */
+/** List and download sample documents for this Studio’s draft track. */
 export async function fetchOfficialSamples(): Promise<OfficialSample[]> {
   const listRes = await fetch(SAMPLES_API, {
     headers: { Accept: "application/vnd.github+json" },
   });
   if (!listRes.ok) {
-    throw new Error(`Official samples list failed (${listRes.status})`);
+    throw new Error(
+      `Official samples list failed (${listRes.status}) for ${SAMPLES_DIR}`
+    );
   }
 
   const entries = (await listRes.json()) as GithubContentEntry[];
@@ -92,7 +102,7 @@ export async function fetchOfficialSamples(): Promise<OfficialSample[]> {
 
   const files = preferPackageOverLoose(entries.filter(isSampleFile));
   if (!files.length) {
-    throw new Error("Official samples directory empty");
+    throw new Error(`Official samples directory empty (${SAMPLES_DIR})`);
   }
 
   const samples = await Promise.all(

@@ -19,7 +19,7 @@ import {
 import { ensureSnippetId } from "../src/utils/svgEdit.ts";
 
 const DOC = `<?xml version="1.0"?>
-<svg svg3d="true" xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
   <style>
     .skin { --material: url(#paint); }
   </style>
@@ -198,7 +198,7 @@ assert.match(patched, /id="fin"/);
 assert.match(patched, /points="0 0 0  1 0 0  0 1 0"/);
 
 const OLIVE = `<?xml version="1.0"?>
-<svg svg3d="true" xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
   <s3dx:materials>
     <s3dx:material id="olive-paint" color="0.4 0.45 0.2 1" metalness="0" roughness="0.6"/>
   </s3dx:materials>
@@ -260,7 +260,7 @@ assert.equal(override?.effective.fellBack, false);
 assert.equal(materialView(OLIVE, "defs:body.0")?.ownAttribute, "olive-paint");
 
 const BOXES = `<?xml version="1.0"?>
-<svg svg3d="true" xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
   <defs>
     <g id="main">
       <s3dx:box id="a" length="1" width="1" height="1"/>
@@ -321,7 +321,7 @@ if (moved.ok) {
 }
 
 const BARE = `<?xml version="1.0"?>
-<svg svg3d="true" xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
   <defs>
     <g id="main">
       <s3dx:box length="1" width="1" height="1"/>

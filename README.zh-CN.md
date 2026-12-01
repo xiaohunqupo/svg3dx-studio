@@ -127,16 +127,26 @@ npm run copilot   # 默认 :8200
 
 ## 开发
 
-**CI / `npm run build` / `npm run dev`** 从 **npm 包**解析 `svg3dx-viewer`（及 wasm）。  
-**`npm run build:all`** 本地编译并列的 `svg3dx-core` + `svg3dx-viewer`，再用 `SVG3DX_USE_LOCAL=1` 编 studio。
+默认命令与常见项目一样，走 **npm 包**；改并列仓时用 **`:local`**。
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm run dev` | 开发 SPA（npm 的 viewer / wasm） |
+| `npm run build` | 打 SPA（npm） |
+| `npm run build:lib` | 打可发布页面库（npm） |
+| `npm run build:all` | `build` + `build:lib`（npm，CI 同风格） |
+| `npm run dev:local` | 开发 SPA（并列 `viewer` 源码 + `core/pkg`） |
+| `npm run build:all:local` | 本地全栈：wasm → viewer → studio SPA/库 |
+| `npm run build:all:local:dev` | 只编本地 wasm + viewer，再 `dev:local` |
+| `npm run build:all:local:full` | `build:all:local` + core C DLL |
 
 ```powershell
 cd ..\svg3dx-studio
 npm ci
-npm run build              # 只走包（与 CI 相同）
-npm run build:all          # 本地 wasm → viewer → SPA + dist-lib
-npm run build:all:dev      # 本地栈就绪后：npm run dev:local
-npm run build:lib          # 从包构建页面库
+npm run dev                  # 普通开发（npm）
+npm run build:all            # 普通全量构建（npm）
+npm run build:all:local:dev  # 准备本地栈
+npm run dev:local            # 联调并列 core/viewer
 ```
 
 发布顺序（CI / Cloudflare 变绿前必须完成）：

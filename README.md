@@ -127,16 +127,26 @@ Health check: `GET /api/health` on the Worker host.
 
 ## Develop
 
-**CI / `npm run build` / `npm run dev`** resolve `svg3dx-viewer` (and wasm) from **npm**.  
-**`npm run build:all`** builds sibling `svg3dx-core` + `svg3dx-viewer`, then studio with `SVG3DX_USE_LOCAL=1`.
+Defaults match a normal app: **npm packages**. Use **`:local`** when hacking sibling repos.
+
+| Command | Role |
+| --- | --- |
+| `npm run dev` | Dev SPA (npm viewer / wasm) |
+| `npm run build` | SPA build (npm) |
+| `npm run build:lib` | Publishable page library (npm) |
+| `npm run build:all` | `build` + `build:lib` (npm, CI-style) |
+| `npm run dev:local` | Dev SPA (sibling viewer src + `core/pkg`) |
+| `npm run build:all:local` | Full local stack: wasm → viewer → studio SPA/lib |
+| `npm run build:all:local:dev` | Local wasm + viewer only, then `dev:local` |
+| `npm run build:all:local:full` | `build:all:local` + core C DLL |
 
 ```powershell
 cd ..\svg3dx-studio
 npm ci
-npm run build              # packages only (same as CI)
-npm run build:all          # local wasm → viewer → SPA + dist-lib
-npm run build:all:dev      # local stack, then: npm run dev:local
-npm run build:lib          # page library from packages
+npm run dev                  # normal (npm)
+npm run build:all            # full npm build
+npm run build:all:local:dev  # prepare sibling stack
+npm run dev:local            # work against local core/viewer
 ```
 
 Publish order (required for green CI / Cloudflare):

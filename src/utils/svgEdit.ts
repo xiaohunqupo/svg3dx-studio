@@ -155,7 +155,7 @@ function ensureSvgShell(content: string): string {
   const trimmed = content.trim();
   if (trimmed.includes("<svg")) return content;
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg version="1.1" svg3d="true" viewBox="0 0 800 600"
+<svg version="1.1" viewBox="0 0 800 600"
      xmlns="http://www.w3.org/2000/svg"
      xmlns:s3dx="${NS}">
   <defs>

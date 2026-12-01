@@ -1,8 +1,9 @@
 /**
  * Local sibling stack (core / viewer) vs npm packages.
  *
- * - CI / Cloudflare / plain `npm run build|dev`: resolve `svg3dx-viewer` from node_modules.
- * - `npm run build:all` (and `*:local` scripts): set SVG3DX_USE_LOCAL=1 and alias to siblings.
+ * Default (`dev` / `build` / `build:all`): resolve from node_modules.
+ * Local (`dev:local` / `build:local` / `build:all:local`): SVG3DX_USE_LOCAL=1 →
+ *   sibling `../svg3dx-viewer/src` + `../svg3dx-core/pkg`.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -13,6 +14,15 @@ const studioRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 
 export function useLocalStack() {
   return process.env.SVG3DX_USE_LOCAL === "1";
+}
+
+/** True when Vite may read sibling core/pkg (explicit local or wasm fallback alias). */
+export function needsCoreFsAccess(studio = studioRoot) {
+  if (useLocalStack()) return true;
+  const { coreRoot } = studioPaths(studio);
+  const wasmEntry = path.join(coreRoot, "pkg/svg3dx_ffi_wasm.js");
+  const wasmPkg = path.join(studio, "node_modules", "svg3dx-ffi-wasm");
+  return !fs.existsSync(wasmPkg) && fs.existsSync(wasmEntry);
 }
 
 export function studioPaths(studio = studioRoot) {
@@ -35,9 +45,12 @@ export function resolveAliases(studio = studioRoot) {
   const alias = {
     "@": path.join(studio, "src"),
   };
-  if (useLocalStack()) {
-    const viewerEntry = path.join(viewerRoot, "src/index.ts");
-    const wasmEntry = path.join(coreRoot, "pkg/svg3dx_ffi_wasm.js");
+  const viewerEntry = path.join(viewerRoot, "src/index.ts");
+  const wasmEntry = path.join(coreRoot, "pkg/svg3dx_ffi_wasm.js");
+  const wasmPkg = path.join(studio, "node_modules", "svg3dx-ffi-wasm");
+  const local = useLocalStack();
+
+  if (local) {
     if (!fs.existsSync(viewerEntry)) {
       throw new Error(
         `[svg3dx-studio] SVG3DX_USE_LOCAL=1 but viewer entry missing: ${viewerEntry}`
@@ -46,16 +59,24 @@ export function resolveAliases(studio = studioRoot) {
     if (!fs.existsSync(wasmEntry)) {
       throw new Error(
         `[svg3dx-studio] SVG3DX_USE_LOCAL=1 but wasm pkg missing: ${wasmEntry}\n` +
-          `Run \`npm run build:all\` (or wasm-pack) first.`
+          `Run \`npm run build:all:local\` (or wasm-pack) first.`
       );
     }
     alias["svg3dx-viewer"] = viewerEntry;
+    alias["svg3dx-ffi-wasm"] = wasmEntry;
+    return alias;
+  }
+
+  // Plain `npm run dev/build`: prefer node_modules. If the package is missing
+  // (not hoisted / not listed) but a sibling wasm-pack output exists — e.g.
+  // after `npm run build:all:local` — alias it so studio can still resolve.
+  if (!fs.existsSync(wasmPkg) && fs.existsSync(wasmEntry)) {
     alias["svg3dx-ffi-wasm"] = wasmEntry;
   }
   return alias;
 }
 
-/** Run a command with SVG3DX_USE_LOCAL=1 (for build:all / *:local scripts). */
+/** Run a command with SVG3DX_USE_LOCAL=1 (`*:local` scripts). */
 export function runWithLocalStack(argv) {
   if (!argv.length) {
     console.error("usage: node scripts/with-local-stack.mjs <command> [args...]");
