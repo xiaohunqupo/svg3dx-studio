@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { FileAddIcon, UploadIcon } from "tdesign-icons-vue-next";
+import { FileAddIcon, FolderOpenIcon, UploadIcon } from "tdesign-icons-vue-next";
 import type { UploadFile } from "tdesign-vue-next";
 import { useI18n } from "@/i18n";
+import { pickFolderFiles } from "@/utils/browserFileImport";
 
 const props = withDefaults(
   defineProps<{
@@ -21,6 +22,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const uploadFiles = ref<UploadFile[]>([]);
 const uploadRef = ref<{ triggerUpload?: () => void } | null>(null);
+const pickingFolder = ref(false);
 
 const title = computed(() =>
   props.compact ? t("browse.dropCompact") : t("browse.openTitle")
@@ -35,9 +37,23 @@ function onSelectChange(files: File[]): void {
   uploadFiles.value = [];
 }
 
+async function onChooseFolder(): Promise<void> {
+  if (pickingFolder.value) return;
+  pickingFolder.value = true;
+  try {
+    const files = await pickFolderFiles();
+    if (files.length) emit("files", files);
+  } finally {
+    pickingFolder.value = false;
+  }
+}
+
 defineExpose({
   openPicker() {
     uploadRef.value?.triggerUpload?.();
+  },
+  openFolderPicker() {
+    void onChooseFolder();
   },
 });
 </script>
@@ -58,20 +74,57 @@ defineExpose({
   >
     <template #dragContent>
       <div class="drag-content" :class="{ compact }">
-        <UploadIcon v-if="!compact" class="drag-icon" size="40px" />
-        <FileAddIcon v-else class="drag-icon" size="22px" />
-        <div class="text">
-          <div class="title">{{ title }}</div>
-          <div v-if="!compact" class="hint">{{ resolvedHint }}</div>
-        </div>
-        <t-button
-          v-if="!compact"
-          theme="primary"
-          variant="base"
-          @click.stop="uploadRef?.triggerUpload?.()"
-        >
-          {{ t("browse.chooseFiles") }}
-        </t-button>
+        <template v-if="!compact">
+          <UploadIcon class="drag-icon" size="40px" />
+          <div class="text">
+            <div class="title">{{ title }}</div>
+            <div class="hint">{{ resolvedHint }}</div>
+          </div>
+          <div class="actions" @click.stop>
+            <t-button
+              theme="primary"
+              variant="base"
+              @click="uploadRef?.triggerUpload?.()"
+            >
+              {{ t("browse.chooseFiles") }}
+            </t-button>
+            <t-button
+              theme="default"
+              variant="outline"
+              :loading="pickingFolder"
+              @click="onChooseFolder"
+            >
+              <template #icon><FolderOpenIcon /></template>
+              {{ t("browse.chooseFolder") }}
+            </t-button>
+          </div>
+        </template>
+        <template v-else>
+          <div class="compact-head">
+            <FileAddIcon class="drag-icon" size="20px" />
+            <div class="title">{{ title }}</div>
+          </div>
+          <div class="compact-actions" @click.stop>
+            <t-button
+              size="small"
+              theme="primary"
+              variant="text"
+              @click="uploadRef?.triggerUpload?.()"
+            >
+              {{ t("browse.chooseFiles") }}
+            </t-button>
+            <t-button
+              size="small"
+              theme="primary"
+              variant="text"
+              :loading="pickingFolder"
+              @click="onChooseFolder"
+            >
+              <template #icon><FolderOpenIcon /></template>
+              {{ t("browse.chooseFolder") }}
+            </t-button>
+          </div>
+        </template>
       </div>
     </template>
   </t-upload>
@@ -93,12 +146,11 @@ defineExpose({
   padding: 36px 28px;
 }
 
-/* TDesign default is height:144px — must override height, not only min-height. */
 .dropzone-upload.compact :deep(.t-upload__dragger) {
-  height: 60px;
-  min-height: 60px;
-  padding: 0 14px;
-  overflow: hidden;
+  height: auto;
+  min-height: 64px;
+  padding: 8px 10px;
+  overflow: visible;
 }
 
 .drag-content {
@@ -113,9 +165,7 @@ defineExpose({
 }
 
 .drag-content.compact {
-  flex-direction: row;
-  justify-content: flex-start;
-  gap: 8px;
+  gap: 2px;
 }
 
 .drag-icon {
@@ -125,9 +175,6 @@ defineExpose({
 
 .text {
   min-width: 0;
-}
-
-.drag-content:not(.compact) .text {
   text-align: center;
 }
 
@@ -137,13 +184,42 @@ defineExpose({
   letter-spacing: 0.01em;
 }
 
-.drag-content.compact .title {
+.compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.compact-head .title {
   font-size: 13px;
   font-weight: 500;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hint {
   font-size: 13px;
   color: var(--td-text-color-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+.compact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 4px;
+  width: 100%;
 }
 </style>

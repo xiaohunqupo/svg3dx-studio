@@ -4,6 +4,10 @@ import { createFileId } from "@/repos/ids";
 import { getDocumentRepository } from "@/repos/runtime";
 import type { StudioDocument } from "@/repos/types";
 import {
+  getBrowseFolder,
+  withBrowseFolder,
+} from "@/utils/browserFileImport";
+import {
   deleteDocumentAssets,
   ingestPackageAssets,
   listDocumentAssets,
@@ -28,6 +32,14 @@ function normalizeName(name: string): string {
 function namesEqual(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
+
+export type UpsertDocumentOpts = {
+  select?: boolean;
+  id?: string;
+  documentBaseUrl?: string;
+  /** Virtual browse-tree folder (posix, relative to import root). */
+  browseFolder?: string;
+};
 
 export class FileNameConflictError extends Error {
   readonly conflictingId: string;
@@ -88,13 +100,19 @@ export const useFilesStore = defineStore("files", () => {
     await writeActiveId(id);
   }
 
-  function findByName(name: string): StudioDocument | undefined {
-    return files.value.find((f) => namesEqual(f.name, name));
+  function findByName(
+    name: string,
+    browseFolder = ""
+  ): StudioDocument | undefined {
+    return files.value.find(
+      (f) =>
+        namesEqual(f.name, name) && getBrowseFolder(f) === browseFolder
+    );
   }
 
-  function assertUniqueName(name: string): string {
+  function assertUniqueName(name: string, browseFolder = ""): string {
     const normalized = normalizeName(name);
-    const existing = findByName(normalized);
+    const existing = findByName(normalized, browseFolder);
     if (existing) {
       throw new FileNameConflictError(existing.id, existing.name);
     }
@@ -104,16 +122,22 @@ export const useFilesStore = defineStore("files", () => {
   async function insertNewDocument(
     name: string,
     content: string,
-    opts?: { select?: boolean; documentBaseUrl?: string }
+    opts?: {
+      select?: boolean;
+      documentBaseUrl?: string;
+      browseFolder?: string;
+    }
   ): Promise<StudioDocument> {
     const repo = getDocumentRepository();
+    const browseFolder = opts?.browseFolder ?? "";
     const file: StudioDocument = {
       id: createFileId(),
-      name: assertUniqueName(name),
+      name: assertUniqueName(name, browseFolder),
       content,
       updatedAt: Date.now(),
       dirty: false,
       documentBaseUrl: opts?.documentBaseUrl,
+      meta: withBrowseFolder(undefined, browseFolder),
     };
     files.value = [file, ...files.value];
     await repo.save(file);
@@ -159,6 +183,7 @@ export const useFilesStore = defineStore("files", () => {
     const file = await insertNewDocument(name, source.content, {
       select: opts?.select,
       documentBaseUrl: source.documentBaseUrl,
+      browseFolder: getBrowseFolder(source),
     });
     const assets = await listDocumentAssets(sourceId);
     for (const asset of assets) {
@@ -210,16 +235,29 @@ export const useFilesStore = defineStore("files", () => {
   async function upsertFromText(
     name: string,
     content: string,
-    opts?: { select?: boolean; id?: string; documentBaseUrl?: string }
+    opts?: UpsertDocumentOpts
   ): Promise<StudioDocument> {
     const repo = getDocumentRepository();
     const now = Date.now();
+    const browseFolder =
+      opts?.browseFolder !== undefined
+        ? opts.browseFolder
+        : undefined;
     const existing = opts?.id
       ? files.value.find((f) => f.id === opts.id)
-      : files.value.find((f) => f.name === name);
+      : files.value.find(
+          (f) =>
+            f.name === name &&
+            (browseFolder === undefined ||
+              getBrowseFolder(f) === browseFolder)
+        );
 
     let file: StudioDocument;
     if (existing) {
+      const nextFolder =
+        browseFolder !== undefined
+          ? browseFolder
+          : getBrowseFolder(existing);
       file = {
         ...existing,
         name: normalizeName(name),
@@ -230,6 +268,7 @@ export const useFilesStore = defineStore("files", () => {
           opts?.documentBaseUrl !== undefined
             ? opts.documentBaseUrl
             : existing.documentBaseUrl,
+        meta: withBrowseFolder(existing.meta, nextFolder),
       };
       files.value = files.value.map((f) => (f.id === file.id ? file : f));
     } else {
@@ -240,6 +279,7 @@ export const useFilesStore = defineStore("files", () => {
         updatedAt: now,
         dirty: false,
         documentBaseUrl: opts?.documentBaseUrl,
+        meta: withBrowseFolder(undefined, browseFolder ?? ""),
       };
       files.value = [file, ...files.value];
     }
@@ -253,7 +293,8 @@ export const useFilesStore = defineStore("files", () => {
   }
 
   async function addBrowserFiles(
-    list: FileList | File[]
+    list: FileList | File[],
+    opts?: { browseFolderByName?: Record<string, string> }
   ): Promise<StudioDocument[]> {
     const arr = Array.from(list).filter(
       (f) => /\.(svg|svg3dx)$/i.test(f.name) || isSvg3dxzFileName(f.name)
@@ -262,6 +303,7 @@ export const useFilesStore = defineStore("files", () => {
 
     const created: StudioDocument[] = [];
     for (const f of arr) {
+      const browseFolder = opts?.browseFolderByName?.[f.name];
       if (isSvg3dxzFileName(f.name)) {
         const opened = await openSvg3dxzBytes(await f.arrayBuffer());
         // Empty base URL: sidecars come from the package via documentAssets, not HTTP.
@@ -271,13 +313,19 @@ export const useFilesStore = defineStore("files", () => {
           {
             select: false,
             documentBaseUrl: "",
+            browseFolder,
           }
         );
         await ingestPackageAssets(file.id, opened.assets);
         created.push(file);
       } else {
         const text = await f.text();
-        created.push(await upsertFromText(f.name, text, { select: false }));
+        created.push(
+          await upsertFromText(f.name, text, {
+            select: false,
+            browseFolder,
+          })
+        );
       }
     }
     if (created.length) {
@@ -285,6 +333,48 @@ export const useFilesStore = defineStore("files", () => {
       await writeActiveId(created[0].id);
     }
     return created;
+  }
+
+  /**
+   * Import one planned browser document (loose XML or `.svg3dxz`), preserving
+   * its browse-tree folder.
+   */
+  async function importBrowserDocument(opts: {
+    file: File;
+    displayName: string;
+    browseFolder?: string;
+    select?: boolean;
+  }): Promise<StudioDocument> {
+    const browseFolder = opts.browseFolder ?? "";
+    if (isSvg3dxzFileName(opts.file.name)) {
+      const opened = await openSvg3dxzBytes(await opts.file.arrayBuffer());
+      const file = await upsertFromText(opts.displayName, opened.mainXml, {
+        select: opts.select ?? false,
+        documentBaseUrl: "",
+        browseFolder,
+      });
+      await ingestPackageAssets(file.id, opened.assets);
+      return file;
+    }
+    const text = await opts.file.text();
+    return upsertFromText(opts.displayName, text, {
+      select: opts.select ?? false,
+      browseFolder,
+    });
+  }
+
+  /** Remove every document whose browse folder equals or is under `folderPath`. */
+  async function removeBrowseFolder(folderPath: string): Promise<number> {
+    const prefix = folderPath.replace(/\/+$/, "");
+    if (!prefix) return 0;
+    const targets = files.value.filter((f) => {
+      const folder = getBrowseFolder(f);
+      return folder === prefix || folder.startsWith(`${prefix}/`);
+    });
+    for (const f of targets) {
+      await remove(f.id);
+    }
+    return targets.length;
   }
 
   async function updateContent(
@@ -317,11 +407,23 @@ export const useFilesStore = defineStore("files", () => {
     return next;
   }
 
+  /** Reload last persisted document body and clear the dirty flag. */
+  async function discardChanges(id: string): Promise<StudioDocument | null> {
+    const target = files.value.find((f) => f.id === id);
+    if (!target) return null;
+    const saved = await getDocumentRepository().get(id);
+    const next: StudioDocument = saved
+      ? { ...saved, dirty: false }
+      : { ...target, dirty: false };
+    files.value = files.value.map((f) => (f.id === id ? next : f));
+    return next;
+  }
+
   async function rename(id: string, name: string): Promise<void> {
     const target = files.value.find((f) => f.id === id);
     if (!target) return;
     const normalized = ensureDocumentFileName(normalizeName(name));
-    const clash = findByName(normalized);
+    const clash = findByName(normalized, getBrowseFolder(target));
     if (clash && clash.id !== id) {
       throw new FileNameConflictError(clash.id, clash.name);
     }
@@ -380,10 +482,13 @@ export const useFilesStore = defineStore("files", () => {
     importDocument,
     upsertFromText,
     addBrowserFiles,
+    importBrowserDocument,
     updateContent,
+    discardChanges,
     persist,
     rename,
     remove,
+    removeBrowseFolder,
     clearAll,
     getById,
   };

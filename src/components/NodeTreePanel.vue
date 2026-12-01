@@ -3,6 +3,7 @@ import { computed, h, nextTick, ref, watch, type Component } from "vue";
 import {
   AddIcon,
   BrushIcon,
+  CatalogIcon,
   ChartBubbleIcon,
   DeleteIcon,
   EditIcon,
@@ -16,6 +17,23 @@ import {
   PaletteIcon,
   WidgetIcon,
 } from "tdesign-icons-vue-next";
+import { storeToRefs } from "pinia";
+import { useStandardsStore } from "@/stores/standards";
+import {
+  buildVendorCatalogTree,
+  filterAddableCatalog,
+  listDocumentVendorStandards,
+  vendorStandardDisplayName,
+} from "@/standards/display";
+import {
+  officialStandardTitle,
+  OFFICIAL_STANDARD,
+} from "@/standards/official";
+import type { RegistryEntry } from "@/standards/types";
+import {
+  countVendorPrefixedNodes,
+  resolveStandardPrefix,
+} from "@/utils/documentStandards";
 import {
   buildAssetPathTree,
   packageTreePaths,
@@ -189,6 +207,12 @@ const emit = defineEmits<{
   deleteElement: [payload: { path: string }];
   deleteStyleCategory: [payload: { path: string; name: string }];
   optimize: [];
+  /** Patch document xmlns / metadata for newly introduced vendor standards. */
+  introduceStandards: [entries: RegistryEntry[]];
+  /** Drop document xmlns / metadata for a removed vendor standard. */
+  removeStandard: [
+    payload: { entry: RegistryEntry; stripNodes: boolean },
+  ];
 }>();
 
 const { t, tagLabel, elementLabel } = useI18n();
@@ -199,7 +223,8 @@ type TreeKind =
   | "geometry"
   | "style"
   | "material"
-  | "resource";
+  | "resource"
+  | "standard";
 
 type TreeItem = {
   value: string;
@@ -225,6 +250,10 @@ type TreeItem = {
     resourcePath?: string;
     /** Folder vs leaf file under Resources. */
     resourceKind?: "folder" | "file";
+    /** Introduced standard namespace URI. */
+    standardNamespace?: string;
+    standardSource?: "official" | "vendor";
+    standardValid?: boolean;
     /** Tree trailing action button(s). */
     action?:
       | "add-group"
@@ -233,6 +262,7 @@ type TreeItem = {
       | "add-material"
       | "add-animate"
       | "add-style"
+      | "add-standard"
       | "model-more"
       | "use-more"
       /** Geometry leaf / non-group: more menu with delete. */
@@ -248,7 +278,9 @@ type TreeItem = {
       /** Material row: more menu with delete. */
       | "material-more"
       /** Style category row: more menu with delete. */
-      | "style-more";
+      | "style-more"
+      /** Vendor standard row: more menu with remove. */
+      | "standard-more";
     /** Own `id` on `<s3dx:use>` when present. */
     useId?: string;
     /** Bare href target group id (no `#`); empty when unset. */
@@ -263,9 +295,43 @@ type TreeItem = {
   };
 };
 
+const standardsStore = useStandardsStore();
+const { vendorIntroduced, vendorCatalog, validity } =
+  storeToRefs(standardsStore);
+const addStandardDialogVisible = ref(false);
+const selectedStandardNamespaces = ref<string[]>([]);
+
+/** Remembered + catalog rows used to label document xmlns bindings. */
+const knownStandardEntries = computed(() => [
+  ...vendorIntroduced.value,
+  ...vendorCatalog.value,
+]);
+
+/** Standards tree follows the document (undo/redo safe), not localStorage alone. */
+const documentStandards = computed(() => {
+  const vendors = listDocumentVendorStandards(
+    props.content ?? "",
+    knownStandardEntries.value,
+    validity.value
+  );
+  return [
+    { ...OFFICIAL_STANDARD, valid: true as const },
+    ...vendors,
+  ];
+});
+
+const addableCatalogForDocument = computed(() =>
+  filterAddableCatalog(vendorCatalog.value, props.content ?? "")
+);
+
+const addableCatalogTree = computed(() =>
+  buildVendorCatalogTree(addableCatalogForDocument.value)
+);
+
 const treeData = ref<TreeItem[]>([]);
 const actived = ref<string[]>([]);
 const expanded = ref<string[]>([
+  "standards",
   "models",
   "defs",
   "materials",
@@ -579,6 +645,7 @@ function ancestorPaths(path: string): string[] {
     }
     return parts;
   }
+  if (path.startsWith("standard:")) return ["standards"];
   if (path.startsWith("style:")) return ["style"];
   if (path.startsWith("material:")) return ["materials"];
   if (path.startsWith("anim:")) return ["animations"];
@@ -653,6 +720,7 @@ function focusAfterEdit(
   mode: "last-child" | "self" = "last-child"
 ): void {
   ensureExpanded([
+    "standards",
     "models",
     "defs",
     "materials",
@@ -1050,6 +1118,158 @@ const materialMoreOptions = computed<DropdownOption[]>(() => [
   },
 ]);
 
+const standardMoreOptions = computed<DropdownOption[]>(() => [
+  {
+    content: t("app.standardsRemove"),
+    value: "delete",
+    theme: "error",
+    prefixIcon: () => h(DeleteIcon),
+  },
+]);
+
+async function openAddStandards(): Promise<void> {
+  if (!standardsStore.vendorBaseUrl) {
+    MessagePlugin.warning(t("app.standardsAddEmptyBase"));
+    return;
+  }
+  selectedStandardNamespaces.value = [];
+  addStandardDialogVisible.value = true;
+  await standardsStore.refreshVendorCatalog();
+  if (standardsStore.catalogError === "empty") {
+    MessagePlugin.warning(t("app.standardsAddEmptyBase"));
+    addStandardDialogVisible.value = false;
+    return;
+  }
+  if (standardsStore.catalogError) {
+    MessagePlugin.error(
+      t("app.standardsAddLoadFailed", {
+        detail: standardsStore.catalogError,
+      })
+    );
+  }
+}
+
+function confirmAddStandards(): void {
+  const wanted = new Set(selectedStandardNamespaces.value);
+  const entries = addableCatalogForDocument.value.filter((e) =>
+    wanted.has(e.namespace)
+  );
+  addStandardDialogVisible.value = false;
+  selectedStandardNamespaces.value = [];
+  if (entries.length) emit("introduceStandards", entries);
+}
+
+function onStandardMoreClick(
+  item: TreeItem,
+  dropdown: { value?: string | number | object }
+): void {
+  if (dropdown?.value !== "delete") return;
+  const namespace = item.meta.standardNamespace;
+  if (!namespace || item.meta.standardSource === "official") {
+    MessagePlugin.info(t("app.standardsOfficialLocked"));
+    return;
+  }
+  const entry = documentStandards.value.find(
+    (row) => row.namespace === namespace && row.source === "vendor"
+  );
+  if (!entry) {
+    MessagePlugin.info(t("app.standardsOfficialLocked"));
+    return;
+  }
+  const prefix = resolveStandardPrefix(entry);
+  const nodeCount = countVendorPrefixedNodes(props.content ?? "", prefix);
+  // Mutable flag updated by the checkbox; do not default-strip when unsure.
+  const stripState = { checked: nodeCount > 0 };
+
+  const dialog = DialogPlugin.confirm({
+    header: t("app.standardsRemoveHeader"),
+    body: () =>
+      h(
+        "div",
+        {
+          style: {
+            display: "flex",
+            flexDirection: "column",
+            gap: "12px",
+            fontSize: "14px",
+            lineHeight: "1.5",
+          },
+        },
+        [
+          h(
+            "p",
+            { style: { margin: "0" } },
+            t("app.standardsRemoveBody", { name: item.label })
+          ),
+          nodeCount > 0
+            ? h(
+                "label",
+                {
+                  style: {
+                    display: "flex",
+                    alignItems: "flex-start",
+                    gap: "8px",
+                    cursor: "pointer",
+                    userSelect: "none",
+                  },
+                },
+                [
+                  h("input", {
+                    type: "checkbox",
+                    // Uncontrolled — a controlled `checked` resets when the
+                    // DialogPlugin body re-renders and ignores uncheck.
+                    defaultChecked: true,
+                    style: { marginTop: "3px" },
+                    onClick: (ev: Event) => {
+                      stripState.checked = (
+                        ev.target as HTMLInputElement
+                      ).checked;
+                    },
+                    onChange: (ev: Event) => {
+                      stripState.checked = (
+                        ev.target as HTMLInputElement
+                      ).checked;
+                    },
+                  }),
+                  h(
+                    "span",
+                    t("app.standardsRemoveStripNodes", { n: nodeCount })
+                  ),
+                ]
+              )
+            : null,
+        ]
+      ),
+    theme: "danger",
+    confirmBtn: { content: t("app.standardsRemoveConfirm"), theme: "danger" },
+    cancelBtn: { content: t("app.cancel"), theme: "default" },
+    confirmOnEnter: false,
+    onOpened: () => {
+      const root = document.querySelector(
+        ".t-dialog__ctx--active .t-dialog__footer"
+      );
+      const cancel = root?.querySelector<HTMLButtonElement>(
+        ".t-button:not(.t-button--theme-danger)"
+      );
+      cancel?.focus();
+    },
+    onConfirm: async () => {
+      // Prefer live DOM value if still present; never fall back to "strip".
+      const box = document.querySelector<HTMLInputElement>(
+        ".t-dialog__ctx--active input[type='checkbox']"
+      );
+      const stripNodes =
+        nodeCount > 0 && (box ? box.checked : stripState.checked);
+      dialog.hide();
+      try {
+        emit("removeStandard", { entry, stripNodes });
+      } finally {
+        dialog.destroy();
+      }
+    },
+  });
+}
+
 /** Style category row “more” menu: delete. */
 const styleMoreOptions = computed<DropdownOption[]>(() => [
   {
@@ -1352,6 +1572,33 @@ function buildTree(
 
   const sections: TreeItem[] = [
     {
+      value: "standards",
+      label: tagLabel("standards"),
+      meta: {
+        kind: "section",
+        icon: CatalogIcon,
+        action: "add-standard",
+      },
+      children: documentStandards.value.map((row) => ({
+        value: `standard:${row.namespace}`,
+        label:
+          row.source === "official"
+            ? officialStandardTitle(locale.value)
+            : vendorStandardDisplayName(row),
+        meta: {
+          kind: "standard" as const,
+          icon: CatalogIcon,
+          standardNamespace: row.namespace,
+          standardSource: row.source,
+          standardValid: row.valid,
+          action:
+            row.source === "official"
+              ? undefined
+              : ("standard-more" as const),
+        },
+      })),
+    },
+    {
       value: "models",
       label: tagLabel("models"),
       meta: { kind: "section", icon: ModelIcon, action: "add-model" },
@@ -1543,6 +1790,13 @@ function materialsStructureKey(content: string): string {
     .join("\n");
 }
 
+/** Root xmlns vendor bindings — drives the 标准集 tree with undo/redo. */
+function standardsStructureKey(content: string): string {
+  return listDocumentVendorStandards(content, knownStandardEntries.value)
+    .map((row) => `${row.prefix ?? ""}:${row.namespace}`)
+    .join("\n");
+}
+
 function resultStructureKey(r: EvaluationResult): string {
   const walk = (inst: GeometryInstruction): string => {
     const kids = childrenOf(inst).map(walk).join(",");
@@ -1572,6 +1826,7 @@ watch(
       const resourceKeys = (treeData.value.find((n) => n.value === "resources")
         ?.children ?? []).flatMap(collectResourceExpandKeys);
       expanded.value = [
+        "standards",
         "models",
         "defs",
         "materials",
@@ -1600,7 +1855,8 @@ watch(
       styleAttachmentKey(prev) === styleAttachmentKey(content) &&
       defsStructureKey(prev) === defsStructureKey(content) &&
       rootAnimsStructureKey(prev) === rootAnimsStructureKey(content) &&
-      materialsStructureKey(prev) === materialsStructureKey(content)
+      materialsStructureKey(prev) === materialsStructureKey(content) &&
+      standardsStructureKey(prev) === standardsStructureKey(content)
     ) {
       return;
     }
@@ -1611,6 +1867,14 @@ watch(
 watch(locale, () => {
   if (props.result) rebuildTree();
 });
+
+watch(
+  [documentStandards, vendorIntroduced],
+  () => {
+    if (props.result) rebuildTree();
+  },
+  { deep: true }
+);
 
 function assetPathsKey(paths: string[] | undefined): string {
   return (paths ?? []).slice().sort().join("\n");
@@ -1648,12 +1912,14 @@ function onActive(values: Array<string | number>): void {
     return;
   }
   if (
+    path === "standards" ||
     path === "models" ||
     path === "defs" ||
     path === "materials" ||
     path === "style" ||
     path === "resources" ||
-    path.startsWith("resource:")
+    path.startsWith("resource:") ||
+    path.startsWith("standard:")
   ) {
     return;
   }
@@ -1700,6 +1966,10 @@ function labelHint(item: TreeItem | undefined): string {
   const meta = item?.meta;
   if (!meta) return "";
   if (meta.kind === "resource") return "";
+  if (meta.kind === "standard") {
+    if (meta.standardSource === "official") return t("app.standardsOfficial");
+    return meta.standardNamespace ?? "";
+  }
   if (meta.kind === "style") {
     // Category rows: do not hint a single consumer id (many may share it).
     if (meta.styleScope === "root") return ":root";
@@ -2085,6 +2355,13 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
             v-if="labelHint(node.data as TreeItem | undefined)"
             class="tree-label-hint"
           >{{ labelHint(node.data as TreeItem | undefined) }}</span>
+          <span
+            v-if="
+              (node.data as TreeItem | undefined)?.meta?.kind === 'standard' &&
+              (node.data as TreeItem | undefined)?.meta?.standardValid === false
+            "
+            class="tree-standard-invalid"
+          >{{ t("app.standardsInvalid") }}</span>
         </span>
       </template>
       <template #operations="{ node }">
@@ -2166,6 +2443,22 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
           :title="t('app.addStyleCategory')"
           :aria-label="t('app.addStyleCategory')"
           @click="onAddStyleCategory"
+          @mousedown.stop
+        >
+          <template #icon><AddIcon /></template>
+        </t-button>
+        <t-button
+          v-else-if="
+            (node.data as TreeItem | undefined)?.meta?.action === 'add-standard'
+          "
+          class="tree-action"
+          theme="default"
+          shape="square"
+          variant="text"
+          size="small"
+          :title="t('app.standardsAddTooltip')"
+          :aria-label="t('app.standardsAdd')"
+          @click="openAddStandards"
           @mousedown.stop
         >
           <template #icon><AddIcon /></template>
@@ -2402,9 +2695,90 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
             <template #icon><MoreIcon /></template>
           </t-button>
         </t-dropdown>
+        <t-dropdown
+          v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'standard-more'"
+          :options="standardMoreOptions"
+          :max-column-width="160"
+          :min-column-width="120"
+          trigger="click"
+          placement="bottom-right"
+          @click="(item) => onStandardMoreClick(node.data as TreeItem, item)"
+        >
+          <t-button
+            class="tree-action"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+            @mousedown.stop
+            @click.stop
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
         <span v-else class="tree-action-spacer" aria-hidden="true" />
       </template>
     </t-tree>
+
+    <t-dialog
+      v-model:visible="addStandardDialogVisible"
+      :header="t('app.standardsAddTitle')"
+      :confirm-btn="{
+        content: t('app.standardsAddConfirm'),
+        disabled:
+          !selectedStandardNamespaces.length || standardsStore.catalogLoading,
+      }"
+      :cancel-btn="t('app.cancel')"
+      width="480px"
+      @confirm="confirmAddStandards"
+    >
+      <div v-if="standardsStore.catalogLoading" class="add-status">
+        {{ t("browse.fetchingSamples") }}
+      </div>
+      <div
+        v-else-if="
+          standardsStore.catalogError && standardsStore.catalogError !== 'empty'
+        "
+        class="add-status add-status--error"
+      >
+        {{
+          t("app.standardsAddLoadFailed", {
+            detail: standardsStore.catalogError,
+          })
+        }}
+      </div>
+      <div
+        v-else-if="!addableCatalogForDocument.length"
+        class="add-status"
+      >
+        {{ t("app.standardsAddNone") }}
+      </div>
+      <t-tree
+        v-else
+        v-model:value="selectedStandardNamespaces"
+        class="add-catalog-tree"
+        :data="addableCatalogTree"
+        checkable
+        hover
+        line
+        expand-all
+        value-mode="onlyLeaf"
+        :transition="false"
+        :keys="{ value: 'value', label: 'label', children: 'children' }"
+      >
+        <template #label="{ node }">
+          <span class="add-catalog-label">
+            <span class="add-catalog-name">{{ node.label }}</span>
+            <span
+              v-if="node.data?.namespace"
+              class="add-catalog-ns"
+            >{{ node.data.namespace }}</span>
+          </span>
+        </template>
+      </t-tree>
+    </t-dialog>
   </aside>
 </template>
 
@@ -2497,6 +2871,53 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
   font-size: 11px;
   color: var(--td-text-color-secondary);
   opacity: 0.85;
+}
+
+:deep(.tree-standard-invalid) {
+  flex-shrink: 0;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--td-error-color);
+}
+
+.add-status {
+  font-size: 13px;
+  color: var(--td-text-color-secondary);
+}
+
+.add-status--error {
+  color: var(--td-error-color);
+}
+
+.add-catalog-tree {
+  max-height: 360px;
+  overflow: auto;
+}
+
+.add-catalog-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.add-catalog-name {
+  font-size: 13px;
+  color: var(--td-text-color-primary);
+}
+
+.add-catalog-ns {
+  font-size: 11px;
+  color: var(--td-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:deep(.add-catalog-tree .t-tree__label) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 /* Keep row actions from inheriting `.t-tree__item--open .t-icon` brand color. */

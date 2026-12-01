@@ -133,6 +133,29 @@ export default defineConfig(({ command }) => ({
           res.setHeader("Content-Type", type);
           fs.createReadStream(filePath).pipe(res);
         });
+        // Local vendor standards root (`registry.xml` + nsdefs) during `vite dev`.
+        const namespacesDir = path.join(svg3dxRoot, "namespaces");
+        server.middlewares.use("/svg3dx-namespaces", (req, res, next) => {
+          const rel = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/");
+          const filePath = path.normalize(path.join(namespacesDir, rel));
+          if (
+            !filePath.startsWith(namespacesDir) ||
+            !fs.existsSync(filePath) ||
+            !fs.statSync(filePath).isFile()
+          ) {
+            res.statusCode = 404;
+            res.end("not found");
+            return;
+          }
+          const ext = path.extname(filePath).toLowerCase();
+          res.setHeader(
+            "Content-Type",
+            ext === ".xml"
+              ? "application/xml; charset=utf-8"
+              : "application/octet-stream"
+          );
+          fs.createReadStream(filePath).pipe(res);
+        });
       },
     },
   ],

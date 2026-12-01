@@ -10,3 +10,6 @@ dist-lib/
 .studio-llm.json
 .wrangler/
 .dev.vars
+
+# Synced from svg3dx (see scripts/sync-official-standard.mjs); do not commit.
+src/standards/official/*.xml

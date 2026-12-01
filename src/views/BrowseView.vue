@@ -16,9 +16,18 @@ import { useI18n } from "@/i18n";
 import { useChatStore } from "@/stores/chat";
 import { useFilesStore } from "@/stores/files";
 import {
+  collectDataTransferFiles,
+  dirnamePath,
+  getBrowseFolder,
+  normalizeBrowseFolder,
+  planBrowserImport,
+  toImportItems,
+  type BrowserImportItem,
+} from "@/utils/browserFileImport";
+import {
   defaultAssetHref,
   ingestPackageAssets,
-  isGltfFileName,
+  normalizeAssetPath,
   putDocumentAsset,
 } from "@/utils/documentAssets";
 import {
@@ -189,43 +198,91 @@ watch(
   }
 );
 
+async function importItems(items: BrowserImportItem[]): Promise<void> {
+  const planned = planBrowserImport(items);
+  if (!planned.docs.length && !planned.assets.length) {
+    MessagePlugin.warning(t("browse.noSvgFiles"));
+    return;
+  }
+
+  const createdByRel = new Map<string, string>();
+  if (planned.docs.length) {
+    for (const doc of planned.docs) {
+      const file = await store.importBrowserDocument({
+        file: doc.file,
+        displayName: doc.displayName,
+        browseFolder: doc.browseFolder,
+        select: false,
+      });
+      createdByRel.set(doc.relativePath, file.id);
+    }
+    const firstId = createdByRel.values().next().value as string | undefined;
+    if (firstId) await store.select(firstId);
+    MessagePlugin.success(
+      t("browse.filesAdded", { n: planned.docs.length })
+    );
+  }
+
+  if (planned.assets.length) {
+    let attached = 0;
+    const attachedNames: string[] = [];
+    for (const asset of planned.assets) {
+      let ids = asset.targetDocRelativePaths
+        .map((rel) => createdByRel.get(rel))
+        .filter((id): id is string => !!id);
+
+      let href = asset.assetHref;
+
+      // Folder re-drop / asset-only drop: match documents already in the library.
+      if (!ids.length && asset.relativePath.includes("/")) {
+        const assetDir = dirnamePath(asset.relativePath);
+        const candidates = store.files.filter((f) => {
+          const folder = getBrowseFolder(f);
+          if (!folder) return false;
+          return assetDir === folder || assetDir.startsWith(`${folder}/`);
+        });
+        if (candidates.length) {
+          const maxLen = Math.max(
+            ...candidates.map((f) => getBrowseFolder(f).length)
+          );
+          const matched = candidates.filter(
+            (f) => getBrowseFolder(f).length === maxLen
+          );
+          ids = matched.map((f) => f.id);
+          const folder = getBrowseFolder(matched[0]!);
+          const prefix = `${normalizeBrowseFolder(folder)}/`;
+          const rel = asset.relativePath.startsWith(prefix)
+            ? asset.relativePath.slice(prefix.length)
+            : asset.relativePath;
+          href =
+            normalizeAssetPath(rel) || defaultAssetHref(asset.file.name);
+        }
+      }
+
+      if (!ids.length && store.activeId) ids = [store.activeId];
+      if (!ids.length) {
+        MessagePlugin.warning(t("browse.gltfNeedsDocument"));
+        continue;
+      }
+      for (const id of ids) {
+        await putDocumentAsset(id, href, asset.file);
+        attached += 1;
+      }
+      attachedNames.push(asset.file.name);
+    }
+    if (attached > 0) {
+      MessagePlugin.success(
+        t("app.gltfAttached", { name: attachedNames.join(", ") })
+      );
+    }
+  }
+
+  await refreshPreviewAssets();
+}
+
 async function onFiles(list: FileList | File[]): Promise<void> {
   try {
-    const arr = Array.from(list);
-    const gltfs = arr.filter((f) => isGltfFileName(f.name));
-    const docs = arr.filter(
-      (f) => /\.(svg|svg3dx|svg3dxz)$/i.test(f.name)
-    );
-
-    // Documents first so a multi-drop of `.svg3dx` + `.glb` can attach to the new file.
-    if (docs.length) {
-      const created = await store.addBrowserFiles(docs);
-      if (!created.length) {
-        MessagePlugin.warning(t("browse.noSvgFiles"));
-        return;
-      }
-      MessagePlugin.success(t("browse.filesAdded", { n: created.length }));
-    }
-
-    if (gltfs.length) {
-      const targetId = store.activeId;
-      if (!targetId) {
-        MessagePlugin.warning(t("browse.gltfNeedsDocument"));
-      } else {
-        for (const f of gltfs) {
-          await putDocumentAsset(targetId, defaultAssetHref(f.name), f);
-        }
-        MessagePlugin.success(
-          t("app.gltfAttached", { name: gltfs.map((g) => g.name).join(", ") })
-        );
-      }
-    }
-
-    if (!docs.length && !gltfs.length) {
-      MessagePlugin.warning(t("browse.noSvgFiles"));
-      return;
-    }
-    await refreshPreviewAssets();
+    await importItems(toImportItems(list));
   } catch (e) {
     MessagePlugin.error(e instanceof Error ? e.message : String(e));
   }
@@ -277,10 +334,14 @@ async function loadSample(): Promise<void> {
   }
 }
 
-function onMainDrop(e: DragEvent): void {
+async function onMainDrop(e: DragEvent): Promise<void> {
   dragOverMain.value = false;
-  const list = e.dataTransfer?.files;
-  if (list?.length) void onFiles(list);
+  try {
+    const items = await collectDataTransferFiles(e.dataTransfer);
+    if (items.length) await importItems(items);
+  } catch (err) {
+    MessagePlugin.error(err instanceof Error ? err.message : String(err));
+  }
 }
 </script>
 

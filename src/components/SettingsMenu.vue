@@ -1,10 +1,22 @@
 <script setup lang="ts">
+import { ref, watch } from "vue";
 import { SettingIcon } from "tdesign-icons-vue-next";
 import { useI18n, type Locale } from "@/i18n";
 import { useTheme, type ColorScheme } from "@/theme";
+import { useStandardsStore } from "@/stores/standards";
 
 const { locale, setLocale, t } = useI18n();
 const { colorScheme, setColorScheme } = useTheme();
+const standards = useStandardsStore();
+
+const vendorBaseDraft = ref(standards.vendorBaseUrl);
+
+watch(
+  () => standards.vendorBaseUrl,
+  (v) => {
+    vendorBaseDraft.value = v;
+  }
+);
 
 function onLocaleChange(value: string | number | boolean): void {
   if (value === "zh" || value === "en") setLocale(value as Locale);
@@ -12,6 +24,11 @@ function onLocaleChange(value: string | number | boolean): void {
 
 function onSchemeChange(value: string | number | boolean): void {
   if (value === "light" || value === "dark") setColorScheme(value as ColorScheme);
+}
+
+function commitVendorBase(): void {
+  standards.setVendorBaseUrl(vendorBaseDraft.value);
+  vendorBaseDraft.value = standards.vendorBaseUrl;
 }
 </script>
 
@@ -53,6 +70,18 @@ function onSchemeChange(value: string | number | boolean): void {
             <t-radio-button value="dark">{{ t("app.themeDark") }}</t-radio-button>
           </t-radio-group>
         </div>
+        <div class="settings-row">
+          <div class="settings-label">{{ t("app.vendorStandardsBase") }}</div>
+          <t-input
+            v-model="vendorBaseDraft"
+            size="small"
+            clearable
+            :placeholder="t('app.vendorStandardsBasePlaceholder')"
+            @blur="commitVendorBase"
+            @enter="commitVendorBase"
+          />
+          <div class="settings-hint">{{ t("app.vendorStandardsBaseHint") }}</div>
+        </div>
       </t-space>
     </template>
   </t-popup>
@@ -64,7 +93,8 @@ function onSchemeChange(value: string | number | boolean): void {
 }
 
 .settings-panel {
-  min-width: 220px;
+  min-width: 280px;
+  max-width: 360px;
   padding: 12px 14px;
 }
 
@@ -79,5 +109,11 @@ function onSchemeChange(value: string | number | boolean): void {
   font-weight: 600;
   color: var(--td-text-color-secondary);
   letter-spacing: 0.02em;
+}
+
+.settings-hint {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--td-text-color-placeholder);
 }
 </style>

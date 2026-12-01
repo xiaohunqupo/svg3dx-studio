@@ -1,17 +1,26 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import {
   AddIcon,
   ClearIcon,
   DeleteIcon,
   Edit1Icon,
+  FileIcon,
+  FileZipIcon,
   FolderOpenIcon,
+  FolderIcon,
 } from "tdesign-icons-vue-next";
 import { MessagePlugin, DialogPlugin } from "tdesign-vue-next";
 import { useStudioNavigation } from "@/composables/useStudioNavigation";
 import { useI18n } from "@/i18n";
 import type { StudioFile } from "@/types/file";
 import { useFilesStore } from "@/stores/files";
+import {
+  browseFoldersToExpand,
+  buildBrowseFileTree,
+  getBrowseFolder,
+  type BrowseTreeNode,
+} from "@/utils/browserFileImport";
 import FileDropZone from "./FileDropZone.vue";
 
 const props = withDefaults(
@@ -37,10 +46,28 @@ const store = useFilesStore();
 const nav = useStudioNavigation();
 const { t, locale } = useI18n();
 
-const sorted = computed(() =>
-  [...props.files].sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
-  )
+const actived = ref<string[]>([]);
+const expanded = ref<string[]>([]);
+
+const treeData = computed(() => buildBrowseFileTree(props.files));
+
+watch(
+  () => [props.activeId, props.files] as const,
+  () => {
+    actived.value = props.activeId ? [`doc:${props.activeId}`] : [];
+    const needed = browseFoldersToExpand(props.files, props.activeId);
+    if (!needed.length) return;
+    const set = new Set(expanded.value);
+    let changed = false;
+    for (const value of needed) {
+      if (!set.has(value)) {
+        set.add(value);
+        changed = true;
+      }
+    }
+    if (changed) expanded.value = [...set];
+  },
+  { immediate: true, deep: true }
 );
 
 function formatTime(ts: number): string {
@@ -99,6 +126,28 @@ async function onRemove(file: StudioFile): Promise<void> {
   });
 }
 
+function countFilesInFolder(folderPath: string): number {
+  const prefix = folderPath.replace(/\/+$/, "");
+  return props.files.filter((f) => {
+    const folder = getBrowseFolder(f);
+    return folder === prefix || folder.startsWith(`${prefix}/`);
+  }).length;
+}
+
+function onRemoveFolder(folderPath: string, label: string): void {
+  const n = countFilesInFolder(folderPath);
+  if (!n) return;
+  openDangerConfirm({
+    header: t("browse.removeFolderHeader"),
+    body: t("browse.removeFolderBody", { name: label, n }),
+    confirmText: t("browse.removeFolderConfirm"),
+    onConfirm: async () => {
+      const removed = await store.removeBrowseFolder(folderPath);
+      MessagePlugin.success(t("browse.removedFolder", { n: removed }));
+    },
+  });
+}
+
 function onClearAll(): void {
   if (!props.files.length) return;
   const count = props.files.length;
@@ -111,6 +160,44 @@ function onClearAll(): void {
       MessagePlugin.success(t("browse.clearedCache"));
     },
   });
+}
+
+function onTreeActive(
+  values: Array<string | number | bigint>,
+  _ctx?: unknown
+): void {
+  const value = values.map(String).find((v) => v.startsWith("doc:"));
+  if (!value) {
+    // Keep current file selection when a folder row is clicked.
+    actived.value = props.activeId ? [`doc:${props.activeId}`] : [];
+    return;
+  }
+  const id = value.slice("doc:".length);
+  actived.value = [value];
+  emit("select", id);
+}
+
+function onTreeExpand(values: Array<string | number | bigint>): void {
+  expanded.value = values.map(String);
+}
+
+function nodeData(node: { data?: BrowseTreeNode }): BrowseTreeNode | undefined {
+  return node.data;
+}
+
+/** Full browse-tree path for hover tooltip (folder or file). */
+function browseNodePath(node: { data?: BrowseTreeNode; label?: string }): string {
+  const data = nodeData(node);
+  if (!data) return String(node.label ?? "");
+  const folder = data.meta.folderPath?.trim() ?? "";
+  if (data.meta.kind === "folder") return folder || data.label;
+  return folder ? `${folder}/${data.label}` : data.label;
+}
+
+function removeFileById(fileId: string | undefined): void {
+  if (!fileId) return;
+  const file = props.files.find((f) => f.id === fileId);
+  if (file) void onRemove(file);
 }
 </script>
 
@@ -167,34 +254,70 @@ function onClearAll(): void {
       </div>
     </div>
 
-    <t-list class="list" size="small" :split="false">
-      <t-list-item
-        v-for="file in sorted"
-        :key="file.id"
-        class="item"
-        :class="{ active: file.id === activeId }"
-        @click="emit('select', file.id)"
+    <div class="list-scroll">
+      <t-tree
+        class="file-tree"
+        :data="treeData"
+        hover
+        activable
+        line
+        expand-on-click-node
+        :transition="false"
+        :label="true"
+        :actived="actived"
+        :expanded="expanded"
+        :keys="{ value: 'value', label: 'label', children: 'children' }"
+        @active="onTreeActive"
+        @expand="onTreeExpand"
       >
-        <div class="meta">
-          <div class="name" :title="file.name">
-            <span class="name-text">{{ file.name }}</span>
-            <span
-              v-if="file.dirty"
-              class="dirty-dot"
-              :title="t('app.unsaved')"
-              :aria-label="t('app.unsaved')"
+        <template #label="{ node }">
+          <span
+            class="tree-label"
+            :class="{
+              'is-folder': nodeData(node)?.meta.kind === 'folder',
+              'is-file': nodeData(node)?.meta.kind === 'file',
+            }"
+            :title="browseNodePath(node)"
+          >
+            <FolderIcon
+              v-if="nodeData(node)?.meta.kind === 'folder'"
+              class="tree-type-icon"
             />
-          </div>
-          <div class="time">{{ formatTime(file.updatedAt) }}</div>
-        </div>
-        <template #action>
-          <div class="actions" @click.stop>
+            <FileZipIcon
+              v-else-if="nodeData(node)?.meta.isPackage"
+              class="tree-type-icon is-package"
+            />
+            <FileIcon v-else class="tree-type-icon" />
+            <span class="tree-label-body">
+              <span class="tree-label-main">
+                <span class="name-text">{{ node.label }}</span>
+                <span
+                  v-if="nodeData(node)?.meta.dirty"
+                  class="dirty-dot"
+                  :title="t('app.unsaved')"
+                  :aria-label="t('app.unsaved')"
+                />
+              </span>
+              <span
+                v-if="nodeData(node)?.meta.updatedAt"
+                class="tree-time"
+              >{{ formatTime(nodeData(node)!.meta.updatedAt!) }}</span>
+            </span>
+          </span>
+        </template>
+        <template #operations="{ node }">
+          <div
+            v-if="nodeData(node)?.meta.kind === 'file' && nodeData(node)?.meta.fileId"
+            class="actions"
+            @click.stop
+            @mousedown.stop
+          >
             <t-tooltip :content="t('browse.edit')">
               <t-button
                 shape="square"
                 variant="text"
                 size="small"
-                @click="onEdit(file.id)"
+                @click="onEdit(nodeData(node)!.meta.fileId!)"
               >
                 <template #icon><Edit1Icon /></template>
               </t-button>
@@ -205,15 +328,39 @@ function onClearAll(): void {
                 variant="text"
                 size="small"
                 theme="danger"
-                @click="onRemove(file)"
+                @click="removeFileById(nodeData(node)?.meta.fileId)"
+              >
+                <template #icon><DeleteIcon /></template>
+              </t-button>
+            </t-tooltip>
+          </div>
+          <div
+            v-else-if="nodeData(node)?.meta.kind === 'folder' && nodeData(node)?.meta.folderPath"
+            class="actions"
+            @click.stop
+            @mousedown.stop
+          >
+            <t-tooltip :content="t('browse.removeFolder')">
+              <t-button
+                shape="square"
+                variant="text"
+                size="small"
+                theme="danger"
+                @click="
+                  onRemoveFolder(
+                    nodeData(node)!.meta.folderPath!,
+                    node.label
+                  )
+                "
               >
                 <template #icon><DeleteIcon /></template>
               </t-button>
             </t-tooltip>
           </div>
         </template>
-      </t-list-item>
-    </t-list>
+      </t-tree>
+    </div>
+
   </aside>
 </template>
 
@@ -267,36 +414,54 @@ function onClearAll(): void {
   justify-content: center;
 }
 
-.list {
+.list-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
   padding: 0 6px 12px;
+}
+
+.file-tree {
   background: transparent;
 }
 
-.item {
-  cursor: pointer;
-  border-radius: var(--td-radius-default);
-  padding: 6px 8px !important;
-  transition: background 0.12s ease;
+.tree-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
 }
 
-.item:hover {
-  background: var(--td-bg-color-container-hover);
+.tree-label.is-folder {
+  align-items: center;
 }
 
-.item.active {
-  background: var(--td-brand-color-light);
+.tree-type-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--td-text-color-secondary);
 }
 
-.meta {
+.tree-label.is-folder .tree-type-icon {
+  margin-top: 0;
+  color: var(--td-brand-color);
+}
+
+.tree-type-icon.is-package {
+  color: var(--td-warning-color);
+}
+
+.tree-label-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
 
-.name {
-  display: flex;
+.tree-label-main {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -312,6 +477,10 @@ function onClearAll(): void {
   text-overflow: ellipsis;
 }
 
+.tree-label.is-folder .name-text {
+  font-weight: 600;
+}
+
 .dirty-dot {
   width: 6px;
   height: 6px;
@@ -320,10 +489,21 @@ function onClearAll(): void {
   background: var(--td-warning-color);
 }
 
-.time {
-  margin-top: 2px;
+.tree-time {
   font-size: 11px;
+  line-height: 1.2;
   color: var(--td-text-color-secondary);
+}
+
+:deep(.file-tree .t-tree__item:has(.tree-label.is-file)) {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  min-height: 44px;
+  align-items: flex-start;
+}
+
+:deep(.file-tree .t-tree__item:has(.tree-label.is-file) .t-tree__operations) {
+  margin-top: 2px;
 }
 
 .actions {
@@ -331,8 +511,30 @@ function onClearAll(): void {
   opacity: 0.45;
 }
 
-.item:hover .actions,
-.item.active .actions {
+:deep(.t-tree__item:hover) .actions,
+:deep(.t-tree__item--active) .actions {
   opacity: 1;
+}
+
+:deep(.t-tree__label) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+
+:deep(.t-tree__operations) {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+:deep(.t-tree__operations:empty) {
+  display: none;
+}
+
+:deep(.t-tree__item) {
+  border-radius: var(--td-radius-default);
 }
 </style>

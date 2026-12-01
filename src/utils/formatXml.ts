@@ -47,11 +47,135 @@ export function persistSourceFormatMode(mode: FormatXmlMode): void {
   }
 }
 
+/** Split a CSS declaration block into `name: value` items (`;`-separated). */
+function splitCssDeclarations(body: string): string[] {
+  return body
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      // Normalize `name:value` → `name: value`
+      const m = /^([^:]+):\s*(.*)$/.exec(s);
+      if (!m) return s;
+      return `${m[1]!.trim()}: ${m[2]!.trim()}`;
+    });
+}
+
+/**
+ * Format one `:root` / `.class` rule.
+ * `ruleIndent` is the absolute indent of the selector line (e.g. `"    "`).
+ */
+export function formatSvg3dxStyleRule(
+  selector: string,
+  body: string,
+  mode: FormatXmlMode,
+  printWidth: number,
+  ruleIndent: string
+): string {
+  const decls = splitCssDeclarations(body);
+  const compactRule =
+    decls.length === 0
+      ? `${selector} { }`
+      : `${selector} { ${decls.join("; ")}; }`;
+
+  const shouldWrap =
+    mode === "pretty" &&
+    (decls.length > 1 ||
+      (decls.length === 1 &&
+        `${ruleIndent}${compactRule}`.length > printWidth));
+
+  if (!shouldWrap) return compactRule;
+
+  if (decls.length === 0) return `${selector} { }`;
+  const propIndent = `${ruleIndent}  `;
+  return `${selector} {\n${decls
+    .map((d) => `${propIndent}${d};`)
+    .join("\n")}\n${ruleIndent}}`;
+}
+
+/**
+ * Format svg3dx `<style>` CSS (`:root` / `.class` rules).
+ * Prettier's XML parser leaves these as opaque text and often collapses the
+ * block onto the open tag — callers should wrap with newlines separately.
+ */
+export function formatSvg3dxStyleCss(
+  css: string,
+  mode: FormatXmlMode,
+  printWidth: number,
+  ruleIndent = "    "
+): string {
+  const ruleRe = /(:root|\.[\w-]+)\s*\{([^}]*)\}/g;
+  const parts: string[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ruleRe.exec(css))) {
+    const gap = css.slice(last, m.index).trim();
+    if (gap) parts.push(gap);
+    parts.push(
+      formatSvg3dxStyleRule(
+        m[1]!,
+        m[2] ?? "",
+        mode,
+        printWidth,
+        ruleIndent
+      )
+    );
+    last = m.index + m[0].length;
+  }
+  const trailing = css.slice(last).trim();
+  if (trailing) parts.push(trailing);
+  return parts.join("\n");
+}
+
+/**
+ * Rebuild `<style>…</style>` so open/close tags sit on their own lines and
+ * CSS rules are indented one level deeper — never `<style>:root {`.
+ */
+function formatStyleElements(
+  xml: string,
+  mode: FormatXmlMode,
+  printWidth: number
+): string {
+  return xml.replace(
+    /(^[ \t]*)(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gim,
+    (
+      _full,
+      indent: string,
+      open: string,
+      css: string,
+      close: string
+    ) => {
+      const ruleIndent = `${indent}  `;
+      const formatted = formatSvg3dxStyleCss(
+        css,
+        mode,
+        printWidth,
+        ruleIndent
+      ).trim();
+      if (!formatted) {
+        return `${indent}${open}\n${indent}${close}`;
+      }
+      const inner = formatted
+        .split("\n")
+        .map((line) => {
+          if (!line.trim()) return "";
+          // Multi-line rule bodies already include `ruleIndent` on nested lines.
+          if (line.startsWith(ruleIndent)) return line.trimEnd();
+          return `${ruleIndent}${line.trim()}`;
+        })
+        .join("\n");
+      return `${indent}${open}\n${inner}\n${indent}${close}`;
+    }
+  );
+}
+
 /**
  * Pretty-print XML/SVG with Prettier.
  *
  * - `pretty`: wrap attributes when a line would exceed `printWidth`
  * - `compact`: keep each open/self-closing tag on one line (no attr wrapping)
+ *
+ * Also formats `:root` / `.class` rules inside `<style>` (XML prettier does not).
  */
 export async function formatXml(
   text: string,
@@ -69,7 +193,7 @@ export async function formatXml(
       : Math.max(40, Math.min(500, Math.floor(options.printWidth ?? 100)));
 
   try {
-    const content = await prettier.format(normalized, {
+    let content = await prettier.format(normalized, {
       parser: "xml",
       plugins: [prettierPluginXml],
       filepath: "document.svg3dx",
@@ -81,6 +205,7 @@ export async function formatXml(
       xmlWhitespaceSensitivity: "ignore",
       xmlSortAttributesByKey: false,
     });
+    content = formatStyleElements(content, mode, printWidth);
     const before = normalized.endsWith("\n") ? normalized : `${normalized}\n`;
     return {
       ok: true,

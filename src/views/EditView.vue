@@ -1,7 +1,21 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
+import { onBeforeRouteLeave } from "vue-router";
 import { MoreIcon } from "tdesign-icons-vue-next";
-import { MessagePlugin, type DropdownOption } from "tdesign-vue-next";
+import {
+  Button as TButton,
+  DialogPlugin,
+  MessagePlugin,
+  type DropdownOption,
+} from "tdesign-vue-next";
 import { clearGltfCache, type EvaluationResult } from "svg3dx-viewer";
 import AppMenus from "@/components/AppMenus.vue";
 import AiChatHeaderButton from "@/components/AiChatHeaderButton.vue";
@@ -28,9 +42,15 @@ import { useStudioNavigation } from "@/composables/useStudioNavigation";
 import type { DrillCrumb, InteractViewport } from "@/interact";
 import type { EmbedViewer } from "svg3dx-viewer";
 import { useI18n } from "@/i18n";
+import type { RegistryEntry } from "@/standards/types";
 import { useChatStore } from "@/stores/chat";
 import { useFilesStore } from "@/stores/files";
+import { useStandardsStore } from "@/stores/standards";
 import type { AddChildKind } from "@/types/file";
+import {
+  introduceVendorStandard,
+  removeVendorStandard,
+} from "@/utils/documentStandards";
 import { downloadBlob, downloadText } from "@/utils/storage";
 import {
   bytesToBlob,
@@ -110,6 +130,7 @@ const props = withDefaults(
 );
 
 const store = useFilesStore();
+const standardsStore = useStandardsStore();
 const chatStore = useChatStore();
 const showAiAssistant = useStudioAiAssistantEnabled(() => props.showAiAssistant);
 const nav = useStudioNavigation();
@@ -1361,9 +1382,94 @@ function syncFromStore(): void {
   });
 }
 
-function goBrowse(): void {
+type LeaveUnsavedChoice = "save" | "discard" | "cancel";
+
+function askLeaveUnsaved(fileName: string): Promise<LeaveUnsavedChoice> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (choice: LeaveUnsavedChoice) => {
+      if (settled) return;
+      settled = true;
+      dialog.hide();
+      dialog.destroy();
+      resolve(choice);
+    };
+    const dialog = DialogPlugin({
+      header: t("app.unsavedLeaveHeader"),
+      body: t("app.unsavedLeaveBody", { name: fileName }),
+      theme: "warning",
+      closeOnOverlayClick: false,
+      closeOnEscKeydown: true,
+      footer: () =>
+        h(
+          "div",
+          {
+            style: {
+              display: "flex",
+              justifyContent: "flex-end",
+              gap: "8px",
+              flexWrap: "wrap",
+            },
+          },
+          [
+            h(
+              TButton,
+              {
+                theme: "primary",
+                onClick: () => finish("save"),
+              },
+              () => t("app.save")
+            ),
+            h(
+              TButton,
+              {
+                variant: "outline",
+                onClick: () => finish("discard"),
+              },
+              () => t("app.unsavedLeaveDiscard")
+            ),
+            h(
+              TButton,
+              {
+                variant: "outline",
+                onClick: () => finish("cancel"),
+              },
+              () => t("app.cancel")
+            ),
+          ]
+        ),
+      onClose: () => finish("cancel"),
+    });
+  });
+}
+
+/** Returns true when navigation may proceed. */
+async function confirmLeaveIfDirty(): Promise<boolean> {
+  if (!dirty.value || !file.value) return true;
+  const choice = await askLeaveUnsaved(file.value.name);
+  if (choice === "cancel") return false;
+  if (choice === "save") {
+    await onSave();
+    return true;
+  }
+  const restored = await store.discardChanges(file.value.id);
+  if (restored) {
+    applyingHistory = true;
+    draftContent.value = normalizeXmlNewlines(restored.content);
+    applyingHistory = false;
+  }
+  return true;
+}
+
+async function goBrowse(): Promise<void> {
+  if (!(await confirmLeaveIfDirty())) return;
   nav.goBrowse();
 }
+
+onBeforeRouteLeave(async (_to, _from, next) => {
+  if (await confirmLeaveIfDirty()) next();
+  else next(false);
+});
 
 function syncActiveModelFromResult(r: EvaluationResult | null): void {
   if (!r?.models?.length) {
@@ -1414,6 +1520,47 @@ async function onAddMaterial(): Promise<void> {
   await nextTick();
   treePanel.value?.syncAfterEdit("materials");
   MessagePlugin.success(`${t("app.addedMaterial")} ${id}`);
+}
+
+async function onIntroduceStandards(entries: RegistryEntry[]): Promise<void> {
+  if (!file.value || !entries.length) return;
+  let content = draftContent.value;
+  let patched = 0;
+  for (const entry of entries) {
+    const next = introduceVendorStandard(content, entry);
+    if (next !== content) {
+      content = next;
+      patched += 1;
+    }
+    // Remember metadata for labels; tree membership follows document xmlns
+    // so undo/redo of draftContent stays consistent.
+    standardsStore.addFromCatalog(entry);
+  }
+  if (patched === 0) return;
+  draftContent.value = content;
+  await store.updateContent(file.value.id, content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit("standards");
+  MessagePlugin.success(t("app.standardsAdded", { n: patched }));
+}
+
+async function onRemoveStandard(payload: {
+  entry: RegistryEntry;
+  stripNodes: boolean;
+}): Promise<void> {
+  if (!file.value) return;
+  const content = removeVendorStandard(
+    draftContent.value,
+    payload.entry,
+    { stripNodes: payload.stripNodes }
+  );
+  // Do not touch standardsStore here — undo must restore tree from xmlns alone.
+  if (content === draftContent.value) return;
+  draftContent.value = content;
+  await store.updateContent(file.value.id, content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit("standards");
+  MessagePlugin.success(t("app.standardsRemoved"));
 }
 
 async function onAddRootAnimate(): Promise<void> {
@@ -2158,6 +2305,8 @@ onBeforeUnmount(() => {
               @delete-use="onDeleteUse"
               @delete-element="onDeleteUse"
               @delete-style-category="onDeleteStyleCategory"
+              @introduce-standards="onIntroduceStandards"
+              @remove-standard="onRemoveStandard"
               @optimize="onOptimize"
             />
           </slot>
