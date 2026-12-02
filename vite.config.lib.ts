@@ -49,13 +49,13 @@ function isExternal(id: string): boolean {
   return false;
 }
 
-/** Absolute `/logo.png` is served from `public/` in the SPA; stub it for lib bundles. */
+/** Absolute `/logo-nav.png` is served from `public/` in the SPA; stub it for lib bundles. */
 function stubPublicAssets() {
   const stubId = "\0svg3dx-studio-public-asset";
   return {
     name: "svg3dx-studio-stub-public-assets",
     resolveId(id: string) {
-      if (id === "/logo.png" || id === "/favicon.png") return stubId;
+      if (id === "/logo-nav.png" || id === "/favicon.png") return stubId;
       return null;
     },
     load(id: string) {

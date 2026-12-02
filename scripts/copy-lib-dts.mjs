@@ -19,7 +19,7 @@ if (!fs.existsSync(destDir)) {
 fs.copyFileSync(src, dest);
 
 // Drop accidental publicDir assets / nested dts trees from earlier builds.
-for (const name of ["favicon.png", "logo.png", "svg3dx-studio"]) {
+for (const name of ["favicon.png", "logo-nav.png", "logo.png", "svg3dx-studio"]) {
   const p = path.join(destDir, name);
   if (!fs.existsSync(p)) continue;
   fs.rmSync(p, { recursive: true, force: true });

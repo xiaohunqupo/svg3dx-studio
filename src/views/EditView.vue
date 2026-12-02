@@ -2512,7 +2512,7 @@ onBeforeUnmount(() => {
       <header class="topbar">
         <slot name="topbar-start">
           <div class="brand">
-            <img class="logo" src="/logo.png" alt="svg3dx studio" width="22" height="22" />
+            <img class="logo" src="/logo-nav.png" alt="svg3dx studio" width="22" height="22" />
             <span class="product">svg3dx Studio</span>
           </div>
         </slot>
