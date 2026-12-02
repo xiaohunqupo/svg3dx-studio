@@ -291,10 +291,6 @@ const nodeParamsMoreOptions = computed<DropdownOption[]>(() => [
         active: nodeParamsDock.value === "bottom",
       },
     ],
-  },
-  {
-    content: "",
-    value: "__divider",
     divider: true,
   },
   {

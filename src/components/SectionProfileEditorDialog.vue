@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import SvgCanvas from "@svgedit/svgcanvas";
 import {
   CursorIcon,
@@ -12,6 +12,7 @@ import { useI18n, locale } from "@/i18n";
 import ExprAttrInput from "@/components/ExprAttrInput.vue";
 import VecRgbInput from "@/components/VecRgbInput.vue";
 import { PathIcon } from "@/components/icons/lucideIcons";
+import { menuPrefixIcon } from "@/utils/menuIcon";
 import {
   SECTION_SHAPE_MENU,
   SECTION_SHAPE_SNIPPETS,
@@ -314,7 +315,7 @@ function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
   return items.map((p) => ({
     content: locale.value === "zh" ? p.labelZh : p.labelEn,
     value: p.kind,
-    prefixIcon: () => h(PathIcon),
+    prefixIcon: menuPrefixIcon(PathIcon),
   }));
 }
 
@@ -324,32 +325,28 @@ const sectionRootMoreOptions = computed<DropdownOption[]>(() => [
   {
     content: t("app.shapeEditorSelect"),
     value: "select",
-    prefixIcon: () => h(CursorIcon),
+    prefixIcon: menuPrefixIcon(CursorIcon),
   },
   {
     content: t("app.shapeEditorPath"),
     value: "path",
-    prefixIcon: () => h(PathIcon),
+    prefixIcon: menuPrefixIcon(PathIcon),
   },
   {
     content: t("app.shapeEditorCircle"),
     value: "circle",
-    prefixIcon: () => h(PathIcon),
+    prefixIcon: menuPrefixIcon(PathIcon),
   },
   {
     content: t("app.shapeEditorRect"),
     value: "rect",
-    prefixIcon: () => h(PathIcon),
-  },
-  {
-    content: "",
-    value: "__divider",
+    prefixIcon: menuPrefixIcon(PathIcon),
     divider: true,
   },
   {
     content: t("app.addSectionShape"),
     value: "__add-section-shape",
-    prefixIcon: () => h(PathIcon),
+    prefixIcon: menuPrefixIcon(PathIcon),
     children: pathInsertMenuOptions(SECTION_SHAPE_MENU),
   },
 ]);
@@ -359,14 +356,14 @@ const shapeMoreOptions = computed<DropdownOption[]>(() => [
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
-    prefixIcon: () => h(DeleteIcon),
+    prefixIcon: menuPrefixIcon(DeleteIcon),
   },
 ]);
 
 function onRootMoreClick(item: { value?: string | number | object }): void {
   const value = item?.value;
   if (typeof value !== "string") return;
-  if (value === "__add-section-shape" || value === "__divider") return;
+  if (value === "__add-section-shape") return;
   if (DRAW_MODE_VALUES.has(value)) {
     setMode(value);
     return;

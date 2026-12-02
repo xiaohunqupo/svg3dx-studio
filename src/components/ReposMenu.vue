@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { LogoGithubIcon } from "tdesign-icons-vue-next";
 import type { DropdownOption } from "tdesign-vue-next";
-import { computed, h } from "vue";
+import { computed } from "vue";
 import { useI18n } from "@/i18n";
+import { menuPrefixIcon } from "@/utils/menuIcon";
 
 const { t } = useI18n();
 
@@ -33,7 +34,7 @@ const options = computed<DropdownOption[]>(() =>
   REPOS.map((repo) => ({
     value: repo.value,
     content: repo.content,
-    prefixIcon: () => h(LogoGithubIcon),
+    prefixIcon: menuPrefixIcon(LogoGithubIcon),
   }))
 );
 

@@ -3,13 +3,14 @@
  * (厂商 → vendor name → element type).
  */
 
-import { h, type Component } from "vue";
+import type { Component } from "vue";
 import type { DropdownOption } from "tdesign-vue-next";
 import {
   encodeVendorInsertValue,
   vendorInsertableLabel,
   type VendorInsertable,
 } from "@/nsdef/vendorInsert";
+import { menuPrefixIcon } from "@/utils/menuIcon";
 
 export function buildVendorInsertMenuOptions(
   items: VendorInsertable[],
@@ -36,11 +37,11 @@ export function buildVendorInsertMenuOptions(
     .map(([vendor, rows]) => ({
       content: vendor,
       value: `__add-vendor:${vendor}`,
-      prefixIcon: () => h(opts.icon),
+      prefixIcon: menuPrefixIcon(opts.icon),
       children: rows.map((item) => ({
         content: vendorInsertableLabel(item, opts.locale),
         value: encodeVendorInsertValue(item),
-        prefixIcon: () => h(opts.icon),
+        prefixIcon: menuPrefixIcon(opts.icon),
       })),
     }));
 
@@ -50,7 +51,7 @@ export function buildVendorInsertMenuOptions(
     {
       content: opts.topLabel,
       value: opts.topValue ?? "__add-vendor",
-      prefixIcon: () => h(opts.icon),
+      prefixIcon: menuPrefixIcon(opts.icon),
       children: vendorRows,
     },
   ];

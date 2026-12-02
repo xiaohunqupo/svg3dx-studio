@@ -130,6 +130,11 @@ import {
   readAttrsAtPath,
   SYNTHETIC_TREE_PATH_PREFIX,
 } from "@/utils/nodeXmlEdit";
+import {
+  MENU_ICON_SIZE,
+  markLastDivider,
+  menuPrefixIcon,
+} from "@/utils/menuIcon";
 
 /**
  * Constructed solids that expose structural children in the editor tree
@@ -897,7 +902,7 @@ function menuOptions(items: AddChildMenuItem[]): DropdownOption[] {
   return items.map((p) => ({
     content: elementLabel(p.kind),
     value: p.kind,
-    prefixIcon: () => h(kindIcon(p.kind)),
+    prefixIcon: menuPrefixIcon(kindIcon(p.kind)),
   }));
 }
 
@@ -910,7 +915,7 @@ function categoryOption(
   return {
     content: t(labelKey),
     value,
-    prefixIcon: () => h(icon),
+    prefixIcon: menuPrefixIcon(icon),
     children: menuOptions(children),
   };
 }
@@ -967,11 +972,11 @@ function vendorStandardMenuChildren(
     .map(([vendor, rows]) => ({
       content: vendor,
       value: `__add-vendor:${vendor}`,
-      prefixIcon: () => h(CatalogIcon),
+      prefixIcon: menuPrefixIcon(CatalogIcon),
       children: rows.map((item) => ({
         content: vendorInsertableLabel(item, locale.value),
         value: encodeVendorInsertValue(item),
-        prefixIcon: () => h(CatalogIcon),
+        prefixIcon: menuPrefixIcon(CatalogIcon),
       })),
     }));
 }
@@ -983,17 +988,11 @@ function appendVendorMenus(
   labelKey = "app.vendorMenu"
 ): void {
   if (!items.length) return;
-  if (opts.length) {
-    opts.push({
-      content: "",
-      value: "__divider-vendor",
-      divider: true,
-    });
-  }
+  markLastDivider(opts);
   opts.push({
     content: t(labelKey),
     value: "__add-vendor",
-    prefixIcon: () => h(CatalogIcon),
+    prefixIcon: menuPrefixIcon(CatalogIcon),
     children: vendorStandardMenuChildren(items),
   });
 }
@@ -1021,13 +1020,11 @@ const panelMoreOptions = computed<DropdownOption[]>(() => {
     listDocumentMetadataInsertables(vendorNsdefSources.value),
     "app.addDocumentMetadata"
   );
-  if (opts.length) {
-    opts.push({ content: "", value: "__divider-doc-meta", divider: true });
-  }
+  markLastDivider(opts);
   opts.push({
     content: t("app.optimize"),
     value: "optimize",
-    prefixIcon: () => h(FilterClearIcon),
+    prefixIcon: menuPrefixIcon(FilterClearIcon),
   });
   return opts;
 });
@@ -1054,7 +1051,7 @@ function modelUseTargetOptions(): DropdownOption[] {
   return models.map((m) => ({
     content: m.id,
     value: `use-in-model:${m.id}`,
-    prefixIcon: () => h(ModelIcon),
+    prefixIcon: menuPrefixIcon(ModelIcon),
   }));
 }
 
@@ -1065,7 +1062,7 @@ const groupMoreOptions = computed<DropdownOption[]>(() => {
     {
       content: t("app.addGroup"),
       value: "group",
-      prefixIcon: () => h(GroupIcon),
+      prefixIcon: menuPrefixIcon(GroupIcon),
     },
     categoryOption(
       "app.addPoint",
@@ -1122,28 +1119,20 @@ const groupMoreOptions = computed<DropdownOption[]>(() => {
       animMenuOn(parent)
     ),
   ];
+  markLastDivider(opts);
   opts.push(
-    {
-      content: "",
-      value: "__divider",
-      divider: true,
-    },
     {
       content: t("app.addUseTo"),
       value: "__use-in-model",
-      prefixIcon: () => h(Link1Icon),
+      prefixIcon: menuPrefixIcon(Link1Icon),
       children: modelUseTargetOptions(),
-    },
-    {
-      content: "",
-      value: "__divider-use",
       divider: true,
     },
     {
       content: t("app.deleteNode"),
       value: "delete",
       theme: "error",
-      prefixIcon: () => h(DeleteIcon),
+      prefixIcon: menuPrefixIcon(DeleteIcon),
     }
   );
   return opts;
@@ -1154,13 +1143,13 @@ const modelMoreOptions = computed<DropdownOption[]>(() => [
   {
     content: t("app.addUse"),
     value: "add-use",
-    prefixIcon: () => h(AddIcon),
+    prefixIcon: menuPrefixIcon(AddIcon),
   },
   {
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
-    prefixIcon: () => h(DeleteIcon),
+    prefixIcon: menuPrefixIcon(DeleteIcon),
   },
 ]);
 
@@ -1171,13 +1160,13 @@ function useMoreOptions(item: TreeItem): DropdownOption[] {
       content: t("app.jumpToHref"),
       value: "jump",
       disabled: !item.meta.hrefGroupId,
-      prefixIcon: () => h(JumpIcon),
+      prefixIcon: menuPrefixIcon(JumpIcon),
     },
     {
       content: t("app.deleteNode"),
       value: "delete",
       theme: "error",
-      prefixIcon: () => h(DeleteIcon),
+      prefixIcon: menuPrefixIcon(DeleteIcon),
     },
   ];
 }
@@ -1188,7 +1177,7 @@ const animLeafMoreOptions = computed<DropdownOption[]>(() => [
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
-    prefixIcon: () => h(DeleteIcon),
+    prefixIcon: menuPrefixIcon(DeleteIcon),
   },
 ]);
 
@@ -1210,14 +1199,12 @@ function geomMoreOptionsFor(item: TreeItem): DropdownOption[] {
       categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
     );
   }
-  if (opts.length) {
-    opts.push({ content: "", value: "__divider", divider: true });
-  }
+  markLastDivider(opts);
   opts.push({
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
-    prefixIcon: () => h(DeleteIcon),
+    prefixIcon: menuPrefixIcon(DeleteIcon),
   });
   return opts;
 }
@@ -1226,7 +1213,7 @@ function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
   return items.map((p) => ({
     content: locale.value === "zh" ? p.labelZh : p.labelEn,
     value: p.kind,
-    prefixIcon: () => h(kindIcon(String(p.kind).replace(/^svg-/, ""))),
+    prefixIcon: menuPrefixIcon(kindIcon(String(p.kind).replace(/^svg-/, ""))),
   }));
 }
 
@@ -1239,30 +1226,28 @@ function constructMoreOptions(parentKind: string): DropdownOption[] {
       opts.push({
         content: t("app.addSection"),
         value: "section",
-        prefixIcon: () => h(LayersIcon),
+        prefixIcon: menuPrefixIcon(LayersIcon),
       });
     } else if (k === "path") {
       opts.push({
         content: t("app.addPath"),
         value: "path",
-        prefixIcon: () => h(PathIcon),
+        prefixIcon: menuPrefixIcon(PathIcon),
       });
     } else if (!k.startsWith("svg:")) {
       opts.push({
         content: elementLabel(k),
         value: k,
-        prefixIcon: () => h(kindIcon(k)),
+        prefixIcon: menuPrefixIcon(kindIcon(k)),
       });
     }
   }
-  if (opts.length) {
-    opts.push({ content: "", value: "__divider", divider: true });
-  }
+  markLastDivider(opts);
   opts.push({
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
-    prefixIcon: () => h(DeleteIcon),
+    prefixIcon: menuPrefixIcon(DeleteIcon),
   });
   return opts;
 }
@@ -1272,27 +1257,20 @@ const sweepMoreOptions = computed(() => constructMoreOptions("sweep"));
 
 /** Section leaf: edit profile in dialog / delete. */
 const sectionMoreOptions = computed<DropdownOption[]>(() => {
-  const opts: DropdownOption[] = [
+  return [
     {
       content: t("app.editSectionProfile"),
       value: "edit-profile",
-      prefixIcon: () => h(EditIcon),
-    },
-  ];
-  opts.push(
-    {
-      content: "",
-      value: "__divider",
+      prefixIcon: menuPrefixIcon(EditIcon),
       divider: true,
     },
     {
       content: t("app.deleteNode"),
       value: "delete",
       theme: "error",
-      prefixIcon: () => h(DeleteIcon),
-    }
-  );
-  return opts;
+      prefixIcon: menuPrefixIcon(DeleteIcon),
+    },
+  ];
 });
 
 /** Material row “more” menu: delete. */
@@ -1301,7 +1279,7 @@ const materialMoreOptions = computed<DropdownOption[]>(() => [
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
-    prefixIcon: () => h(DeleteIcon),
+    prefixIcon: menuPrefixIcon(DeleteIcon),
   },
 ]);
 
@@ -1310,7 +1288,7 @@ const standardMoreOptions = computed<DropdownOption[]>(() => [
     content: t("app.standardsRemove"),
     value: "delete",
     theme: "error",
-    prefixIcon: () => h(DeleteIcon),
+    prefixIcon: menuPrefixIcon(DeleteIcon),
   },
 ]);
 
@@ -1463,7 +1441,7 @@ const styleMoreOptions = computed<DropdownOption[]>(() => [
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
-    prefixIcon: () => h(DeleteIcon),
+    prefixIcon: menuPrefixIcon(DeleteIcon),
   },
 ]);
 
@@ -2347,7 +2325,7 @@ function pathMoreOptionsFor(item: TreeItem): DropdownOption[] {
     opts.push({
       content: elementLabel(k),
       value: k,
-      prefixIcon: () => h(kindIcon(k)),
+      prefixIcon: menuPrefixIcon(kindIcon(k)),
     });
   }
   const animItems = animTransformMenuOn(kind);
@@ -2356,12 +2334,12 @@ function pathMoreOptionsFor(item: TreeItem): DropdownOption[] {
       categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
     );
   }
-  if (opts.length) opts.push({ content: "", value: "__divider", divider: true });
+  markLastDivider(opts);
   opts.push({
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
-    prefixIcon: () => h(DeleteIcon),
+    prefixIcon: menuPrefixIcon(DeleteIcon),
   });
   return opts;
 }
@@ -2440,10 +2418,6 @@ const MENU_CATEGORY_VALUES = new Set([
   "__add-loop",
   "__add-anim",
   "__add-vendor",
-  "__divider",
-  "__divider-use",
-  "__divider-doc-meta",
-  "__divider-vendor",
   /** Parent of「添加引用到」submenu — expand only, no action. */
   "__use-in-model",
   "__use-in-model-empty",
@@ -2600,6 +2574,7 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
           <component
             :is="(node.data as TreeItem | undefined)?.meta?.icon || WidgetIcon"
             class="tree-type-icon"
+            :size="MENU_ICON_SIZE"
           />
           <span
             v-if="node.label"

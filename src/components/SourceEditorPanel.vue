@@ -161,10 +161,6 @@ const moreOptions = computed<DropdownOption[]>(() => [
         active: props.dock === "bottom",
       },
     ],
-  },
-  {
-    content: "",
-    value: "__divider",
     divider: true,
   },
   {

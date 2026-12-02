@@ -80,3 +80,25 @@ a {
   --sidebar-primary-foreground: var(--td-text-color-anti);
   --sidebar-ring: var(--td-brand-color);
 }
+
+/*
+ * Dropdown leading icons (TDesign + Lucide) share the same 16px track as
+ * AppMenus head-menu popups — Lucide defaults to 24px otherwise.
+ */
+.t-dropdown__menu .t-dropdown__item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
+.t-dropdown__menu .t-dropdown__item-icon > svg,
+.t-dropdown__menu .t-dropdown__item-icon .t-icon {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
