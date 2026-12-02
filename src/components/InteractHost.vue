@@ -293,28 +293,28 @@ defineExpose({
       :aria-label="t('app.transform')"
       :value="transformMode"
       variant="default-filled"
-      size="large"
+      size="small"
       @change="onTransformModeRadio"
     >
       <t-radio-button
         value="translate"
         :title="`${t('app.transformTranslate')} (${t('app.transformTranslateHint')})`"
       >
-        <TransformMoveIcon />
+        <TransformMoveIcon :size="16" />
       </t-radio-button>
       <t-radio-button
         v-if="!pointGizmo"
         value="rotate"
         :title="`${t('app.transformRotate')} (${t('app.transformRotateHint')})`"
       >
-        <TransformRotateIcon />
+        <TransformRotateIcon :size="16" />
       </t-radio-button>
       <t-radio-button
         v-if="!pointGizmo"
         value="scale"
         :title="`${t('app.transformScale')} (${t('app.transformScaleHint')})`"
       >
-        <TransformScaleIcon />
+        <TransformScaleIcon :size="16" />
       </t-radio-button>
     </t-radio-group>
     <t-button
@@ -328,7 +328,7 @@ defineExpose({
       :title="t('app.frameOnHighlight')"
       @click="onFrameOnHighlightToggle"
     >
-      <FrameHighlightIcon />
+      <FrameHighlightIcon :size="16" />
     </t-button>
   </div>
 </template>
@@ -410,30 +410,52 @@ defineExpose({
   cursor: default;
 }
 
+/*
+ * Slots match .frame-toggle (28×28); filled chrome is a bit taller via pad
+ * so the track insets around the buttons.
+ */
 .xform-toolbar {
+  --xform-toolbar-slot: 28px;
+  --xform-toolbar-pad: var(--td-comp-paddingTB-xxs, 2px);
+
   position: absolute;
   left: 12px;
   bottom: 12px;
   z-index: 2;
+  box-sizing: border-box;
+  height: calc(var(--xform-toolbar-slot) + (var(--xform-toolbar-pad) * 2));
+  padding: var(--xform-toolbar-pad) var(--td-comp-paddingLR-xxs, 2px);
 }
 
-/* Icon-only: square-ish large slots; 1em is too small to notice size=large. */
 .xform-toolbar :deep(.t-radio-button) {
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  min-width: var(--td-comp-size-xl);
-  padding-left: var(--td-comp-paddingLR-s);
-  padding-right: var(--td-comp-paddingLR-s);
+  box-sizing: border-box;
+  height: var(--xform-toolbar-slot);
+  min-width: var(--xform-toolbar-slot);
+  padding: 0;
+  line-height: 1;
 }
 
 .xform-toolbar :deep(.t-radio-button svg) {
   display: block;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
 }
 
 /* Hide filled-segment dividers between icon-only buttons. */
 .xform-toolbar :deep(.t-radio-button::before) {
   display: none;
+}
+
+/* Same brand blue as .frame-toggle when active (theme primary). */
+.xform-toolbar :deep(.t-radio-group__bg-block) {
+  background-color: var(--td-brand-color);
+}
+
+.xform-toolbar :deep(.t-radio-button.t-is-checked) {
+  color: var(--td-text-color-anti);
 }
 
 /* Match viewer .svg3dx-settings-bar__btn (28×28, 16px icon). */
