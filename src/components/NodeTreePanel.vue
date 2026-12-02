@@ -323,6 +323,8 @@ type TreeItem = {
       | "use-more"
       /** Geometry leaf / non-group: more menu with delete. */
       | "geom-more"
+      /** Bool / if / loop containers: categorized create-child / delete. */
+      | "container-more"
       /** Revolve: add section (only) / delete. */
       | "revolve-more"
       /** Sweep: add section / path / delete. */
@@ -615,7 +617,7 @@ function childrenFromPathMarkup(
             icon: kindIcon(local),
             node: syntheticPrimitive(local, parentPath),
             className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
-            action: "geom-more" as const,
+            action: "container-more" as const,
           },
         },
       ];
@@ -1055,15 +1057,9 @@ function modelUseTargetOptions(): DropdownOption[] {
   }));
 }
 
-/** Group row “more” menu: nested group / categorized children / delete. */
-const groupMoreOptions = computed<DropdownOption[]>(() => {
-  const parent = "svg:g";
-  const opts: DropdownOption[] = [
-    {
-      content: t("app.addGroup"),
-      value: "group",
-      prefixIcon: menuPrefixIcon(GroupIcon),
-    },
+/** Categorized structural children for an assembly host (`svg:g` / bool / if / loop). */
+function assemblyChildCategories(parent: string): DropdownOption[] {
+  return [
     categoryOption(
       "app.addPoint",
       "__add-point",
@@ -1119,6 +1115,19 @@ const groupMoreOptions = computed<DropdownOption[]>(() => {
       animMenuOn(parent)
     ),
   ];
+}
+
+/** Group row “more” menu: nested group / categorized children / delete. */
+const groupMoreOptions = computed<DropdownOption[]>(() => {
+  const parent = "svg:g";
+  const opts: DropdownOption[] = [
+    {
+      content: t("app.addGroup"),
+      value: "group",
+      prefixIcon: menuPrefixIcon(GroupIcon),
+    },
+    ...assemblyChildCategories(parent),
+  ];
   markLastDivider(opts);
   opts.push(
     {
@@ -1137,6 +1146,24 @@ const groupMoreOptions = computed<DropdownOption[]>(() => {
   );
   return opts;
 });
+
+/**
+ * Bool / if / loop “more” menu: same structural inserts as `<g>` (nsdef
+ * `children="*"` + `#assembly`), via path insert — no nested group / use-in-model.
+ */
+function containerMoreOptionsFor(item: TreeItem): DropdownOption[] {
+  const parent = containerKindOf(item);
+  if (!parent) return geomMoreOptionsFor(item);
+  const opts = assemblyChildCategories(parent);
+  markLastDivider(opts);
+  opts.push({
+    content: t("app.deleteNode"),
+    value: "delete",
+    theme: "error",
+    prefixIcon: menuPrefixIcon(DeleteIcon),
+  });
+  return opts;
+}
 
 /** Model row “more” menu: add use / delete. */
 const modelMoreOptions = computed<DropdownOption[]>(() => [
@@ -1611,15 +1638,36 @@ function mapGeometry(
       node: inst,
       className,
       hrefGroupId,
-      action:
-        inst.type === "instance"
-          ? ("use-more" as const)
-          : inst.type === "group" && inst.id
-            ? ("add-child" as const)
-            : ("geom-more" as const),
+      action: treeActionForInst(inst),
     },
     children: children.length ? children : undefined,
   };
+}
+
+/** Tree trailing action for an evaluated geometry instruction. */
+function treeActionForInst(
+  inst: GeometryInstruction
+): NonNullable<TreeItem["meta"]["action"]> {
+  if (inst.type === "instance") return "use-more";
+  if (inst.type === "group" && inst.id) return "add-child";
+  if (inst.type === "bool_op") return "container-more";
+  if (inst.type === "primitive" && CONTAINER_KIND_SET.has(inst.kind)) {
+    return "container-more";
+  }
+  return "geom-more";
+}
+
+/** Local element name for bool / if / loop container rows. */
+function containerKindOf(item: TreeItem): string {
+  const node = item.meta.node;
+  if (!node) return "";
+  if (node.type === "primitive") return node.kind;
+  if (node.type === "bool_op") {
+    if (node.op === "union") return "bool-union";
+    if (node.op === "subtract") return "bool-subtract";
+    return "bool-intersect";
+  }
+  return "";
 }
 
 function syntheticGroup(id: string): GeometryInstruction {
@@ -2247,6 +2295,24 @@ function onGeomMoreClick(
   }
 }
 
+function onContainerMoreClick(
+  container: TreeItem,
+  item: { value?: string | number | object }
+): void {
+  const value = item?.value;
+  if (isMenuCategoryValue(value)) return;
+  if (emitVendorInsert(container.value, value)) return;
+  if (value === "delete") {
+    emit("deleteElement", { path: container.value });
+    return;
+  }
+  if (!isAddChildKind(value) || value === "group") return;
+  emit("insertChildAtPath", {
+    parentPath: container.value,
+    kind: value,
+  });
+}
+
 function onRevolveMoreClick(
   revolve: TreeItem,
   item: { value?: string | number | object }
@@ -2843,6 +2909,30 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
           trigger="click"
           placement="bottom-right"
           @click="(item) => onPathMoreClick(node.data as TreeItem, item)"
+        >
+          <t-button
+            class="tree-action"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+            @mousedown.stop
+            @click.stop
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
+        <t-dropdown
+          v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'container-more'"
+          :options="containerMoreOptionsFor(node.data as TreeItem)"
+          :max-column-width="200"
+          :min-column-width="120"
+          :max-height="560"
+          trigger="click"
+          placement="bottom-right"
+          @click="(item) => onContainerMoreClick(node.data as TreeItem, item)"
         >
           <t-button
             class="tree-action"
