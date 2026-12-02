@@ -1483,6 +1483,9 @@ function askLeaveUnsaved(fileName: string): Promise<LeaveUnsavedChoice> {
       theme: "warning",
       closeOnOverlayClick: false,
       closeOnEscKeydown: true,
+      // Custom 3-button footer; hide default confirm/cancel.
+      confirmBtn: null,
+      cancelBtn: null,
       footer: () =>
         h(
           "div",
@@ -1528,38 +1531,55 @@ function askLeaveUnsaved(fileName: string): Promise<LeaveUnsavedChoice> {
 
 /** Returns true when navigation may proceed. */
 async function confirmLeaveIfDirty(): Promise<boolean> {
+  flushSourcePending();
+  await nextTick();
   if (!dirty.value || !file.value) return true;
   const choice = await askLeaveUnsaved(file.value.name);
   if (choice === "cancel") return false;
   if (choice === "save") {
-    await onSave();
+    flushSourcePending();
+    await nextTick();
+    try {
+      await onSave();
+    } catch {
+      MessagePlugin.error(t("app.saveFailed"));
+      return false;
+    }
     return true;
   }
   const restored = await store.discardChanges(file.value.id);
   if (restored) {
     applyingHistory = true;
-    draftContent.value = normalizeXmlNewlines(restored.content);
+    // Keep draft in sync with persisted body so dirty clears before leave.
+    const normalized = normalizeXmlNewlines(restored.content);
+    draftContent.value = normalized;
+    if (restored.content !== normalized) {
+      await store.updateContent(restored.id, normalized, false);
+    }
     applyingHistory = false;
   }
   return true;
 }
 
+/**
+ * Confirm once here, then skip the route-leave guard so Save/Discard
+ * cannot be blocked by a second dirty check mid-navigation.
+ */
 async function goBrowse(): Promise<void> {
   if (!(await confirmLeaveIfDirty())) return;
+  skipLeaveConfirm = true;
   nav.goBrowse();
 }
 
-/** Skip leave prompt when Save As intentionally switches to the new file. */
+/** Skip leave prompt after goBrowse handled it, or when Save As switches files. */
 let skipLeaveConfirm = false;
 
-onBeforeRouteLeave(async (_to, _from, next) => {
+onBeforeRouteLeave(async () => {
   if (skipLeaveConfirm) {
     skipLeaveConfirm = false;
-    next();
-    return;
+    return true;
   }
-  if (await confirmLeaveIfDirty()) next();
-  else next(false);
+  return confirmLeaveIfDirty();
 });
 
 function syncActiveModelFromResult(r: EvaluationResult | null): void {

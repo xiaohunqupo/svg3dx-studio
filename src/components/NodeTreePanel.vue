@@ -103,7 +103,6 @@ import {
 import {
   encodeVendorInsertValue,
   listDocumentMetadataInsertables,
-  listVendorInsertablesForHost,
   parseVendorInsertValue,
   vendorInsertableLabel,
   type VendorInsertable,
@@ -1123,11 +1122,6 @@ const groupMoreOptions = computed<DropdownOption[]>(() => {
       animMenuOn(parent)
     ),
   ];
-  // Vendor above「引用 / 删除»; delete stays last.
-  appendVendorMenus(
-    opts,
-    listVendorInsertablesForHost(vendorNsdefSources.value, parent)
-  );
   opts.push(
     {
       content: "",
@@ -1201,24 +1195,8 @@ const animLeafMoreOptions = computed<DropdownOption[]>(() => [
 /**
  * Primitive / bool / other geometry “more” menu.
  * Transform hosts may nest `animateTransform` (§10.3); delete always available.
+ * Vendor / metadata insert stays on the inspector (not tree geometry menus).
  */
-function hostParentToken(item: TreeItem): string {
-  const node = item.meta.node;
-  if (!node) return "svg:g";
-  if (node.type === "group") return "svg:g";
-  if (node.type === "primitive") {
-    const kind = node.kind;
-    if (kind.startsWith("svg-")) return `svg:${kind.slice(4)}`;
-    return kind || "svg:g";
-  }
-  if (node.type === "bool_op") {
-    if (node.op === "union") return "bool-union";
-    if (node.op === "subtract") return "bool-subtract";
-    return "bool-intersect";
-  }
-  return "svg:g";
-}
-
 function geomMoreOptionsFor(item: TreeItem): DropdownOption[] {
   const kind =
     item.meta.node?.type === "primitive" ? item.meta.node.kind : "";
@@ -1230,21 +1208,6 @@ function geomMoreOptionsFor(item: TreeItem): DropdownOption[] {
   if (animItems.length) {
     opts.push(
       categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
-    );
-  }
-  // Only real geometry / bool hosts — not metadata or foreign payload leaves.
-  const canHostVendor =
-    !!item.meta.node &&
-    (item.meta.node.type === "primitive" ||
-      item.meta.node.type === "bool_op" ||
-      item.meta.node.type === "group");
-  if (canHostVendor) {
-    appendVendorMenus(
-      opts,
-      listVendorInsertablesForHost(
-        vendorNsdefSources.value,
-        hostParentToken(item)
-      )
     );
   }
   if (opts.length) {
@@ -1292,10 +1255,6 @@ function constructMoreOptions(parentKind: string): DropdownOption[] {
       });
     }
   }
-  appendVendorMenus(
-    opts,
-    listVendorInsertablesForHost(vendorNsdefSources.value, parentKind)
-  );
   if (opts.length) {
     opts.push({ content: "", value: "__divider", divider: true });
   }
@@ -1320,10 +1279,6 @@ const sectionMoreOptions = computed<DropdownOption[]>(() => {
       prefixIcon: () => h(EditIcon),
     },
   ];
-  appendVendorMenus(
-    opts,
-    listVendorInsertablesForHost(vendorNsdefSources.value, "section")
-  );
   opts.push(
     {
       content: "",
@@ -2401,10 +2356,6 @@ function pathMoreOptionsFor(item: TreeItem): DropdownOption[] {
       categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
     );
   }
-  appendVendorMenus(
-    opts,
-    listVendorInsertablesForHost(vendorNsdefSources.value, kind)
-  );
   if (opts.length) opts.push({ content: "", value: "__divider", divider: true });
   opts.push({
     content: t("app.deleteNode"),

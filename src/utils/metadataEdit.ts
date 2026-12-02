@@ -2,6 +2,7 @@
  * Insert vendor payloads into document-level or host `<metadata>` containers.
  */
 
+import { listRootNamespaceBindings } from "@/utils/documentStandards";
 import {
   findOpenTagAtPath,
   findRangeForTreePath,
@@ -20,6 +21,28 @@ export type HostMetadataEntry = {
   text: string;
 };
 
+/** Escape a value for use inside a double-quoted XML attribute. */
+function escapeAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;");
+}
+
+/**
+ * Host tree slices omit root `xmlns:*`, so prefixed vendor payloads
+ * (`acme:equipment`, …) fail XML parse. Reattach document namespace decls.
+ */
+function wrapHostXmlForParse(content: string, hostXml: string): string {
+  const decls = ['xmlns="http://www.w3.org/2000/svg"'];
+  for (const b of listRootNamespaceBindings(content)) {
+    const p = b.prefix.trim();
+    if (!p || !/^[A-Za-z_][\w.-]*$/.test(p)) continue;
+    decls.push(`xmlns:${p}="${escapeAttr(b.namespace)}"`);
+  }
+  return `<__s3dx_host ${decls.join(" ")}>${hostXml}</__s3dx_host>`;
+}
+
 /**
  * List foreign-namespace payloads under a host’s `<metadata>` child.
  * Paths stay aligned with tree indices (`hostPath.metaIndex.childIndex`).
@@ -31,9 +54,19 @@ export function listHostMetadataEntries(
   const range = findRangeForTreePath(content, hostPath);
   if (!range) return [];
   const xml = content.slice(range.start, range.end);
-  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  const doc = new DOMParser().parseFromString(
+    wrapHostXmlForParse(content, xml),
+    "application/xml"
+  );
   if (doc.querySelector("parsererror")) return [];
-  const root = doc.documentElement;
+  const wrap = doc.documentElement;
+  if (!wrap) return [];
+  // First element child is the host (`g` / primitive / …).
+  let root: Element | null = null;
+  for (const c of Array.from(wrap.children)) {
+    root = c;
+    break;
+  }
   if (!root) return [];
 
   let meta: Element | null = null;

@@ -1,3 +1,4 @@
+import { toRaw } from "vue";
 import type {
   AssetListItem,
   AssetRepository,
@@ -10,6 +11,21 @@ const DB_VERSION = 2;
 const FILES_STORE = "files";
 const ASSETS_STORE = "assets";
 const ACTIVE_KEY = "svg3dx-studio:active-id";
+
+/** Strip Vue proxies so IndexedDB structured-clone can persist the record. */
+function toPlainDocument(doc: StudioDocument): StudioDocument {
+  const raw = toRaw(doc);
+  const meta = raw.meta == null ? undefined : { ...toRaw(raw.meta) };
+  return {
+    id: raw.id,
+    name: raw.name,
+    content: raw.content,
+    updatedAt: raw.updatedAt,
+    dirty: raw.dirty,
+    documentBaseUrl: raw.documentBaseUrl,
+    meta,
+  };
+}
 
 type DocumentAssetRecord = {
   key: string;
@@ -86,11 +102,12 @@ export function createIndexedDbDocumentRepository(): DocumentRepository {
     },
 
     async save(doc: StudioDocument): Promise<StudioDocument> {
+      const plain = toPlainDocument(doc);
       const db = await openStudioDb();
       const tx = db.transaction(FILES_STORE, "readwrite");
-      tx.objectStore(FILES_STORE).put(doc);
+      tx.objectStore(FILES_STORE).put(plain);
       await idbTxDone(tx);
-      return doc;
+      return plain;
     },
 
     async remove(id: string): Promise<void> {
