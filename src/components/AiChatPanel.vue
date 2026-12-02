@@ -108,7 +108,7 @@ async function openCopilotInspector(): Promise<void> {
 
 <template>
   <!--
-    Dock into Browse/Edit workspace mount when available.
+    Dock into Browse/Edit page-level mount (right of topbar + body) when available.
     When parked (no mount), keep configured chat mounted but hidden so tools persist.
   -->
   <CopilotKitProvider

@@ -86,7 +86,7 @@ const sidebarWidth = ref(
 );
 const resizing = ref<"files" | "ai" | null>(null);
 const workspaceEl = ref<HTMLElement | null>(null);
-const browseBodyEl = ref<HTMLElement | null>(null);
+const browsePageEl = ref<HTMLElement | null>(null);
 const aiMountEl = ref<HTMLElement | null>(null);
 
 const showEmpty = computed(() => store.ready && store.isEmpty);
@@ -110,7 +110,8 @@ const aiDockOpen = computed(
   () => showAiAssistant.value && chatStore.open
 );
 
-const browseBodyStyle = computed(() => {
+/** AI column is page-level: right of topbar + body (cross-route chrome). */
+const browsePageStyle = computed(() => {
   if (!aiDockOpen.value) return undefined;
   return {
     gridTemplateColumns: `minmax(0, 1fr) 0px ${chatStore.width}px`,
@@ -128,7 +129,7 @@ function persistSidebarWidth(): void {
 function onResizeMove(ev: PointerEvent): void {
   if (!resizing.value) return;
   if (resizing.value === "ai") {
-    const rect = browseBodyEl.value?.getBoundingClientRect();
+    const rect = browsePageEl.value?.getBoundingClientRect();
     if (!rect) return;
     chatStore.setWidth(rect.right - ev.clientX);
     return;
@@ -346,122 +347,124 @@ async function onMainDrop(e: DragEvent): Promise<void> {
 </script>
 
 <template>
-  <div class="browse-page">
-    <header class="topbar">
-      <slot name="topbar-start">
-        <div class="brand">
-          <img class="logo" src="/logo.png" alt="svg3dx studio" width="22" height="22" />
-          <span class="product">svg3dx Studio</span>
-        </div>
-      </slot>
-      <div class="right">
-        <slot name="topbar-end">
-          <AiChatHeaderButton v-if="showAiAssistant" />
-          <ReposMenu v-if="showReposMenu" />
-          <SettingsMenu v-if="showSettingsMenu" />
+  <div
+    ref="browsePageEl"
+    class="browse-page"
+    :class="{ 'browse-page--ai-open': aiDockOpen, resizing: resizing === 'ai' }"
+    :style="browsePageStyle"
+  >
+    <div class="browse-shell">
+      <header class="topbar">
+        <slot name="topbar-start">
+          <div class="brand">
+            <img class="logo" src="/logo.png" alt="svg3dx studio" width="22" height="22" />
+            <span class="product">svg3dx Studio</span>
+          </div>
         </slot>
-      </div>
-    </header>
-
-    <div
-      ref="browseBodyEl"
-      class="browse-body"
-      :class="{ resizing: !!resizing }"
-      :style="browseBodyStyle"
-    >
-      <div class="browse-main">
-        <BrowsePageSkeleton v-if="!store.ready" />
-
-        <div v-else-if="showEmpty" class="empty-stage">
-          <slot name="empty">
-            <FileDropZone @files="onFiles" />
-            <div class="empty-extra">
-              <t-button theme="primary" variant="outline" @click="createEmptyFile">
-                <template #icon><AddIcon /></template>
-                {{ t("browse.createFile") }}
-              </t-button>
-              <t-link
-                v-if="showOfficialSamples"
-                theme="primary"
-                :disabled="loadingSamples"
-                @click="loadSample"
-              >
-                <template #prefix-icon><FolderOpenIcon /></template>
-                {{
-                  loadingSamples
-                    ? t("browse.fetchingSamples")
-                    : t("browse.fetchSamples")
-                }}
-              </t-link>
-            </div>
+        <div class="right">
+          <slot name="topbar-end">
+            <AiChatHeaderButton v-if="showAiAssistant" />
+            <ReposMenu v-if="showReposMenu" />
+            <SettingsMenu v-if="showSettingsMenu" />
           </slot>
         </div>
+      </header>
 
-        <div
-          v-else
-          ref="workspaceEl"
-          class="workspace"
-          :class="{ 'drag-over': dragOverMain, resizing: resizing === 'files' }"
-          :style="workspaceStyle"
-          @dragenter.prevent="dragOverMain = true"
-          @dragover.prevent="dragOverMain = true"
-          @dragleave.prevent="dragOverMain = false"
-          @drop.prevent="onMainDrop"
-        >
-          <slot name="sidebar">
-            <FileListPanel
-              class="sidebar"
-              :files="store.files"
-              :active-id="store.activeId"
-              :loading-samples="loadingSamples"
-              :show-official-samples="showOfficialSamples"
-              @select="store.select"
-              @files="onFiles"
-              @create="createEmptyFile"
-              @fetch-samples="loadSample"
-            />
-          </slot>
-          <div
-            class="resize-handle"
-            role="separator"
-            aria-orientation="vertical"
-            :aria-valuenow="sidebarWidth"
-            :title="t('app.resizePanel')"
-            @pointerdown="startResize"
-          />
-          <main class="viewport">
-            <slot name="viewport-chrome">
-              <div v-if="dragOverMain" class="drop-mask">{{ t("browse.dropToAdd") }}</div>
-              <ViewportSkeleton v-if="showPreviewSkeleton" />
-              <ViewerHost
-                v-if="activeContent"
-                :key="store.activeId ?? 'preview'"
-                :content="activeContent"
-                :document-base-url="activeDocumentBaseUrl"
-                :document-asset-urls="previewAssetUrls"
-                @error="(m) => MessagePlugin.error(m)"
-                @space-ready="previewReady = true"
-              />
-              <div v-else class="viewport-empty">
-                <t-empty :title="t('browse.selectToPreview')" />
+      <div class="browse-body">
+        <div class="browse-main">
+          <BrowsePageSkeleton v-if="!store.ready" />
+
+          <div v-else-if="showEmpty" class="empty-stage">
+            <slot name="empty">
+              <FileDropZone @files="onFiles" />
+              <div class="empty-extra">
+                <t-button theme="primary" variant="outline" @click="createEmptyFile">
+                  <template #icon><AddIcon /></template>
+                  {{ t("browse.createFile") }}
+                </t-button>
+                <t-link
+                  v-if="showOfficialSamples"
+                  theme="primary"
+                  :disabled="loadingSamples"
+                  @click="loadSample"
+                >
+                  <template #prefix-icon><FolderOpenIcon /></template>
+                  {{
+                    loadingSamples
+                      ? t("browse.fetchingSamples")
+                      : t("browse.fetchSamples")
+                  }}
+                </t-link>
               </div>
             </slot>
-          </main>
+          </div>
+
+          <div
+            v-else
+            ref="workspaceEl"
+            class="workspace"
+            :class="{ 'drag-over': dragOverMain, resizing: resizing === 'files' }"
+            :style="workspaceStyle"
+            @dragenter.prevent="dragOverMain = true"
+            @dragover.prevent="dragOverMain = true"
+            @dragleave.prevent="dragOverMain = false"
+            @drop.prevent="onMainDrop"
+          >
+            <slot name="sidebar">
+              <FileListPanel
+                class="sidebar"
+                :files="store.files"
+                :active-id="store.activeId"
+                :loading-samples="loadingSamples"
+                :show-official-samples="showOfficialSamples"
+                @select="store.select"
+                @files="onFiles"
+                @create="createEmptyFile"
+                @fetch-samples="loadSample"
+              />
+            </slot>
+            <div
+              class="resize-handle"
+              role="separator"
+              aria-orientation="vertical"
+              :aria-valuenow="sidebarWidth"
+              :title="t('app.resizePanel')"
+              @pointerdown="startResize"
+            />
+            <main class="viewport">
+              <slot name="viewport-chrome">
+                <div v-if="dragOverMain" class="drop-mask">{{ t("browse.dropToAdd") }}</div>
+                <ViewportSkeleton v-if="showPreviewSkeleton" />
+                <ViewerHost
+                  v-if="activeContent"
+                  :key="store.activeId ?? 'preview'"
+                  :content="activeContent"
+                  :document-base-url="activeDocumentBaseUrl"
+                  :document-asset-urls="previewAssetUrls"
+                  @error="(m) => MessagePlugin.error(m)"
+                  @space-ready="previewReady = true"
+                />
+                <div v-else class="viewport-empty">
+                  <t-empty :title="t('browse.selectToPreview')" />
+                </div>
+              </slot>
+            </main>
+          </div>
         </div>
       </div>
-
-      <template v-if="aiDockOpen">
-        <div
-          class="resize-handle resize-handle--ai"
-          role="separator"
-          aria-orientation="vertical"
-          :aria-valuenow="chatStore.width"
-          :title="t('app.resizePanel')"
-          @pointerdown="startAiResize"
-        />
-        <div ref="aiMountEl" class="ai-mount" />
-      </template>
     </div>
+
+    <template v-if="aiDockOpen">
+      <div
+        class="resize-handle resize-handle--ai"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-valuenow="chatStore.width"
+        :title="t('app.resizePanel')"
+        @pointerdown="startAiResize"
+      />
+      <div ref="aiMountEl" class="ai-mount" />
+    </template>
   </div>
 </template>
 
@@ -470,23 +473,39 @@ async function onMainDrop(e: DragEvent): Promise<void> {
   height: 100%;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
+}
+
+.browse-page--ai-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.browse-page.resizing {
+  cursor: col-resize;
+}
+
+.browse-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 .browse-body {
   flex: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
-.browse-body.resizing {
-  cursor: col-resize;
-}
-
 .browse-main {
+  flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -597,7 +616,7 @@ async function onMainDrop(e: DragEvent): Promise<void> {
 
 .resize-handle:hover::after,
 .workspace.resizing .resize-handle::after,
-.browse-body.resizing .resize-handle::after {
+.browse-page.resizing .resize-handle--ai::after {
   background: var(--td-brand-color-light);
 }
 

@@ -457,15 +457,15 @@ const aiDockOpen = computed(
   () => showAiAssistant.value && chatStore.open
 );
 
-/** Match Browse: AI column sits under the topbar, not full-page height. */
-const editBodyStyle = computed(() => {
+/** AI column is page-level: right of topbar + body (cross-route chrome). */
+const editPageStyle = computed(() => {
   if (!aiDockOpen.value) return undefined;
   return {
     gridTemplateColumns: `minmax(0, 1fr) 0px ${chatStore.width}px`,
   };
 });
 
-const editBodyEl = ref<HTMLElement | null>(null);
+const editPageEl = ref<HTMLElement | null>(null);
 
 watch(
   [aiMountEl, aiDockOpen],
@@ -2395,8 +2395,15 @@ function persistWidths(): void {
 
 function onResizeMove(ev: PointerEvent): void {
   const side = resizing.value;
+  if (!side) return;
+  if (side === "ai") {
+    const page = editPageEl.value?.getBoundingClientRect();
+    if (!page) return;
+    chatStore.setWidth(page.right - ev.clientX);
+    return;
+  }
   const root = workspaceEl.value;
-  if (!side || !root) return;
+  if (!root) return;
   const rect = root.getBoundingClientRect();
   if (side === "tree") {
     treeWidth.value = Math.min(
@@ -2439,10 +2446,6 @@ function onResizeMove(ev: PointerEvent): void {
       maxH,
       Math.max(INSPECTOR_H_MIN, nextH)
     );
-  } else if (side === "ai") {
-    const body = editBodyEl.value?.getBoundingClientRect();
-    if (!body) return;
-    chatStore.setWidth(body.right - ev.clientX);
   } else {
     inspectorWidth.value = Math.min(
       INSPECTOR_W_MAX,
@@ -2499,53 +2502,54 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="edit-page">
-    <header class="topbar">
-      <slot name="topbar-start">
-        <div class="brand">
-          <img class="logo" src="/logo.png" alt="svg3dx studio" width="22" height="22" />
-          <span class="product">svg3dx Studio</span>
-        </div>
-      </slot>
-      <AppMenus
-        v-if="pageReady && file"
-        :show-model="showModel"
-        :show-source="showSource"
-        :show-anim-tools="showAnimTools"
-        :show-node-params="showNodeParams"
-        :can-undo="canUndo"
-        :can-redo="canRedo"
-        @save="onSave"
-        @save-as="onSaveAs"
-        @export="onDownload"
-        @export-package="onDownloadPackage"
-        @back="goBrowse"
-        @undo="() => onUndo({ focusSource: true })"
-        @redo="() => onRedo({ focusSource: true })"
-        @optimize="onOptimize"
-        @toggle-model="setShowModel(!showModel)"
-        @toggle-source="setShowSource(!showSource)"
-        @toggle-anim-tools="setShowAnimTools(!showAnimTools)"
-        @toggle-node-params="setShowNodeParams(!showNodeParams)"
-      />
-      <slot name="toolbar-extra" />
-      <div class="right">
-        <slot name="topbar-end">
-          <AiChatHeaderButton v-if="showAiAssistant" />
-          <ReposMenu v-if="showReposMenu" />
-          <SettingsMenu v-if="showSettingsMenu" />
+  <div
+    ref="editPageEl"
+    class="edit-page"
+    :class="{ 'edit-page--ai-open': aiDockOpen, resizing: resizing === 'ai' }"
+    :style="editPageStyle"
+  >
+    <div class="edit-shell">
+      <header class="topbar">
+        <slot name="topbar-start">
+          <div class="brand">
+            <img class="logo" src="/logo.png" alt="svg3dx studio" width="22" height="22" />
+            <span class="product">svg3dx Studio</span>
+          </div>
         </slot>
-      </div>
-    </header>
+        <AppMenus
+          v-if="pageReady && file"
+          :show-model="showModel"
+          :show-source="showSource"
+          :show-anim-tools="showAnimTools"
+          :show-node-params="showNodeParams"
+          :can-undo="canUndo"
+          :can-redo="canRedo"
+          @save="onSave"
+          @save-as="onSaveAs"
+          @export="onDownload"
+          @export-package="onDownloadPackage"
+          @back="goBrowse"
+          @undo="() => onUndo({ focusSource: true })"
+          @redo="() => onRedo({ focusSource: true })"
+          @optimize="onOptimize"
+          @toggle-model="setShowModel(!showModel)"
+          @toggle-source="setShowSource(!showSource)"
+          @toggle-anim-tools="setShowAnimTools(!showAnimTools)"
+          @toggle-node-params="setShowNodeParams(!showNodeParams)"
+        />
+        <slot name="toolbar-extra" />
+        <div class="right">
+          <slot name="topbar-end">
+            <AiChatHeaderButton v-if="showAiAssistant" />
+            <ReposMenu v-if="showReposMenu" />
+            <SettingsMenu v-if="showSettingsMenu" />
+          </slot>
+        </div>
+      </header>
 
-    <div
-      ref="editBodyEl"
-      class="edit-body"
-      :class="{ resizing: resizing === 'ai' }"
-      :style="editBodyStyle"
-    >
-      <div class="edit-main">
-        <EditPageSkeleton v-if="!pageReady" :show-topbar="false" />
+      <div class="edit-body">
+        <div class="edit-main">
+          <EditPageSkeleton v-if="!pageReady" :show-topbar="false" />
 
         <template v-else-if="file">
           <div
@@ -2780,20 +2784,21 @@ onBeforeUnmount(() => {
             @confirm="runOptimize"
           />
         </template>
+        </div>
       </div>
-
-      <template v-if="aiDockOpen">
-        <div
-          class="resize-handle resize-handle--ai"
-          role="separator"
-          aria-orientation="vertical"
-          :aria-valuenow="chatStore.width"
-          :title="t('app.resizePanel')"
-          @pointerdown="(e) => startResize('ai', e)"
-        />
-        <div ref="aiMountEl" class="ai-mount" />
-      </template>
     </div>
+
+    <template v-if="aiDockOpen">
+      <div
+        class="resize-handle resize-handle--ai"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-valuenow="chatStore.width"
+        :title="t('app.resizePanel')"
+        @pointerdown="(e) => startResize('ai', e)"
+      />
+      <div ref="aiMountEl" class="ai-mount" />
+    </template>
   </div>
 </template>
 
@@ -2802,23 +2807,39 @@ onBeforeUnmount(() => {
   height: 100%;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
+}
+
+.edit-page--ai-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.edit-page.resizing {
+  cursor: col-resize;
+}
+
+.edit-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 
 .edit-body {
   flex: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
-.edit-body.resizing {
-  cursor: col-resize;
-}
-
 .edit-main {
+  flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -3081,7 +3102,7 @@ onBeforeUnmount(() => {
   height: 100%;
 }
 
-.edit-body.resizing .resize-handle--ai::after {
+.edit-page.resizing .resize-handle--ai::after {
   background: var(--td-brand-color-light);
 }
 

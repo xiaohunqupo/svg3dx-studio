@@ -94,7 +94,7 @@ export const useChatStore = defineStore("chat", () => {
   const savedThreadId = ref(readThreadId());
   /** Anonymous browser id for Runtime `identifyUser` (not a login). */
   const userId = ref(readOrCreateUserId());
-  /** Layout mount provided by Browse/Edit workspace (rightmost column). */
+  /** Layout mount provided by Browse/Edit page shell (full-height right column). */
   const mountEl = shallowRef<HTMLElement | null>(null);
 
   const configured = computed(
