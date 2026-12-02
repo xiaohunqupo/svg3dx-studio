@@ -9,9 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-02
+
+Requires `svg3dx-viewer@^0.2.4`.
+
 ### Added
 
 - Metadata inspector shows expression-capable vendor attrs (`number` / `point` / …) with live `resolveAttr` results; refreshes on param / eval changes
+
+### Changed
+
+- Menu options use shared `menuPrefixIcon`; InteractHost toolbar sizing; AI column page-level layout
+- Node tree drops vendor insertables; clearer unsaved-change confirm and save-failure prompts
 
 ## [0.2.3] - 2026-12-01
 
@@ -79,6 +88,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.4]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.0...v0.2.1
