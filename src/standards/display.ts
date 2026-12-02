@@ -12,9 +12,14 @@ import {
 
 /** Introduced vendor standard label: `厂商 / 标准名`. */
 export function vendorStandardDisplayName(
-  entry: Pick<RegistryEntry, "vendor" | "title" | "namespace">
+  entry: Pick<RegistryEntry, "vendor" | "title" | "titleZh" | "namespace">,
+  locale: "zh" | "en" = "en"
 ): string {
-  const title = entry.title?.trim() || entry.namespace || entry.vendor;
+  const localized =
+    locale === "zh" && entry.titleZh?.trim()
+      ? entry.titleZh.trim()
+      : entry.title?.trim();
+  const title = localized || entry.namespace || entry.vendor;
   const vendor = entry.vendor?.trim();
   if (!vendor) return title;
   return `${vendor} / ${title}`;
@@ -43,6 +48,7 @@ export function resolveVendorBinding(
       namespace: hit.namespace,
       vendor: hit.vendor,
       title: hit.title,
+      titleZh: hit.titleZh,
       status: hit.status,
       spec: hit.spec,
       prefix: hit.prefix ?? binding.prefix,
@@ -104,7 +110,8 @@ export type VendorCatalogTreeNode = {
 
 /** Group flat registry rows into vendor → standard tree nodes. */
 export function buildVendorCatalogTree(
-  entries: RegistryEntry[]
+  entries: RegistryEntry[],
+  locale: "zh" | "en" = "en"
 ): VendorCatalogTreeNode[] {
   const byVendor = new Map<string, RegistryEntry[]>();
   for (const entry of entries) {
@@ -114,6 +121,11 @@ export function buildVendorCatalogTree(
     else byVendor.set(vendor, [entry]);
   }
 
+  const labelOf = (entry: RegistryEntry) =>
+    (locale === "zh" && entry.titleZh?.trim()
+      ? entry.titleZh.trim()
+      : entry.title?.trim()) || entry.namespace;
+
   return [...byVendor.entries()]
     .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base" }))
     .map(([vendor, rows]) => ({
@@ -121,15 +133,13 @@ export function buildVendorCatalogTree(
       label: vendor,
       children: [...rows]
         .sort((a, b) =>
-          (a.title || a.namespace).localeCompare(
-            b.title || b.namespace,
-            undefined,
-            { sensitivity: "base" }
-          )
+          labelOf(a).localeCompare(labelOf(b), undefined, {
+            sensitivity: "base",
+          })
         )
         .map((entry) => ({
           value: entry.namespace,
-          label: entry.title || entry.namespace,
+          label: labelOf(entry),
           namespace: entry.namespace,
         })),
     }));

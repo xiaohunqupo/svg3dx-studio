@@ -22,7 +22,7 @@
     "LICENSE-MulanPSL-2.0"
   ],
   "scripts": {
-    "sync:official-standard": "node ./scripts/sync-official-standard.mjs",
+    "sync:official-standard": "node ./scripts/sync-official-standard.mjs && node ./scripts/sync-nsdef-data.mjs",
     "dev": "npm run sync:official-standard && vite",
     "dev:local": "npm run sync:official-standard && node ./scripts/with-local-stack.mjs vite",
     "copilot": "tsx scripts/copilot-runtime.mjs",

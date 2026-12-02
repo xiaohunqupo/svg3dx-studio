@@ -4,6 +4,7 @@
  */
 
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
+import { attrFields as nsdefAttrFields } from "@/nsdef/index";
 import { BLEND_VALUES } from "@/utils/blendSchematic";
 import { DEFAULT_FILL_HEX8 } from "@/utils/fillColor";
 import { containsExprCall } from "@/utils/exprKeywords";
@@ -21,6 +22,10 @@ export type AttrField = {
   description?: string;
   /** Fixed enum choices — inspector shows a select; values are XML identifiers. */
   enumValues?: readonly string[];
+  /** Optional UI labels parallel to `enumValues` (from nsdef `enum-display`). */
+  enumDisplays?: readonly string[];
+  /** Chinese UI labels parallel to `enumValues` (from nsdef `enum-display-zh`). */
+  enumDisplaysZh?: readonly string[];
   /** Boolean attr — inspector shows a checkbox (`"true"` / `"false"`). */
   boolean?: boolean;
   /**
@@ -28,6 +33,24 @@ export type AttrField = {
    * `<s3dx:point>` (draft 0.2). Inspector offers a point picker.
    */
   pointAttr?: boolean;
+  /**
+   * nsdef `attr@type` when fields come from the 0.2 table (color / matrix12 / href…).
+   * Inspector binds widgets by type, not by primitive kind.
+   */
+  attrType?:
+    | "string"
+    | "number"
+    | "boolean"
+    | "enum"
+    | "point"
+    | "vector"
+    | "matrix12"
+    | "path"
+    | "color"
+    | "href";
+  /** Optional titles from nsdef (prefer i18n ATTR_LABELS when present). */
+  title?: string;
+  titleZh?: string;
   /**
    * Only show this field when another attr’s current value is in `values`.
    * Empty / unset `name` is treated as `whenEmpty` (if provided).
@@ -890,6 +913,10 @@ export const APPEARANCE_ATTR_NAMES = new Set(
   APPEARANCE_FIELDS.map((f) => f.name.toLowerCase())
 );
 
+/**
+ * @deprecated Prefer nsdef `attrFields` (via `primitiveAttrFields`). Kept as
+ * offline fallback if the bundled 0.2 nsdef fails to parse.
+ */
 const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
   box: [
     { name: "length", placeholder: "100" },
@@ -1229,7 +1256,14 @@ export const MODEL_MODE_VALUES = [
 /** Optional boolean attrs written as `"true"` / `"false"`. */
 export const BOOL_ATTR_VALUES = ["true", "false"] as const;
 
+/**
+ * Geometry / control / animation attr fields for the inspector.
+ * Draft 0.2 exploration track: driven by bundled nsdef (+ studio overlays).
+ * Legacy `PRIMITIVE_ATTRS` kept as fallback when nsdef has no entry.
+ */
 export function primitiveAttrFields(kind: string): AttrField[] {
+  const fromNsdef = nsdefAttrFields(kind) as AttrField[];
+  if (fromNsdef.length) return fromNsdef;
   return PRIMITIVE_ATTRS[kind] ?? [];
 }
 

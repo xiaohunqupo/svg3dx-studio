@@ -6,6 +6,8 @@ export type RegistryEntry = {
   namespace: string;
   vendor: string;
   title: string;
+  /** Optional Chinese title from registry / nsdef. */
+  titleZh?: string;
   status: string;
   /** Relative path under the standards root (e.g. `acme/acme.equipment.1.0.xml`). */
   spec: string;

@@ -1,3 +1,4 @@
+import { isLeaf as nsdefIsLeaf } from "@/nsdef/index";
 import {
   findOpenTagAtPath,
   listChildOpensAtPath,
@@ -62,10 +63,10 @@ export function isLoopPath(content: string, path: string | null): boolean {
 
 /**
  * Document kinds with no drillable children (double-click must not enter).
- * `gltf` is an asset leaf; basic solids / curves have no structural subtree.
- * Constructs (`extrude` / `path` / …), containers, and `section` stay enterable.
+ * Draft 0.2: nsdef effective children === `none` (default attrs).
+ * Fallback set covers kinds missing from the table.
  */
-const DRILL_LEAF_KINDS = new Set([
+const DRILL_LEAF_FALLBACK = new Set([
   "box",
   "cylinder",
   "sphere",
@@ -82,7 +83,15 @@ const DRILL_LEAF_KINDS = new Set([
 ]);
 
 export function isDrillLeafKind(kind: string | null | undefined): boolean {
-  return !!kind && DRILL_LEAF_KINDS.has(kind);
+  if (!kind) return false;
+  try {
+    if (nsdefIsLeaf(kind)) return true;
+    // path@segments / pipe@child are not leaves — nsdef handles via default children
+    if (kind === "path" || kind === "pipe") return false;
+  } catch {
+    /* fall through */
+  }
+  return DRILL_LEAF_FALLBACK.has(kind);
 }
 
 export function isDrillLeafPath(
@@ -90,7 +99,27 @@ export function isDrillLeafPath(
   path: string | null | undefined
 ): boolean {
   if (!content || !path) return false;
-  return isDrillLeafKind(nodeKindAtPath(content, path)?.kind);
+  const open = findOpenTagAtPath(content, path);
+  if (!open) return false;
+  const kind = open.local;
+  const form = attr(open.attrs, "form");
+  try {
+    // Infer path@segments when form omitted but line/arc children exist.
+    const attrs: Record<string, string> = {};
+    if (form) attrs.form = form;
+    else if (kind === "path") {
+      const kids = listChildOpensAtPath(content, path);
+      if (kids.some((k) => k.local === "line" || k.local === "arc")) {
+        attrs.form = "segments";
+      }
+    } else if (kind === "pipe") {
+      const kids = listChildOpensAtPath(content, path);
+      if (kids.some((k) => k.local === "path")) attrs.form = "child";
+    }
+    return nsdefIsLeaf(kind, attrs);
+  } catch {
+    return isDrillLeafKind(kind);
+  }
 }
 
 /** `model:id.N` → href target group id. */

@@ -47,6 +47,7 @@ import { useI18n } from "@/i18n";
 import type { RegistryEntry } from "@/standards/types";
 import { useChatStore } from "@/stores/chat";
 import { FileNameConflictError, useFilesStore } from "@/stores/files";
+import { documentDraftGate } from "@/nsdef/documentDraft";
 import { nextCopyFileName } from "@/utils/emptyDocument";
 import {
   pickDropdownSubmenuDirection,
@@ -56,8 +57,16 @@ import { useStandardsStore } from "@/stores/standards";
 import type { AddChildKind } from "@/types/file";
 import {
   introduceVendorStandard,
+  listRootNamespaceBindings,
   removeVendorStandard,
+  resolveStandardPrefix,
 } from "@/utils/documentStandards";
+import {
+  insertDocumentMetadataChild,
+  insertHostMetadataChild,
+  removeHostMetadataChild,
+} from "@/utils/metadataEdit";
+import { buildVendorElementSnippet } from "@/nsdef/vendorInsert";
 import { downloadBlob, downloadText } from "@/utils/storage";
 import {
   bytesToBlob,
@@ -383,6 +392,15 @@ const interactHost = ref<{
   getInteract: () => InteractViewport | null;
 } | null>(null);
 
+/** Bumps when live params / session change so metadata resolve refresh. */
+const paramEpoch = ref(0);
+
+function resolveMetadataAttr(
+  raw: string
+): { ok: true; value: unknown } | { ok: false; warning: string } | null {
+  return interactHost.value?.getInteract()?.resolveAttr(raw) ?? null;
+}
+
 function getAnimViewer(): EmbedViewer | null {
   return interactHost.value?.getInteract()?.viewer ?? null;
 }
@@ -619,6 +637,12 @@ const bootstrapping = ref(true);
 const file = computed(() => store.getById(props.id) ?? null);
 const dirty = computed(() => file.value?.dirty || draftContent.value !== (file.value?.content ?? ""));
 const pageReady = computed(() => store.ready && !!file.value && !bootstrapping.value);
+/** Draft 0.2 nsdef drives insert/inspector; 0.1 (and other) show an explicit hint. */
+const draftGate = computed(() => documentDraftGate(draftContent.value));
+const draftHint = computed(() => {
+  const key = draftGate.value.hintKey;
+  return key ? t(`app.${key}`) : "";
+});
 const activeFileId = computed(() => file.value?.id ?? null);
 const {
   documentAssetUrls,
@@ -1557,6 +1581,7 @@ function syncActiveModelFromResult(r: EvaluationResult | null): void {
 function onResult(r: EvaluationResult): void {
   result.value = r;
   syncActiveModelFromResult(r);
+  paramEpoch.value += 1;
 }
 
 async function onAddGroup(): Promise<void> {
@@ -1675,6 +1700,91 @@ async function onAddUse(payload: {
   await nextTick();
   treePanel.value?.syncAfterEdit(modelPath);
   MessagePlugin.success(t("app.addedUse"));
+}
+
+async function onAddVendorChild(payload: {
+  parentPath: string | null;
+  mode: "document-metadata" | "host-metadata" | "structural";
+  namespace: string;
+  localName: string;
+}): Promise<void> {
+  if (!file.value) return;
+  const nsdef = standardsStore.nsdefByNamespace[payload.namespace];
+  if (!nsdef) {
+    MessagePlugin.warning(t("app.standardsAddLoadFailed", { detail: payload.namespace }));
+    return;
+  }
+  const binding = listRootNamespaceBindings(draftContent.value).find(
+    (b) => b.namespace === payload.namespace
+  );
+  const prefix =
+    binding?.prefix ||
+    nsdef.prefix ||
+    resolveStandardPrefix({
+      namespace: payload.namespace,
+      vendor: "",
+      title: "",
+      status: "draft",
+      spec: "",
+      prefix: nsdef.prefix,
+    });
+  const snippet = buildVendorElementSnippet(nsdef, prefix, payload.localName);
+  if (!snippet) {
+    MessagePlugin.warning(t("app.fileMissing"));
+    return;
+  }
+
+  let content: string | null = null;
+  if (payload.mode === "document-metadata") {
+    content = insertDocumentMetadataChild(draftContent.value, snippet);
+  } else if (payload.mode === "host-metadata") {
+    if (!payload.parentPath) return;
+    content = insertHostMetadataChild(
+      draftContent.value,
+      payload.parentPath,
+      snippet
+    );
+  } else {
+    if (!payload.parentPath) return;
+    content = insertXmlAtPath(
+      draftContent.value,
+      payload.parentPath,
+      `      ${snippet}`
+    );
+  }
+  if (!content || content === draftContent.value) {
+    MessagePlugin.warning(t("app.fileMissing"));
+    return;
+  }
+  draftContent.value = content;
+  await store.updateContent(file.value.id, content, true);
+  await nextTick();
+  const syncPath =
+    payload.mode === "document-metadata"
+      ? "standards"
+      : payload.parentPath ?? undefined;
+  treePanel.value?.syncAfterEdit(syncPath);
+  MessagePlugin.success(
+    `${t("app.addedVendorNode")} ${prefix}:${payload.localName}`
+  );
+}
+
+async function onDeleteMetadataEntry(payload: {
+  hostPath: string;
+  childIndex: number;
+}): Promise<void> {
+  if (!file.value) return;
+  const content = removeHostMetadataChild(
+    draftContent.value,
+    payload.hostPath,
+    payload.childIndex
+  );
+  if (!content || content === draftContent.value) return;
+  draftContent.value = content;
+  await store.updateContent(file.value.id, content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit(payload.hostPath);
+  MessagePlugin.success(t("app.deletedMetadata"));
 }
 
 async function onAddChild(payload: {
@@ -2435,6 +2545,9 @@ onBeforeUnmount(() => {
         :style="leftRailStyle"
       >
         <div class="left-rail-tree">
+          <div v-if="draftHint" class="draft-gate-hint" role="status">
+            {{ draftHint }}
+          </div>
           <slot name="tree">
             <NodeTreePanel
               ref="treePanel"
@@ -2464,6 +2577,7 @@ onBeforeUnmount(() => {
               @delete-style-category="onDeleteStyleCategory"
               @introduce-standards="onIntroduceStandards"
               @remove-standard="onRemoveStandard"
+              @add-vendor-child="onAddVendorChild"
               @optimize="onOptimize"
             />
           </slot>
@@ -2544,6 +2658,7 @@ onBeforeUnmount(() => {
                 @space-ready="viewportSpaceReady = true"
                 @result="onResult"
                 @error="(m) => MessagePlugin.error(m)"
+                @params-change="paramEpoch++"
                 @pick="onViewportPick"
                 @transform-preview="onViewportTransformPreview"
                 @transform="onViewportTransform"
@@ -2624,12 +2739,16 @@ onBeforeUnmount(() => {
                 ref="inspectorPanel"
                 :selected="selected"
                 :content="draftContent"
+                :resolve-attr="resolveMetadataAttr"
+                :param-epoch="paramEpoch"
                 @style-params-change="onStyleParamsChange"
                 @style-category-rename="onStyleCategoryRename"
                 @node-attrs-change="onNodeAttrsChange"
                 @edit-section="onEditSection"
                 @pick-gltf-href="onPickGltfHref"
                 @arm-point-pick="onArmPointPick"
+                @add-vendor-child="onAddVendorChild"
+                @delete-metadata-entry="onDeleteMetadataEntry"
               />
             </slot>
           </aside>
@@ -2779,10 +2898,26 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow: hidden;
   height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.draft-gate-hint {
+  flex: 0 0 auto;
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--td-text-color-secondary);
+  background: var(--td-bg-color-secondarycontainer);
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--td-radius-default);
 }
 
 .left-rail-tree > .tree {
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
 }
 
 .mid {

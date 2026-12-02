@@ -62,6 +62,8 @@ const emit = defineEmits<{
   transform: [payload: TransformCommitPayload];
   /** Selection breadcrumb. Empty when nothing is selected and not drilled in. */
   drill: [crumbs: DrillCrumb[]];
+  /** Params bar / panel edited live params. */
+  paramsChange: [];
 }>();
 
 const host = ref<HTMLElement | null>(null);
@@ -127,6 +129,7 @@ async function ensureInteract(): Promise<InteractViewport | null> {
     locale: locale.value,
     onResult: (r) => emit("result", r),
     onWarnings: (w) => w.forEach((m) => console.warn("[svg3dx]", m)),
+    onParamsChange: () => emit("paramsChange"),
     onPick: (path) => {
       if (applyingHighlight) return;
       emit("pick", path);

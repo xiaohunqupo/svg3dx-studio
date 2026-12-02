@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import { computed, h, reactive, ref, watch } from "vue";
-import { ChevronDownIcon, ChevronUpIcon } from "tdesign-icons-vue-next";
+import {
+  AddIcon,
+  CatalogIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  DeleteIcon,
+} from "tdesign-icons-vue-next";
+import { storeToRefs } from "pinia";
 import { BUILTIN_MATERIALS, type GeometryInstruction } from "svg3dx-viewer";
 import {
   DialogPlugin,
   MessagePlugin,
+  type DropdownOption,
   type SelectOption,
 } from "tdesign-vue-next";
 import type { TreeSelectPayload } from "@/components/NodeTreePanel.vue";
@@ -16,7 +24,29 @@ import ExprAttrInput from "@/components/ExprAttrInput.vue";
 import HrefRefInput from "@/components/HrefRefInput.vue";
 import PointAttrInput from "@/components/PointAttrInput.vue";
 import { PenToolIcon } from "@/components/icons/lucideIcons";
-import { useI18n } from "@/i18n";
+import { useI18n, locale } from "@/i18n";
+import { useStandardsStore } from "@/stores/standards";
+import {
+  listDocumentVendorStandards,
+} from "@/standards/display";
+import { OFFICIAL_STANDARD_NAMESPACE } from "@/standards/official";
+import {
+  listVendorInsertablesForHost,
+  parseVendorInsertValue,
+  type VendorNsdefSource,
+} from "@/nsdef/vendorInsert";
+import {
+  listHostMetadataEntries,
+  type HostMetadataEntry,
+} from "@/utils/metadataEdit";
+import {
+  buildVendorInsertMenuOptions,
+  isVendorMenuCategoryValue,
+} from "@/utils/vendorMenuOptions";
+import {
+  pickDropdownSubmenuDirection,
+  type DropdownSubmenuDirection,
+} from "@/utils/dropdownSubmenuDirection";
 import { collectPointIds } from "@/utils/documentPoints";
 import { isSectionEditable } from "@/utils/shapeSvgEditor";
 import {
@@ -80,11 +110,22 @@ import {
   inferPrimitiveForm,
   primitiveFormSpec,
 } from "@/utils/primitiveForms";
+import { enumDisplayLabel } from "@/nsdef/parse";
+import { isExprCapableAttrType } from "@/nsdef/types";
 
 const props = defineProps<{
   selected: TreeSelectPayload | null;
   /** Raw SVG — source of truth for editable attributes. */
   content?: string;
+  /**
+   * Resolve expression-capable metadata attrs (document-root param scope).
+   * Bump `paramEpoch` when params change so resolved values refresh.
+   */
+  resolveAttr?: (
+    raw: string
+  ) => { ok: true; value: unknown } | { ok: false; warning: string } | null;
+  /** Increments when document params / session change. */
+  paramEpoch?: number;
 }>();
 
 const emit = defineEmits<{
@@ -95,7 +136,24 @@ const emit = defineEmits<{
   pickGltfHref: [payload: { path: string }];
   /** Arm / disarm viewport pick that writes `ref(#id)` into a point attr. */
   armPointPick: [payload: { path: string; attr: string } | null];
+  /** Insert vendor host-metadata under the selected geometry host. */
+  addVendorChild: [
+    payload: {
+      parentPath: string | null;
+      mode: "document-metadata" | "host-metadata" | "structural";
+      namespace: string;
+      localName: string;
+    },
+  ];
+  /** Remove one payload under the host `<metadata>`. */
+  deleteMetadataEntry: [
+    payload: { hostPath: string; childIndex: number },
+  ];
 }>();
+
+const standardsStore = useStandardsStore();
+const { vendorIntroduced, vendorCatalog, validity, nsdefByNamespace } =
+  storeToRefs(standardsStore);
 
 /** Attr currently waiting for a viewport point pick. */
 const pointPickAttr = ref<string | null>(null);
@@ -714,6 +772,217 @@ const geometryView = computed(() => {
   return { path, title: nodeTypeLabel(node), sections, allFields };
 });
 
+/** Hosts that may carry in-place SVG `<metadata>` (not animation leaves). */
+function canHostMetadata(node: GeometryInstruction): boolean {
+  if (node.type === "group") return true;
+  if (node.type === "bool_op") return true;
+  if (node.type === "primitive") {
+    return node.kind !== "animate" && node.kind !== "animateTransform";
+  }
+  return false;
+}
+
+function hostParentToken(node: GeometryInstruction): string {
+  if (node.type === "group") return "svg:g";
+  if (node.type === "bool_op") {
+    if (node.op === "union") return "bool-union";
+    if (node.op === "subtract") return "bool-subtract";
+    return "bool-intersect";
+  }
+  if (node.type === "primitive") {
+    const kind = node.kind;
+    if (kind.startsWith("svg-")) return `svg:${kind.slice(4)}`;
+    return kind || "svg:g";
+  }
+  return "svg:g";
+}
+
+const vendorNsdefSources = computed<VendorNsdefSource[]>(() => {
+  const known = [...vendorIntroduced.value, ...vendorCatalog.value];
+  const vendors = listDocumentVendorStandards(
+    props.content ?? "",
+    known,
+    validity.value
+  );
+  const out: VendorNsdefSource[] = [];
+  for (const row of vendors) {
+    if (row.namespace === OFFICIAL_STANDARD_NAMESPACE) continue;
+    if (!row.spec?.trim()) continue;
+    const nsdef = nsdefByNamespace.value[row.namespace];
+    if (!nsdef) continue;
+    out.push({
+      namespace: row.namespace,
+      vendor: row.vendor,
+      prefix: row.prefix || nsdef.prefix,
+      title: row.title,
+      titleZh: row.titleZh,
+      nsdef,
+    });
+  }
+  return out;
+});
+
+watch(
+  () => props.content,
+  (content) => {
+    const known = [...vendorIntroduced.value, ...vendorCatalog.value];
+    const vendors = listDocumentVendorStandards(
+      content ?? "",
+      known,
+      validity.value
+    ).filter(
+      (r) =>
+        r.namespace !== OFFICIAL_STANDARD_NAMESPACE && !!r.spec?.trim()
+    );
+    void standardsStore.loadNsdefsFor(vendors);
+  },
+  { immediate: true }
+);
+
+const showMetadataSection = computed(() => {
+  const sel = props.selected;
+  if (!sel || sel.kind !== "geometry") return false;
+  return canHostMetadata(sel.node);
+});
+
+const metadataEntries = computed((): HostMetadataEntry[] => {
+  if (!showMetadataSection.value || !props.content) return [];
+  const path = props.selected && "path" in props.selected
+    ? props.selected.path
+    : "";
+  if (!path) return [];
+  return listHostMetadataEntries(props.content, path);
+});
+
+const metadataAddOptions = computed<DropdownOption[]>(() => {
+  if (!showMetadataSection.value || !props.selected || props.selected.kind !== "geometry") {
+    return [];
+  }
+  const items = listVendorInsertablesForHost(
+    vendorNsdefSources.value,
+    hostParentToken(props.selected.node)
+  ).filter((i) => i.mode === "host-metadata");
+  // + already means「添加元数据」— open at vendor name → element type.
+  return buildVendorInsertMenuOptions(items, {
+    locale: locale.value,
+    icon: CatalogIcon,
+  });
+});
+
+/** Nested vendor → element column: flip left when the inspector is at the right edge. */
+const metadataAddDirection = ref<DropdownSubmenuDirection>("right");
+const metadataAddBtn = ref<{ $el?: HTMLElement } | null>(null);
+
+function updateMetadataAddDirection(): void {
+  const el = metadataAddBtn.value?.$el ?? null;
+  metadataAddDirection.value = pickDropdownSubmenuDirection(el, 180);
+}
+
+function metadataEntryLabel(entry: HostMetadataEntry): string {
+  const src = vendorNsdefSources.value.find(
+    (s) => s.prefix === entry.prefix || s.nsdef.prefix === entry.prefix
+  );
+  const el = src?.nsdef.elements[entry.localName];
+  if (el) {
+    if (locale.value === "zh" && el.titleZh?.trim()) return el.titleZh.trim();
+    if (el.title?.trim()) return el.title.trim();
+  }
+  return entry.qName;
+}
+
+function metadataEntrySummary(entry: HostMetadataEntry): string {
+  const parts = Object.entries(entry.attrs)
+    .slice(0, 3)
+    .map(([k, v]) => `${k}=${v}`);
+  if (entry.text) parts.push(entry.text.slice(0, 40));
+  return parts.join(" · ");
+}
+
+function formatResolvedValue(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value);
+  }
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.join(" ");
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+type MetadataAttrRow = {
+  name: string;
+  label: string;
+  /** nsdef description / description-zh for tooltip. */
+  help: string;
+  raw: string;
+  /** Locale display for enum tokens (`enum-display` / `enum-display-zh`). */
+  display: string | null;
+  resolved: string | null;
+  warning: string | null;
+};
+
+function metadataAttrRows(entry: HostMetadataEntry): MetadataAttrRow[] {
+  void props.paramEpoch;
+  const src = vendorNsdefSources.value.find(
+    (s) => s.prefix === entry.prefix || s.nsdef.prefix === entry.prefix
+  );
+  const el = src?.nsdef.elements[entry.localName];
+  const attrDefs = el?.attrs ?? [];
+  const byName = new Map(attrDefs.map((a) => [a.name, a]));
+  const rows: MetadataAttrRow[] = [];
+  for (const [name, raw] of Object.entries(entry.attrs)) {
+    const def = byName.get(name);
+    const label =
+      (locale.value === "zh" && def?.titleZh?.trim()) ||
+      def?.title?.trim() ||
+      name;
+    const help =
+      (locale.value === "zh" && def?.descriptionZh?.trim()) ||
+      def?.description?.trim() ||
+      "";
+    let display: string | null = null;
+    if (def?.type === "enum" && raw.trim()) {
+      const shown = enumDisplayLabel(def, raw.trim(), locale.value);
+      if (shown !== raw.trim()) display = shown;
+    }
+    let resolved: string | null = null;
+    let warning: string | null = null;
+    if (def && isExprCapableAttrType(def.type) && raw.trim() && props.resolveAttr) {
+      const r = props.resolveAttr(raw);
+      if (r?.ok) resolved = formatResolvedValue(r.value);
+      else if (r && !r.ok) warning = r.warning;
+    }
+    rows.push({ name, label, help, raw, display, resolved, warning });
+  }
+  return rows;
+}
+
+function onMetadataAddClick(item: DropdownOption): void {
+  if (isVendorMenuCategoryValue(item.value)) return;
+  const parsed = parseVendorInsertValue(item.value);
+  if (!parsed) return;
+  const sel = props.selected;
+  if (!sel || sel.kind !== "geometry") return;
+  emit("addVendorChild", {
+    parentPath: sel.path,
+    mode: parsed.mode,
+    namespace: parsed.namespace,
+    localName: parsed.localName,
+  });
+}
+
+function onDeleteMetadataEntry(entry: HostMetadataEntry): void {
+  const sel = props.selected;
+  if (!sel || sel.kind !== "geometry") return;
+  emit("deleteMetadataEntry", {
+    hostPath: sel.path,
+    childIndex: entry.childIndex,
+  });
+}
+
 watch(
   () =>
     [
@@ -770,7 +1039,9 @@ watch(
     const samePath = draftPath === view.path;
     seedDraft(view.allFields, view.path);
     if (!samePath) {
-      openSections.value = view.sections.map((s) => s.id);
+      const ids = view.sections.map((s) => s.id);
+      if (showMetadataSection.value) ids.push("metadata");
+      openSections.value = ids;
     }
   },
   { immediate: true }
@@ -1235,13 +1506,16 @@ function isFieldVisible(field: AttrField): boolean {
 }
 
 function enumOptionsFor(field: AttrField): SelectOption[] {
-  return (field.enumValues ?? []).map((value) => ({
-    label:
-      field.name === "mode"
-        ? modeLabel(value)
-        : attrValueLabel(field.name, value),
-    value,
-  }));
+  return (field.enumValues ?? []).map((value) => {
+    const fromNsdef = enumDisplayLabel(field, value, locale.value);
+    const label =
+      fromNsdef !== value
+        ? fromNsdef
+        : field.name === "mode"
+          ? modeLabel(value)
+          : attrValueLabel(field.name, value);
+    return { label, value };
+  });
 }
 
 function classSelectOptions(current: string): SelectOption[] {
@@ -1303,11 +1577,17 @@ function rowsForSection(fields: FieldRow[]): InspectorRow[] {
 
 /** Points / vectors / matrices whose numbers should render as R·G·B segments. */
 function isVecRgbField(field: AttrField): boolean {
-  if (field.pointAttr) return false;
-  if (field.name === "s3dx:transform") {
+  if (field.pointAttr || field.attrType === "point") return false;
+  if (field.attrType === "matrix12" || field.name === "s3dx:transform") {
     return detectTransformForm(draft["s3dx:transform"] ?? "") === "matrix";
   }
+  if (field.attrType === "vector") return true;
   return looksLikeVecRgbText(field.placeholder ?? "");
+}
+
+/** Color swatch fields from nsdef `type="color"` (and legacy `fill`). */
+function isColorField(field: AttrField): boolean {
+  return field.attrType === "color" || field.name === "fill" || field.name === "color";
 }
 
 const pointIdOptions = computed(() =>
@@ -2051,7 +2331,11 @@ defineExpose({ applyTransformPreview, applyPointPick, clearPointPick });
                 >
                 <div v-else class="value-cell">
                   <div
-                    v-if="row.field.name === 'fill' && !row.field.enumValues"
+                    v-if="
+                      isColorField(row.field) &&
+                      row.field.name === 'fill' &&
+                      !row.field.enumValues
+                    "
                     class="fill-color-field"
                   >
                     <t-popup
@@ -2378,6 +2662,119 @@ defineExpose({ applyTransformPreview, applyPointPick, clearPointPick });
             </template>
           </div>
         </t-collapse-panel>
+
+        <t-collapse-panel
+          v-if="showMetadataSection"
+          value="metadata"
+        >
+          <template #header>
+            <div class="metadata-header">
+              <span class="metadata-header-title">{{ t("app.metadata") }}</span>
+              <t-dropdown
+                v-if="metadataAddOptions.length"
+                :options="metadataAddOptions"
+                :max-column-width="180"
+                :min-column-width="100"
+                :max-height="360"
+                trigger="click"
+                placement="bottom-right"
+                :direction="metadataAddDirection"
+                @click="onMetadataAddClick"
+              >
+                <t-button
+                  ref="metadataAddBtn"
+                  size="small"
+                  variant="text"
+                  shape="square"
+                  class="metadata-add-btn"
+                  :title="t('app.addMetadata')"
+                  :aria-label="t('app.addMetadata')"
+                  @mousedown="updateMetadataAddDirection"
+                  @click.stop.prevent
+                >
+                  <template #icon><AddIcon /></template>
+                </t-button>
+              </t-dropdown>
+            </div>
+          </template>
+          <div class="param-fields">
+            <div
+              v-if="!metadataEntries.length"
+              class="param-row metadata-empty"
+            >
+              <span class="muted">{{ t("app.metadataEmpty") }}</span>
+            </div>
+            <div
+              v-for="entry in metadataEntries"
+              :key="`${entry.qName}:${entry.childIndex}`"
+              class="metadata-entry-block"
+            >
+              <div class="param-row metadata-entry-row">
+                <span class="name" :title="entry.qName">{{
+                  metadataEntryLabel(entry)
+                }}</span>
+                <div class="value-cell metadata-entry-value">
+                  <t-button
+                    size="small"
+                    variant="text"
+                    shape="square"
+                    theme="danger"
+                    :title="t('app.deleteNode')"
+                    :aria-label="t('app.deleteNode')"
+                    @click="onDeleteMetadataEntry(entry)"
+                  >
+                    <template #icon><DeleteIcon /></template>
+                  </t-button>
+                </div>
+              </div>
+              <div
+                v-for="row in metadataAttrRows(entry)"
+                :key="`${entry.childIndex}:${row.name}`"
+                class="param-row metadata-attr-row"
+              >
+                <span
+                  class="name"
+                  :title="row.help || row.name"
+                  >{{ row.label }}</span
+                >
+                <div class="value-cell metadata-attr-value">
+                  <div class="metadata-value-line">
+                    <span class="metadata-raw" :title="row.raw">{{
+                      row.display ?? row.raw
+                    }}</span>
+                    <span
+                      v-if="row.display"
+                      class="metadata-token muted"
+                      :title="row.raw"
+                      >({{ row.raw }})</span
+                    >
+                  </div>
+                  <span
+                    v-if="row.resolved != null"
+                    class="metadata-resolved muted"
+                    :title="t('app.metadataResolved')"
+                    >→ {{ row.resolved }}</span
+                  >
+                  <span
+                    v-else-if="row.warning"
+                    class="metadata-warn muted"
+                    :title="row.warning"
+                    >⚠</span
+                  >
+                </div>
+              </div>
+              <div
+                v-if="entry.text"
+                class="param-row metadata-attr-row"
+              >
+                <span class="name">{{ t("app.metadataText") }}</span>
+                <div class="value-cell">
+                  <span class="metadata-raw">{{ entry.text }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </t-collapse-panel>
       </t-collapse>
     </template>
   </div>
@@ -2414,6 +2811,100 @@ defineExpose({ applyTransformPreview, applyPointPick, clearPointPick });
   font-weight: 600;
   color: var(--td-text-color-secondary);
   background: var(--td-bg-color-secondarycontainer);
+}
+
+.metadata-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.metadata-header-title {
+  min-width: 0;
+}
+
+.metadata-add-btn {
+  flex-shrink: 0;
+  margin-right: 2px;
+}
+
+.metadata-empty {
+  grid-template-columns: 1fr;
+}
+
+.metadata-entry-block {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--td-component-border);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+}
+
+.metadata-entry-block:last-child {
+  border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+
+.metadata-entry-value {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.metadata-attr-row .name {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+
+.metadata-attr-value {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.metadata-value-line {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.metadata-raw {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.metadata-token {
+  flex-shrink: 0;
+  font-size: 11px;
+}
+
+.metadata-resolved {
+  font-size: 11px;
+}
+
+.metadata-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+}
+
+.muted {
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
 }
 
 .param-collapse :deep(.t-collapse-panel__body) {

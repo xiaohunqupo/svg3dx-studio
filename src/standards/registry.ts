@@ -20,6 +20,7 @@ export function parseRegistryXml(xml: string): RegistryEntry[] {
     const namespace = attr(el, "namespace");
     const vendor = attr(el, "vendor");
     const title = attr(el, "title") || namespace;
+    const titleZh = attr(el, "title-zh") || undefined;
     const status = attr(el, "status") || "draft";
     const spec = attr(el, "spec");
     if (!namespace || !vendor || !spec) continue;
@@ -27,6 +28,7 @@ export function parseRegistryXml(xml: string): RegistryEntry[] {
       namespace,
       vendor,
       title,
+      titleZh,
       status,
       spec,
       prefix: attr(el, "prefix") || undefined,

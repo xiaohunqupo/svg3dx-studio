@@ -714,6 +714,13 @@ export class InteractViewport {
     return this.viewer.getParams();
   }
 
+  /** Host metadata expression resolve (document-root param scope). */
+  resolveAttr(
+    raw: string
+  ): { ok: true; value: unknown } | { ok: false; warning: string } | null {
+    return this.viewer.resolveAttr(raw);
+  }
+
   async setModel(
     model: string | undefined,
     options: { fitCamera?: boolean } = {}

@@ -15,6 +15,8 @@ import type {
   IntroducedStandardView,
   RegistryEntry,
 } from "@/standards/types";
+import { parseNsdefXml } from "@/nsdef/parse";
+import type { ParsedNsdef } from "@/nsdef/types";
 
 const BASE_KEY = "svg3dx-studio-vendor-standards-base";
 const INTRO_KEY = "svg3dx-studio-introduced-standards";
@@ -55,6 +57,7 @@ function readVendorIntroduced(): IntroducedStandard[] {
         namespace,
         vendor,
         title: String(row.title ?? namespace).trim() || namespace,
+        titleZh: row.titleZh ? String(row.titleZh).trim() : undefined,
         status: String(row.status ?? "draft").trim() || "draft",
         spec,
         prefix: row.prefix ? String(row.prefix) : undefined,
@@ -81,6 +84,9 @@ export const useStandardsStore = defineStore("standards", () => {
   const catalogLoading = ref(false);
   const catalogError = ref("");
   const vendorCatalog = ref<RegistryEntry[]>([]);
+  /** namespace → parsed vendor nsdef (for insert menus). */
+  const nsdefByNamespace = ref<Record<string, ParsedNsdef>>({});
+  const nsdefLoading = ref(false);
 
   const introduced = computed<IntroducedStandardView[]>(() => {
     const rows: IntroducedStandardView[] = [
@@ -228,8 +234,49 @@ export const useStandardsStore = defineStore("standards", () => {
   );
 
   watch(vendorBaseUrl, () => {
+    nsdefByNamespace.value = {};
     void validateAll();
   });
+
+  /**
+   * Fetch + parse nsdef XML for the given vendor standards (document-bound
+   * or introduced). Cached by namespace until the vendor base URL changes.
+   */
+  async function loadNsdefsFor(
+    entries: Array<Pick<RegistryEntry, "namespace" | "spec">>
+  ): Promise<void> {
+    const base = vendorBaseUrl.value;
+    if (!base || !entries.length) return;
+    const pending = entries.filter(
+      (e) =>
+        e.namespace &&
+        e.spec &&
+        e.namespace !== OFFICIAL_STANDARD_NAMESPACE &&
+        !nsdefByNamespace.value[e.namespace]
+    );
+    if (!pending.length) return;
+    nsdefLoading.value = true;
+    try {
+      await Promise.all(
+        pending.map(async (entry) => {
+          const url = resolveSpecUrl(base, entry.spec);
+          if (!url) return;
+          try {
+            const text = await fetchText(url);
+            const parsed = parseNsdefXml(text);
+            nsdefByNamespace.value = {
+              ...nsdefByNamespace.value,
+              [entry.namespace]: parsed,
+            };
+          } catch {
+            /* leave uncached; menu simply omits this standard */
+          }
+        })
+      );
+    } finally {
+      nsdefLoading.value = false;
+    }
+  }
 
   void validateAll();
 
@@ -243,11 +290,14 @@ export const useStandardsStore = defineStore("standards", () => {
     catalogError,
     vendorCatalog,
     addableCatalog,
+    nsdefByNamespace,
+    nsdefLoading,
     setVendorBaseUrl,
     isIntroduced,
     addFromCatalog,
     remove,
     validateAll,
     refreshVendorCatalog,
+    loadNsdefsFor,
   };
 });

@@ -11,5 +11,10 @@ dist-lib/
 .wrangler/
 .dev.vars
 
+# Vite ephemeral config cache (do not commit)
+vite.config.*.timestamp-*.mjs
+
 # Synced from svg3dx (see scripts/sync-official-standard.mjs); do not commit.
 src/standards/official/*.xml
+src/nsdef/data/*.xml
+src/nsdef/data/registry.xml

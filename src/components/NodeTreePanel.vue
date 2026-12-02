@@ -28,6 +28,7 @@ import {
 import {
   officialStandardTitle,
   OFFICIAL_STANDARD,
+  OFFICIAL_STANDARD_NAMESPACE,
 } from "@/standards/official";
 import type { RegistryEntry } from "@/standards/types";
 import {
@@ -95,6 +96,20 @@ import { locale, useI18n } from "@/i18n";
 import type { AddChildKind, GeometryKind } from "@/types/file";
 import { extractDocumentMaterials } from "@/utils/documentMaterials";
 import {
+  canMount,
+  canMountAnimation,
+  insertableChildren,
+} from "@/nsdef/index";
+import {
+  encodeVendorInsertValue,
+  listDocumentMetadataInsertables,
+  listVendorInsertablesForHost,
+  parseVendorInsertValue,
+  vendorInsertableLabel,
+  type VendorInsertable,
+  type VendorNsdefSource,
+} from "@/nsdef/vendorInsert";
+import {
   ADD_CHILD_MENU,
   ANIM_MENU,
   ANIM_TRANSFORM_MENU,
@@ -119,9 +134,37 @@ import {
 
 /**
  * Constructed solids that expose structural children in the editor tree
- * (revolve → section; sweep → section + path).
+ * (revolve → section; sweep → section + path). Derived from nsdef when possible.
  */
-const SECTION_PARENT_KINDS = new Set(["revolve", "sweep"]);
+const SECTION_PARENT_KINDS = new Set(
+  ["extrude", "revolve", "loft", "sweep"].filter((k) =>
+    insertableChildren(k).includes("section")
+  )
+);
+
+/** Filter menu rows by nsdef canMount against a parent kind. */
+function menuAllowedOn(
+  parentKind: string,
+  items: AddChildMenuItem[],
+  parentAttrs: Record<string, string> = {}
+): AddChildMenuItem[] {
+  return items.filter((p) => canMount(p.kind, parentKind, parentAttrs));
+}
+
+function animMenuOn(parentKind: string): AddChildMenuItem[] {
+  return ANIM_MENU.filter((p) =>
+    canMountAnimation(
+      p.kind === "animate" ? "animate" : "animateTransform",
+      parentKind
+    )
+  );
+}
+
+function animTransformMenuOn(parentKind: string): AddChildMenuItem[] {
+  return ANIM_TRANSFORM_MENU.filter((p) =>
+    canMountAnimation("animateTransform", parentKind)
+  );
+}
 const SVG_SHAPE_LOCALS = new Set([
   "path",
   "circle",
@@ -213,6 +256,15 @@ const emit = defineEmits<{
   removeStandard: [
     payload: { entry: RegistryEntry; stripNodes: boolean },
   ];
+  /** Insert a vendor nsdef element (document/host metadata or structural). */
+  addVendorChild: [
+    payload: {
+      parentPath: string | null;
+      mode: "document-metadata" | "host-metadata" | "structural";
+      namespace: string;
+      localName: string;
+    },
+  ];
 }>();
 
 const { t, tagLabel, elementLabel } = useI18n();
@@ -296,7 +348,7 @@ type TreeItem = {
 };
 
 const standardsStore = useStandardsStore();
-const { vendorIntroduced, vendorCatalog, validity } =
+const { vendorIntroduced, vendorCatalog, validity, nsdefByNamespace } =
   storeToRefs(standardsStore);
 const addStandardDialogVisible = ref(false);
 const selectedStandardNamespaces = ref<string[]>([]);
@@ -325,7 +377,7 @@ const addableCatalogForDocument = computed(() =>
 );
 
 const addableCatalogTree = computed(() =>
-  buildVendorCatalogTree(addableCatalogForDocument.value)
+  buildVendorCatalogTree(addableCatalogForDocument.value, locale.value)
 );
 
 const treeData = ref<TreeItem[]>([]);
@@ -478,35 +530,42 @@ function childrenFromPathMarkup(
   classById: Map<string, string>,
   parentKind?: string
 ): TreeItem[] {
-  return listChildOpensAtPath(content, parentPath).map((open, idx) => {
+  return listChildOpensAtPath(content, parentPath).flatMap((open, idx) => {
     const path = `${parentPath}.${idx}`;
     const local = open.local.toLowerCase();
+    // Host `<metadata>` lives in the inspector「元数据」group — keep path
+    // indices, but do not show a tree row.
+    if (local === "metadata") return [];
     const attrs = open.attrs;
     if (local === "g") {
       const id = attrOf(attrs, "id") ?? `g-${idx}`;
       const classAttr = attrOf(attrs, "class");
-      return {
-        value: path,
-        label: id,
-        children: childrenFromPathMarkup(content, path, classById),
-        meta: {
-          kind: "geometry" as const,
-          icon: GroupIcon,
-          node: syntheticGroup(id),
-          className:
-            classAttr?.split(/\s+/).filter(Boolean).join(" ") ||
-            classById.get(id),
-          action: "add-child" as const,
+      return [
+        {
+          value: path,
+          label: id,
+          children: childrenFromPathMarkup(content, path, classById),
+          meta: {
+            kind: "geometry" as const,
+            icon: GroupIcon,
+            node: syntheticGroup(id),
+            className:
+              classAttr?.split(/\s+/).filter(Boolean).join(" ") ||
+              classById.get(id),
+            action: "add-child" as const,
+          },
         },
-      };
+      ];
     }
     if (local === "use") {
       const href = attrOf(attrs, "href") ?? "";
-      return makeUseTreeItem(
-        path,
-        href.replace(/^#/, ""),
-        attrOf(attrs, "id")
-      );
+      return [
+        makeUseTreeItem(
+          path,
+          href.replace(/^#/, ""),
+          attrOf(attrs, "id")
+        ),
+      ];
     }
     if (PRIMITIVE_KIND_SET.has(local)) {
       const kind = local as GeometryKind;
@@ -517,22 +576,24 @@ function childrenFromPathMarkup(
         ? childrenFromPathMarkup(content, path, classById, kind)
         : undefined;
       const isSweepPath = parentKind === "sweep" && kind === "path";
-      return {
-        value: path,
-        label: elemId ?? (isSweepPath ? elementLabel("path") : ""),
-        children: kids?.length ? kids : undefined,
-        meta: {
-          kind: "geometry" as const,
-          icon: kindIcon(kind),
-          node: syntheticPrimitive(kind, parentPath),
-          className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
-          action: SECTION_PARENT_KINDS.has(kind)
-            ? constructMoreAction(kind)
-            : isSweepPath
-              ? ("path-more" as const)
-              : ("geom-more" as const),
+      return [
+        {
+          value: path,
+          label: elemId ?? (isSweepPath ? elementLabel("path") : ""),
+          children: kids?.length ? kids : undefined,
+          meta: {
+            kind: "geometry" as const,
+            icon: kindIcon(kind),
+            node: syntheticPrimitive(kind, parentPath),
+            className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
+            action: SECTION_PARENT_KINDS.has(kind)
+              ? constructMoreAction(kind)
+              : kind === "path" || kind === "pipe"
+                ? ("path-more" as const)
+                : ("geom-more" as const),
+          },
         },
-      };
+      ];
     }
     if (CONTAINER_KIND_SET.has(local)) {
       const elemId = attrOf(attrs, "id") ?? undefined;
@@ -540,51 +601,57 @@ function childrenFromPathMarkup(
       const kids = open.selfClosing
         ? undefined
         : childrenFromPathMarkup(content, path, classById);
-      return {
-        value: path,
-        label: elemId ?? elementLabel(local),
-        children: kids?.length ? kids : undefined,
-        meta: {
-          kind: "geometry" as const,
-          icon: kindIcon(local),
-          node: syntheticPrimitive(local, parentPath),
-          className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
-          action: "geom-more" as const,
+      return [
+        {
+          value: path,
+          label: elemId ?? elementLabel(local),
+          children: kids?.length ? kids : undefined,
+          meta: {
+            kind: "geometry" as const,
+            icon: kindIcon(local),
+            node: syntheticPrimitive(local, parentPath),
+            className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
+            action: "geom-more" as const,
+          },
         },
-      };
+      ];
     }
     const animKind = normalizeAnimKind(local);
     if (animKind) {
       const elemId = attrOf(attrs, "id") ?? undefined;
-      return {
-        value: path,
-        label: elemId ?? "",
-        children: undefined,
-        meta: {
-          kind: "geometry" as const,
-          icon: kindIcon(animKind),
-          node: syntheticPrimitive(animKind, parentPath),
-          animHint: animTreeHint(animKind, attrs),
-          action: "geom-more" as const,
+      return [
+        {
+          value: path,
+          label: elemId ?? "",
+          children: undefined,
+          meta: {
+            kind: "geometry" as const,
+            icon: kindIcon(animKind),
+            node: syntheticPrimitive(animKind, parentPath),
+            animHint: animTreeHint(animKind, attrs),
+            action: "geom-more" as const,
+          },
         },
-      };
+      ];
     }
     if (local === "section") {
       const elemId = attrOf(attrs, "id") ?? undefined;
       const classAttr = attrOf(attrs, "class");
       // Profile shapes live in the section editor dialog — keep the main tree leaf.
-      return {
-        value: path,
-        label: elemId ?? elementLabel("section"),
-        children: undefined,
-        meta: {
-          kind: "geometry" as const,
-          icon: LayersIcon,
-          node: syntheticPrimitive("section", parentPath),
-          className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
-          action: "section-more" as const,
+      return [
+        {
+          value: path,
+          label: elemId ?? elementLabel("section"),
+          children: undefined,
+          meta: {
+            kind: "geometry" as const,
+            icon: LayersIcon,
+            node: syntheticPrimitive("section", parentPath),
+            className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
+            action: "section-more" as const,
+          },
         },
-      };
+      ];
     }
     const elemId = attrOf(attrs, "id") ?? undefined;
     const classAttr = attrOf(attrs, "class");
@@ -594,20 +661,22 @@ function childrenFromPathMarkup(
     const svgLabel = SVG_SHAPE_LOCALS.has(local)
       ? elemId || local
       : elemId ?? "";
-    return {
-      value: path,
-      label: svgLabel,
-      children: children?.length ? children : undefined,
-      meta: {
-        kind: "geometry" as const,
-        icon: SVG_SHAPE_LOCALS.has(local) ? PathIcon : kindIcon(local),
-        node: SVG_SHAPE_LOCALS.has(local)
-          ? syntheticPrimitive(`svg-${local}`, parentPath)
-          : null,
-        className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
-        action: "geom-more" as const,
+    return [
+      {
+        value: path,
+        label: svgLabel,
+        children: children?.length ? children : undefined,
+        meta: {
+          kind: "geometry" as const,
+          icon: SVG_SHAPE_LOCALS.has(local) ? PathIcon : kindIcon(local),
+          node: SVG_SHAPE_LOCALS.has(local)
+            ? syntheticPrimitive(`svg-${local}`, parentPath)
+            : null,
+          className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
+          action: "geom-more" as const,
+        },
       },
-    };
+    ];
   });
 }
 
@@ -847,16 +916,126 @@ function categoryOption(
   };
 }
 
+/** Document-bound vendor standards with a loaded nsdef. */
+const vendorNsdefSources = computed<VendorNsdefSource[]>(() => {
+  const out: VendorNsdefSource[] = [];
+  for (const row of documentStandards.value) {
+    if (row.namespace === OFFICIAL_STANDARD_NAMESPACE) continue;
+    if (!row.spec?.trim()) continue;
+    const nsdef = nsdefByNamespace.value[row.namespace];
+    if (!nsdef) continue;
+    out.push({
+      namespace: row.namespace,
+      vendor: row.vendor,
+      prefix: row.prefix || nsdef.prefix,
+      title: row.title,
+      titleZh: row.titleZh,
+      nsdef,
+    });
+  }
+  return out;
+});
+
+watch(
+  documentStandards,
+  (rows) => {
+    void standardsStore.loadNsdefsFor(
+      rows.filter(
+        (r) =>
+          r.namespace !== OFFICIAL_STANDARD_NAMESPACE && !!r.spec?.trim()
+      )
+    );
+  },
+  { immediate: true, deep: true }
+);
+
+/**
+ * 厂商 → 厂商名 → 节点类型.
+ * Keep one first-level entry so many vendors do not flood the more menu.
+ */
+function vendorStandardMenuChildren(
+  items: VendorInsertable[]
+): DropdownOption[] {
+  const byVendor = new Map<string, VendorInsertable[]>();
+  for (const item of items) {
+    const vendor = item.vendor.trim() || item.prefix || "vendor";
+    const list = byVendor.get(vendor);
+    if (list) list.push(item);
+    else byVendor.set(vendor, [item]);
+  }
+  return [...byVendor.entries()]
+    .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base" }))
+    .map(([vendor, rows]) => ({
+      content: vendor,
+      value: `__add-vendor:${vendor}`,
+      prefixIcon: () => h(CatalogIcon),
+      children: rows.map((item) => ({
+        content: vendorInsertableLabel(item, locale.value),
+        value: encodeVendorInsertValue(item),
+        prefixIcon: () => h(CatalogIcon),
+      })),
+    }));
+}
+
+/** Append divider + single「厂商」submenu (standards → element types). */
+function appendVendorMenus(
+  opts: DropdownOption[],
+  items: VendorInsertable[],
+  labelKey = "app.vendorMenu"
+): void {
+  if (!items.length) return;
+  if (opts.length) {
+    opts.push({
+      content: "",
+      value: "__divider-vendor",
+      divider: true,
+    });
+  }
+  opts.push({
+    content: t(labelKey),
+    value: "__add-vendor",
+    prefixIcon: () => h(CatalogIcon),
+    children: vendorStandardMenuChildren(items),
+  });
+}
+
+function emitVendorInsert(
+  parentPath: string | null,
+  value: unknown
+): boolean {
+  const parsed = parseVendorInsertValue(value);
+  if (!parsed) return false;
+  emit("addVendorChild", {
+    parentPath,
+    mode: parsed.mode,
+    namespace: parsed.namespace,
+    localName: parsed.localName,
+  });
+  return true;
+}
+
 /** Panel header “more” menu (document-level actions). */
-const panelMoreOptions = computed<DropdownOption[]>(() => [
-  {
+const panelMoreOptions = computed<DropdownOption[]>(() => {
+  const opts: DropdownOption[] = [];
+  appendVendorMenus(
+    opts,
+    listDocumentMetadataInsertables(vendorNsdefSources.value),
+    "app.addDocumentMetadata"
+  );
+  if (opts.length) {
+    opts.push({ content: "", value: "__divider-doc-meta", divider: true });
+  }
+  opts.push({
     content: t("app.optimize"),
     value: "optimize",
     prefixIcon: () => h(FilterClearIcon),
-  },
-]);
+  });
+  return opts;
+});
 
 function onPanelMoreClick(item: DropdownOption): void {
+  if (isMenuCategoryValue(item.value)) return;
+  if (emitVendorInsert(null, item.value)) return;
   if (item.value !== "optimize") return;
   emit("optimize");
 }
@@ -881,44 +1060,100 @@ function modelUseTargetOptions(): DropdownOption[] {
 }
 
 /** Group row “more” menu: nested group / categorized children / delete. */
-const groupMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.addGroup"),
-    value: "group",
-    prefixIcon: () => h(GroupIcon),
-  },
-  categoryOption("app.addPoint", "__add-point", PointIcon, POINT_MENU),
-  categoryOption("app.addCurve", "__add-curve", CurveCategoryIcon, CURVE_MENU),
-  categoryOption("app.addSolid", "__add-solid", SolidCategoryIcon, SOLID_MENU),
-  categoryOption("app.addModeling", "__add-modeling", ModelingCategoryIcon, MODELING_MENU),
-  categoryOption("app.addAsset", "__add-asset", LayersIcon, ASSET_MENU),
-  categoryOption("app.addBool", "__add-bool", BoolCategoryIcon, BOOL_MENU),
-  categoryOption("app.addLogic", "__add-logic", LogicCategoryIcon, LOGIC_MENU),
-  categoryOption("app.addLoop", "__add-loop", LoopIcon, LOOP_MENU),
-  categoryOption("app.addAnim", "__add-anim", AnimateIcon, ANIM_MENU),
-  {
-    content: "",
-    value: "__divider",
-    divider: true,
-  },
-  {
-    content: t("app.addUseTo"),
-    value: "__use-in-model",
-    prefixIcon: () => h(Link1Icon),
-    children: modelUseTargetOptions(),
-  },
-  {
-    content: "",
-    value: "__divider-use",
-    divider: true,
-  },
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: () => h(DeleteIcon),
-  },
-]);
+const groupMoreOptions = computed<DropdownOption[]>(() => {
+  const parent = "svg:g";
+  const opts: DropdownOption[] = [
+    {
+      content: t("app.addGroup"),
+      value: "group",
+      prefixIcon: () => h(GroupIcon),
+    },
+    categoryOption(
+      "app.addPoint",
+      "__add-point",
+      PointIcon,
+      menuAllowedOn(parent, POINT_MENU)
+    ),
+    categoryOption(
+      "app.addCurve",
+      "__add-curve",
+      CurveCategoryIcon,
+      menuAllowedOn(parent, CURVE_MENU)
+    ),
+    categoryOption(
+      "app.addSolid",
+      "__add-solid",
+      SolidCategoryIcon,
+      menuAllowedOn(parent, SOLID_MENU)
+    ),
+    categoryOption(
+      "app.addModeling",
+      "__add-modeling",
+      ModelingCategoryIcon,
+      menuAllowedOn(parent, MODELING_MENU)
+    ),
+    categoryOption(
+      "app.addAsset",
+      "__add-asset",
+      LayersIcon,
+      menuAllowedOn(parent, ASSET_MENU)
+    ),
+    categoryOption(
+      "app.addBool",
+      "__add-bool",
+      BoolCategoryIcon,
+      menuAllowedOn(parent, BOOL_MENU)
+    ),
+    categoryOption(
+      "app.addLogic",
+      "__add-logic",
+      LogicCategoryIcon,
+      menuAllowedOn(parent, LOGIC_MENU)
+    ),
+    categoryOption(
+      "app.addLoop",
+      "__add-loop",
+      LoopIcon,
+      menuAllowedOn(parent, LOOP_MENU)
+    ),
+    categoryOption(
+      "app.addAnim",
+      "__add-anim",
+      AnimateIcon,
+      animMenuOn(parent)
+    ),
+  ];
+  // Vendor above「引用 / 删除»; delete stays last.
+  appendVendorMenus(
+    opts,
+    listVendorInsertablesForHost(vendorNsdefSources.value, parent)
+  );
+  opts.push(
+    {
+      content: "",
+      value: "__divider",
+      divider: true,
+    },
+    {
+      content: t("app.addUseTo"),
+      value: "__use-in-model",
+      prefixIcon: () => h(Link1Icon),
+      children: modelUseTargetOptions(),
+    },
+    {
+      content: "",
+      value: "__divider-use",
+      divider: true,
+    },
+    {
+      content: t("app.deleteNode"),
+      value: "delete",
+      theme: "error",
+      prefixIcon: () => h(DeleteIcon),
+    }
+  );
+  return opts;
+});
 
 /** Model row “more” menu: add use / delete. */
 const modelMoreOptions = computed<DropdownOption[]>(() => [
@@ -967,25 +1202,22 @@ const animLeafMoreOptions = computed<DropdownOption[]>(() => [
  * Primitive / bool / other geometry “more” menu.
  * Transform hosts may nest `animateTransform` (§10.3); delete always available.
  */
-const geomMoreOptions = computed<DropdownOption[]>(() => [
-  categoryOption(
-    "app.addAnim",
-    "__add-anim",
-    AnimateIcon,
-    ANIM_TRANSFORM_MENU
-  ),
-  {
-    content: "",
-    value: "__divider",
-    divider: true,
-  },
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: () => h(DeleteIcon),
-  },
-]);
+function hostParentToken(item: TreeItem): string {
+  const node = item.meta.node;
+  if (!node) return "svg:g";
+  if (node.type === "group") return "svg:g";
+  if (node.type === "primitive") {
+    const kind = node.kind;
+    if (kind.startsWith("svg-")) return `svg:${kind.slice(4)}`;
+    return kind || "svg:g";
+  }
+  if (node.type === "bool_op") {
+    if (node.op === "union") return "bool-union";
+    if (node.op === "subtract") return "bool-subtract";
+    return "bool-intersect";
+  }
+  return "svg:g";
+}
 
 function geomMoreOptionsFor(item: TreeItem): DropdownOption[] {
   const kind =
@@ -993,7 +1225,38 @@ function geomMoreOptionsFor(item: TreeItem): DropdownOption[] {
   if (kind === "animate" || kind === "animateTransform") {
     return animLeafMoreOptions.value;
   }
-  return geomMoreOptions.value;
+  const animItems = animTransformMenuOn(kind || "svg:g");
+  const opts: DropdownOption[] = [];
+  if (animItems.length) {
+    opts.push(
+      categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
+    );
+  }
+  // Only real geometry / bool hosts — not metadata or foreign payload leaves.
+  const canHostVendor =
+    !!item.meta.node &&
+    (item.meta.node.type === "primitive" ||
+      item.meta.node.type === "bool_op" ||
+      item.meta.node.type === "group");
+  if (canHostVendor) {
+    appendVendorMenus(
+      opts,
+      listVendorInsertablesForHost(
+        vendorNsdefSources.value,
+        hostParentToken(item)
+      )
+    );
+  }
+  if (opts.length) {
+    opts.push({ content: "", value: "__divider", divider: true });
+  }
+  opts.push({
+    content: t("app.deleteNode"),
+    value: "delete",
+    theme: "error",
+    prefixIcon: () => h(DeleteIcon),
+  });
+  return opts;
 }
 
 function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
@@ -1004,70 +1267,78 @@ function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
   }));
 }
 
-/** Revolve: only a single `<s3dx:section>` child. */
-const revolveMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.addSection"),
-    value: "section",
-    prefixIcon: () => h(LayersIcon),
-  },
-  {
-    content: "",
-    value: "__divider",
-    divider: true,
-  },
-  {
+/** Structural children from nsdef (revolve → section; sweep → section + path). */
+function constructMoreOptions(parentKind: string): DropdownOption[] {
+  const kids = insertableChildren(parentKind);
+  const opts: DropdownOption[] = [];
+  for (const k of kids) {
+    if (k === "section") {
+      opts.push({
+        content: t("app.addSection"),
+        value: "section",
+        prefixIcon: () => h(LayersIcon),
+      });
+    } else if (k === "path") {
+      opts.push({
+        content: t("app.addPath"),
+        value: "path",
+        prefixIcon: () => h(PathIcon),
+      });
+    } else if (!k.startsWith("svg:")) {
+      opts.push({
+        content: elementLabel(k),
+        value: k,
+        prefixIcon: () => h(kindIcon(k)),
+      });
+    }
+  }
+  appendVendorMenus(
+    opts,
+    listVendorInsertablesForHost(vendorNsdefSources.value, parentKind)
+  );
+  if (opts.length) {
+    opts.push({ content: "", value: "__divider", divider: true });
+  }
+  opts.push({
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
     prefixIcon: () => h(DeleteIcon),
-  },
-]);
+  });
+  return opts;
+}
 
-/** Sweep: single `<s3dx:section>` + single `<s3dx:path>`. */
-const sweepMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.addSection"),
-    value: "section",
-    prefixIcon: () => h(LayersIcon),
-  },
-  {
-    content: t("app.addPath"),
-    value: "path",
-    prefixIcon: () => h(PathIcon),
-  },
-  {
-    content: "",
-    value: "__divider",
-    divider: true,
-  },
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: () => h(DeleteIcon),
-  },
-]);
+const revolveMoreOptions = computed(() => constructMoreOptions("revolve"));
+const sweepMoreOptions = computed(() => constructMoreOptions("sweep"));
 
 /** Section leaf: edit profile in dialog / delete. */
-const sectionMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.editSectionProfile"),
-    value: "edit-profile",
-    prefixIcon: () => h(EditIcon),
-  },
-  {
-    content: "",
-    value: "__divider",
-    divider: true,
-  },
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: () => h(DeleteIcon),
-  },
-]);
+const sectionMoreOptions = computed<DropdownOption[]>(() => {
+  const opts: DropdownOption[] = [
+    {
+      content: t("app.editSectionProfile"),
+      value: "edit-profile",
+      prefixIcon: () => h(EditIcon),
+    },
+  ];
+  appendVendorMenus(
+    opts,
+    listVendorInsertablesForHost(vendorNsdefSources.value, "section")
+  );
+  opts.push(
+    {
+      content: "",
+      value: "__divider",
+      divider: true,
+    },
+    {
+      content: t("app.deleteNode"),
+      value: "delete",
+      theme: "error",
+      prefixIcon: () => h(DeleteIcon),
+    }
+  );
+  return opts;
+});
 
 /** Material row “more” menu: delete. */
 const materialMoreOptions = computed<DropdownOption[]>(() => [
@@ -1545,7 +1816,7 @@ function buildTree(
         label:
           row.source === "official"
             ? officialStandardTitle(locale.value)
-            : vendorStandardDisplayName(row),
+            : vendorStandardDisplayName(row, locale.value),
         meta: {
           kind: "standard" as const,
           icon: CatalogIcon,
@@ -2028,7 +2299,8 @@ function onGeomMoreClick(
   item: { value?: string | number | object }
 ): void {
   const value = item?.value;
-  if (typeof value === "string" && MENU_CATEGORY_VALUES.has(value)) return;
+  if (isMenuCategoryValue(value)) return;
+  if (emitVendorInsert(geom.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: geom.value });
     return;
@@ -2047,7 +2319,8 @@ function onRevolveMoreClick(
   item: { value?: string | number | object }
 ): void {
   const value = item?.value;
-  if (typeof value === "string" && MENU_CATEGORY_VALUES.has(value)) return;
+  if (isMenuCategoryValue(value)) return;
+  if (emitVendorInsert(revolve.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: revolve.value });
     return;
@@ -2069,7 +2342,8 @@ function onSweepMoreClick(
   item: { value?: string | number | object }
 ): void {
   const value = item?.value;
-  if (typeof value === "string" && MENU_CATEGORY_VALUES.has(value)) return;
+  if (isMenuCategoryValue(value)) return;
+  if (emitVendorInsert(sweep.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: sweep.value });
     return;
@@ -2091,12 +2365,69 @@ function onSweepMoreClick(
   emit("insertChildAtPath", { parentPath: sweep.value, kind: "path" });
 }
 
+function pathMoreOptionsFor(item: TreeItem): DropdownOption[] {
+  const kind =
+    item.meta.node?.type === "primitive" ? item.meta.node.kind : "path";
+  const content = props.content ?? "";
+  const attrs: Record<string, string> = {};
+  try {
+    const map = readAttrsAtPath(content, item.value) ?? {};
+    if (map.form) attrs.form = String(map.form);
+    else if (kind === "path") {
+      const kids = listChildOpensAtPath(content, item.value);
+      if (kids.some((k) => k.local === "line" || k.local === "arc")) {
+        attrs.form = "segments";
+      }
+    } else if (kind === "pipe") {
+      const kids = listChildOpensAtPath(content, item.value);
+      if (kids.some((k) => k.local === "path")) attrs.form = "child";
+    }
+  } catch {
+    /* ignore */
+  }
+  const kids = insertableChildren(kind, attrs);
+  const opts: DropdownOption[] = [];
+  for (const k of kids) {
+    if (k.startsWith("svg:")) continue;
+    opts.push({
+      content: elementLabel(k),
+      value: k,
+      prefixIcon: () => h(kindIcon(k)),
+    });
+  }
+  const animItems = animTransformMenuOn(kind);
+  if (animItems.length) {
+    opts.push(
+      categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
+    );
+  }
+  appendVendorMenus(
+    opts,
+    listVendorInsertablesForHost(vendorNsdefSources.value, kind)
+  );
+  if (opts.length) opts.push({ content: "", value: "__divider", divider: true });
+  opts.push({
+    content: t("app.deleteNode"),
+    value: "delete",
+    theme: "error",
+    prefixIcon: () => h(DeleteIcon),
+  });
+  return opts;
+}
+
 function onPathMoreClick(
   pathItem: TreeItem,
   item: { value?: string | number | object }
 ): void {
-  if (item?.value === "delete") {
+  const value = item?.value;
+  if (isMenuCategoryValue(value)) return;
+  if (emitVendorInsert(pathItem.value, value)) return;
+  if (value === "delete") {
     emit("deleteElement", { path: pathItem.value });
+    return;
+  }
+  if (typeof value === "string" && (value === "line" || value === "arc" || value === "path")) {
+    emit("insertChildAtPath", { parentPath: pathItem.value, kind: value });
   }
 }
 
@@ -2105,7 +2436,8 @@ function onSectionMoreClick(
   item: { value?: string | number | object }
 ): void {
   const value = item?.value;
-  if (typeof value === "string" && MENU_CATEGORY_VALUES.has(value)) return;
+  if (isMenuCategoryValue(value)) return;
+  if (emitVendorInsert(section.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: section.value });
     return;
@@ -2156,19 +2488,32 @@ const MENU_CATEGORY_VALUES = new Set([
   "__add-logic",
   "__add-loop",
   "__add-anim",
+  "__add-vendor",
   "__divider",
   "__divider-use",
+  "__divider-doc-meta",
+  "__divider-vendor",
   /** Parent of「添加引用到」submenu — expand only, no action. */
   "__use-in-model",
   "__use-in-model-empty",
 ]);
+
+function isMenuCategoryValue(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  if (MENU_CATEGORY_VALUES.has(value)) return true;
+  return (
+    value.startsWith("__add-vendor-std:") || value.startsWith("__add-vendor:")
+  );
+}
 
 function onGroupMoreClick(
   parent: TreeItem,
   item: { value?: string | number | object }
 ): void {
   const value = item?.value;
-  if (typeof value === "string" && MENU_CATEGORY_VALUES.has(value)) return;
+  if (isMenuCategoryValue(value)) return;
+
+  if (emitVendorInsert(parent.value, value)) return;
 
   const groupId = groupIdOf(parent);
   if (!groupId) return;
@@ -2475,7 +2820,7 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
           :options="groupMoreOptions"
           :max-column-width="200"
           :min-column-width="120"
-          :max-height="420"
+          :max-height="560"
           trigger="click"
           placement="bottom-right"
           @click="(item) => onGroupMoreClick(node.data as TreeItem, item)"
@@ -2545,7 +2890,7 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
           :options="sectionMoreOptions"
           :max-column-width="200"
           :min-column-width="120"
-          :max-height="420"
+          :max-height="560"
           trigger="click"
           placement="bottom-right"
           @click="(item) => onSectionMoreClick(node.data as TreeItem, item)"
@@ -2566,7 +2911,7 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'path-more'"
-          :options="geomMoreOptions"
+          :options="pathMoreOptionsFor(node.data as TreeItem)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"

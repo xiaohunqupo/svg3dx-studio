@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Metadata inspector shows expression-capable vendor attrs (`number` / `point` / …) with live `resolveAttr` results; refreshes on param / eval changes
+
 ## [0.2.3] - 2026-12-01
 
 Requires `svg3dx-viewer@^0.2.3`.
