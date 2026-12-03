@@ -280,6 +280,41 @@ export const messages: Record<Locale, MessageTree> = {
       formatCodeDone: "已格式化源码",
       formatCodeNoChange: "源码已是整齐格式",
       formatCodeFailed: "源码无法解析，未格式化",
+      sourceErrorMarker: "{n} 个错误",
+      sourceErrorFix: "修复",
+      sourceErrorMore: "…",
+      sourceErrorFixed: "已应用修复",
+      sourceErrorFixFailed: "无法应用修复",
+      sourceFix: {
+        removeAttribute: "移除属性 {name}",
+        setAttributeEmpty: "修正为 {name}=\"\"",
+        setAttribute: "修正为 {name}=\"{value}\"",
+        removeElement: "移除元素 <{name}>",
+        applyHint: "应用修复：{fix}",
+      },
+      sourceDiag: {
+        xml: {
+          parse: "XML 解析错误：{detail}",
+          "bad-attribute":
+            "属性写法无效：'{name}'（XML 要求 name=\"value\"）",
+          "unknown-element": "未知元素 <{name}>",
+        },
+        attr: { unknown: "'{attribute}' 不是 {kind} 的属性" },
+        id: { duplicate: "id '{id}' 重复（已在 {handle} 使用）" },
+        prism: {
+          "too-few-points": "prism 至少需要 3 个 XYZ 点，否则无法生成网格",
+        },
+        use: {
+          "unknown-target": "use 的 href 无效或未指向 defs 下的 <g>",
+        },
+        material: {
+          unparsed: "无法解析材质 '{name}'，已回退为默认材质",
+          "unknown-url": "未知材质 url(#{id})，已回退为默认材质",
+          "bare-document-id":
+            "材质 '{id}' 是文档 id，应写成 url(#{id})；已回退为默认材质",
+          "unknown-keyword": "未知材质 '{name}'，已回退为默认材质",
+        },
+      },
       hide: "隐藏",
       dock: "停靠",
       dockLeft: "左",
@@ -645,6 +680,46 @@ export const messages: Record<Locale, MessageTree> = {
       formatCodeDone: "Source formatted",
       formatCodeNoChange: "Source is already formatted",
       formatCodeFailed: "Could not parse source — left unchanged",
+      sourceErrorMarker: "{n} error(s)",
+      sourceErrorFix: "Fix",
+      sourceErrorMore: "…",
+      sourceErrorFixed: "Fix applied",
+      sourceErrorFixFailed: "Could not apply fix",
+      sourceFix: {
+        removeAttribute: "Remove attribute {name}",
+        setAttributeEmpty: "Fix to {name}=\"\"",
+        setAttribute: "Fix to {name}=\"{value}\"",
+        removeElement: "Remove element <{name}>",
+        applyHint: "Apply fix: {fix}",
+      },
+      sourceDiag: {
+        xml: {
+          parse: "XML parse error: {detail}",
+          "bad-attribute":
+            "Invalid attribute syntax '{name}' (XML requires name=\"value\")",
+          "unknown-element": "Unknown element <{name}>",
+        },
+        attr: { unknown: "'{attribute}' is not an attribute of {kind}" },
+        id: { duplicate: "id '{id}' is already used at {handle}" },
+        prism: {
+          "too-few-points":
+            "prism needs at least 3 XYZ triplets or it produces no mesh",
+        },
+        use: {
+          "unknown-target":
+            "use href is missing or does not match a <g> under defs",
+        },
+        material: {
+          unparsed:
+            "could not parse material '{name}' — falling back to default",
+          "unknown-url":
+            "unknown material url(#{id}) — falling back to default",
+          "bare-document-id":
+            "material '{id}' is a document id — use url(#{id}); falling back to default",
+          "unknown-keyword":
+            "unknown material '{name}' — falling back to default",
+        },
+      },
       hide: "Hide",
       dock: "Dock",
       dockLeft: "Left",

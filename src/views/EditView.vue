@@ -2237,6 +2237,23 @@ async function onSourceContent(next: string): Promise<void> {
   await store.updateContent(file.value.id, normalized, true);
 }
 
+async function onSourceApplyRepair(repair: DocumentOp): Promise<void> {
+  if (!file.value) return;
+  const result = applyDocumentEdits(draftContent.value, [repair]);
+  if (!result.ok) {
+    MessagePlugin.error(t("app.sourceErrorFixFailed"));
+    return;
+  }
+  const next = normalizeXmlNewlines(result.content);
+  draftContent.value = next;
+  await store.updateContent(file.value.id, next, true);
+  MessagePlugin.success(t("app.sourceErrorFixed"));
+  await nextTick();
+  if (repair.op === "update" && repair.handle) {
+    sourcePanel.value?.revealPath(repair.handle, { scroll: true });
+  }
+}
+
 async function onStyleParamsChange(propsMap: Record<string, string>): Promise<void> {
   const sel = selected.value;
   if (!sel || sel.kind !== "style" || !file.value) return;
@@ -2648,6 +2665,7 @@ onBeforeUnmount(() => {
               @update:model-value="onSourceContent"
               @update:dock="setSourceDock"
               @cursor-path="onSourceCursorPath"
+              @apply-repair="onSourceApplyRepair"
               @hide="setShowSource(false)"
             />
           </slot>

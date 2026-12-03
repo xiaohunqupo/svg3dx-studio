@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import {
   AddIcon,
   ClearIcon,
@@ -48,8 +48,19 @@ const { t, locale } = useI18n();
 
 const actived = ref<string[]>([]);
 const expanded = ref<string[]>([]);
+const listScrollEl = ref<HTMLElement | null>(null);
 
 const treeData = computed(() => buildBrowseFileTree(props.files));
+
+/** Keep the active row in view after create/select (tree is alpha-sorted, not insertion order). */
+function scrollActiveIntoView(): void {
+  const root = listScrollEl.value;
+  const id = props.activeId;
+  if (!root || !id) return;
+  const label = root.querySelector(`[data-doc-id="${CSS.escape(id)}"]`);
+  const item = label?.closest<HTMLElement>(".t-tree__item");
+  item?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
 
 watch(
   () => [props.activeId, props.files] as const,
@@ -68,6 +79,19 @@ watch(
     if (changed) expanded.value = [...set];
   },
   { immediate: true, deep: true }
+);
+
+watch(
+  () => props.activeId,
+  (id) => {
+    if (!id) return;
+    void nextTick(() => {
+      scrollActiveIntoView();
+      // Folder expand / tree rebuild may land one frame later.
+      requestAnimationFrame(() => scrollActiveIntoView());
+    });
+  },
+  { immediate: true }
 );
 
 function formatTime(ts: number): string {
@@ -254,7 +278,7 @@ function removeFileById(fileId: string | undefined): void {
       </div>
     </div>
 
-    <div class="list-scroll">
+    <div ref="listScrollEl" class="list-scroll">
       <t-tree
         class="file-tree"
         :data="treeData"
@@ -277,6 +301,7 @@ function removeFileById(fileId: string | undefined): void {
               'is-folder': nodeData(node)?.meta.kind === 'folder',
               'is-file': nodeData(node)?.meta.kind === 'file',
             }"
+            :data-doc-id="nodeData(node)?.meta.fileId"
             :title="browseNodePath(node)"
           >
             <FolderIcon

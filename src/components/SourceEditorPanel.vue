@@ -1,12 +1,23 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  createVNode,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  render,
+  watch,
+} from "vue";
 import {
   EditorSelection,
   EditorState,
   Prec,
+  RangeSet,
+  RangeSetBuilder,
   StateEffect,
   StateField,
   Transaction,
+  type Text,
 } from "@codemirror/state";
 import {
   crosshairCursor,
@@ -16,6 +27,8 @@ import {
   drawSelection,
   dropCursor,
   EditorView,
+  gutter,
+  GutterMarker,
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
@@ -59,6 +72,7 @@ import { lintKeymap } from "@codemirror/lint";
 import { xml } from "@codemirror/lang-xml";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import {
+  CloseIcon,
   MoreIcon,
   SearchIcon,
   TextformatWrapIcon,
@@ -84,6 +98,16 @@ import {
   normalizeXmlNewlines,
   type TextRange,
 } from "@/utils/nodeXmlEdit";
+import {
+  collectLineDiagnostics,
+  fixActionsForLine,
+  formatSourceDiagMessage,
+  formatSourceFixLabel,
+  type LineDiagnostics,
+  type SourceFixAction,
+} from "@/utils/sourceDiagnostics";
+import type { IssueRepair } from "@/chat/documentQuery";
+import { MessagePlugin } from "tdesign-vue-next";
 
 export type SourceDock = "left" | "right" | "top" | "bottom";
 
@@ -107,6 +131,8 @@ const emit = defineEmits<{
   "update:dock": [dock: SourceDock];
   /** Deepest tree path under the caret (null when outside known nodes). */
   cursorPath: [path: string | null];
+  /** Apply a validateDocument repair op (one undo in EditView). */
+  applyRepair: [repair: IssueRepair];
   hide: [];
 }>();
 
@@ -187,7 +213,18 @@ let applyingExternal = false;
 let suppressPathEmit = false;
 let emitTimer: ReturnType<typeof setTimeout> | null = null;
 let pathTimer: ReturnType<typeof setTimeout> | null = null;
+let diagnoseTimer: ReturnType<typeof setTimeout> | null = null;
 let lastEmittedPath: string | null | undefined = undefined;
+
+type ErrorMenuState = {
+  line: number;
+  x: number;
+  y: number;
+  actions: SourceFixAction[];
+  truncated: boolean;
+};
+
+const errorMenu = ref<ErrorMenuState | null>(null);
 
 const setRevealEffect = StateEffect.define<TextRange[] | null>();
 
@@ -290,6 +327,132 @@ const revealField = StateField.define<RevealFieldValue>({
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
 
+type DiagnosticsFieldValue = {
+  lines: LineDiagnostics[];
+  markers: RangeSet<GutterMarker>;
+};
+
+const emptyDiagnostics: DiagnosticsFieldValue = {
+  lines: [],
+  markers: RangeSet.empty,
+};
+
+const setDiagnosticsEffect = StateEffect.define<DiagnosticsFieldValue>();
+
+class ErrorGutterMarker extends GutterMarker {
+  constructor(
+    readonly line: number,
+    readonly count: number,
+    readonly title: string
+  ) {
+    super();
+  }
+
+  eq(other: ErrorGutterMarker): boolean {
+    return (
+      this.line === other.line &&
+      this.count === other.count &&
+      this.title === other.title
+    );
+  }
+
+  toDOM(): HTMLElement {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "cm-svg3dx-error-marker";
+    el.title = this.title;
+    el.setAttribute("aria-label", this.title);
+    el.dataset.line = String(this.line);
+    const host = document.createElement("span");
+    host.className = "cm-svg3dx-error-marker__icon";
+    el.appendChild(host);
+    render(createVNode(CloseIcon, { size: "12px" }), host);
+    return el;
+  }
+
+  destroy(dom: HTMLElement): void {
+    const host = dom.querySelector(".cm-svg3dx-error-marker__icon");
+    if (host) render(null, host);
+  }
+}
+
+function markerTitleFor(ld: LineDiagnostics): string {
+  const head = ld.issues.map((i) => formatSourceDiagMessage(i)).join("\n");
+  return ld.truncated ? `${head}\n…` : head;
+}
+
+function buildDiagnosticsValue(
+  lines: LineDiagnostics[],
+  doc: Text
+): DiagnosticsFieldValue {
+  const builder = new RangeSetBuilder<GutterMarker>();
+  for (const ld of lines) {
+    if (ld.line < 1 || ld.line > doc.lines) continue;
+    const line = doc.line(ld.line);
+    builder.add(
+      line.from,
+      line.from,
+      new ErrorGutterMarker(ld.line, ld.issues.length, markerTitleFor(ld))
+    );
+  }
+  return { lines, markers: builder.finish() };
+}
+
+const diagnosticsField = StateField.define<DiagnosticsFieldValue>({
+  create: () => emptyDiagnostics,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setDiagnosticsEffect)) return e.value;
+    }
+    if (tr.docChanged) {
+      // Stale until the debounced recheck; drop markers so they do not drift.
+      return emptyDiagnostics;
+    }
+    return value;
+  },
+});
+
+function errorDiagnosticsGutter() {
+  return [
+    diagnosticsField,
+    gutter({
+      class: "cm-svg3dx-error-gutter",
+      markers: (v) => v.state.field(diagnosticsField).markers,
+      initialSpacer: () => new ErrorGutterMarker(0, 0, ""),
+      domEventHandlers: {
+        mousedown(view, line, event) {
+          const mouse = event as MouseEvent;
+          const target = mouse.target as HTMLElement | null;
+          if (!target?.closest(".cm-svg3dx-error-marker")) return false;
+          mouse.preventDefault();
+          mouse.stopPropagation();
+          const ld = view.state
+            .field(diagnosticsField)
+            .lines.find((d) => {
+              if (d.line < 1 || d.line > view.state.doc.lines) return false;
+              return view.state.doc.line(d.line).from === line.from;
+            });
+          if (!ld) return true;
+          const { actions, truncated } = fixActionsForLine(
+            ld.issues,
+            view.state.doc.toString()
+          );
+          // No actionable fix → keep marker for hover only; do not open a menu.
+          if (!actions.length) return true;
+          errorMenu.value = {
+            line: ld.line,
+            x: mouse.clientX,
+            y: mouse.clientY,
+            actions,
+            truncated: truncated || ld.truncated,
+          };
+          return true;
+        },
+      },
+    }),
+  ];
+}
+
 /** Chrome colors follow TDesign tokens so light/dark match the rest of Studio. */
 function chromeTheme(dark: boolean) {
   return EditorView.theme(
@@ -314,6 +477,43 @@ function chromeTheme(dark: boolean) {
         border: "none",
         backgroundColor: "var(--td-bg-color-secondarycontainer)",
         color: "var(--td-text-color-placeholder)",
+      },
+      ".cm-svg3dx-error-gutter": {
+        width: "1.1em",
+        minWidth: "1.1em",
+      },
+      ".cm-svg3dx-error-gutter .cm-gutterElement": {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: "0",
+      },
+      ".cm-svg3dx-error-marker": {
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: "14px",
+        height: "14px",
+        margin: 0,
+        padding: 0,
+        border: "none",
+        borderRadius: "2px",
+        background: "var(--td-error-color)",
+        color: "var(--td-text-color-anti)",
+        lineHeight: 0,
+        cursor: "pointer",
+      },
+      ".cm-svg3dx-error-marker__icon": {
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        lineHeight: 0,
+      },
+      ".cm-svg3dx-error-marker__icon .t-icon": {
+        display: "block",
+      },
+      ".cm-svg3dx-error-marker:hover": {
+        filter: "brightness(1.08)",
       },
       // Active line / gutter only while focused — otherwise they linger on the
       // old caret line after tree selection and look like a second tag mark.
@@ -561,6 +761,76 @@ function clearPathTimer(): void {
   }
 }
 
+function clearDiagnoseTimer(): void {
+  if (diagnoseTimer != null) {
+    clearTimeout(diagnoseTimer);
+    diagnoseTimer = null;
+  }
+}
+
+function closeErrorMenu(): void {
+  errorMenu.value = null;
+}
+
+function applyDiagnostics(docText: string): void {
+  if (!view) return;
+  const lines = collectLineDiagnostics(docText);
+  view.dispatch({
+    effects: setDiagnosticsEffect.of(
+      buildDiagnosticsValue(lines, view.state.doc)
+    ),
+  });
+}
+
+function scheduleDiagnose(docText?: string): void {
+  clearDiagnoseTimer();
+  diagnoseTimer = setTimeout(() => {
+    diagnoseTimer = null;
+    if (!view) return;
+    const text = docText ?? view.state.doc.toString();
+    applyDiagnostics(text);
+  }, 400);
+}
+
+function onErrorMenuAction(action: SourceFixAction): void {
+  closeErrorMenu();
+  if (action.kind === "repair") {
+    emit("applyRepair", action.repair);
+    return;
+  }
+  if (!view) return;
+  const len = view.state.doc.length;
+  const from = Math.max(0, Math.min(action.patch.from, len));
+  const to = Math.max(from, Math.min(action.patch.to, len));
+  if (to < from) {
+    MessagePlugin.error(t("app.sourceErrorFixFailed"));
+    return;
+  }
+  view.dispatch({
+    changes: { from, to, insert: action.patch.insert },
+    selection: {
+      anchor: from + action.patch.insert.length,
+      head: from + action.patch.insert.length,
+    },
+    effects: EditorView.scrollIntoView(from, { y: "nearest" }),
+  });
+  view.focus();
+  MessagePlugin.success(t("app.sourceErrorFixed"));
+}
+
+function onWindowPointerDownCloseErrorMenu(e: PointerEvent): void {
+  if (!errorMenu.value) return;
+  const t = e.target as Element | null;
+  if (!t) return;
+  if (t.closest(".source-error-menu")) return;
+  if (t.closest(".cm-svg3dx-error-marker")) return;
+  closeErrorMenu();
+}
+
+function onWindowKeydownCloseErrorMenu(e: KeyboardEvent): void {
+  if (e.key === "Escape") closeErrorMenu();
+}
+
 function scheduleEmit(doc: string): void {
   clearEmitTimer();
   emitTimer = setTimeout(() => {
@@ -717,6 +987,7 @@ function buildExtensions(scheme: "light" | "dark") {
   return [
     // No CM history — EditView owns undo/redo for the whole document.
     ...editorSetupWithoutHistory(),
+    ...errorDiagnosticsGutter(),
     search({ top: true, createPanel: createVsCodeSearchPanel }),
     EditorState.phrases.of(searchPhrases()),
     // Find/replace shortcuts (F3 / Alt+R / Alt+A gated; Mod-f opens when editor focused).
@@ -732,8 +1003,12 @@ function buildExtensions(scheme: "light" | "dark") {
       ? [syntaxHighlighting(oneDarkHighlightStyle)]
       : []),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged && !applyingExternal) {
-        scheduleEmit(update.state.doc.toString());
+      if (update.docChanged) {
+        closeErrorMenu();
+        scheduleDiagnose(update.state.doc.toString());
+        if (!applyingExternal) {
+          scheduleEmit(update.state.doc.toString());
+        }
       }
       if (
         !suppressPathEmit &&
@@ -761,6 +1036,7 @@ function createEditor(): void {
     }),
   });
   if (reopenSearch) openSearchPanel(view);
+  scheduleDiagnose();
 }
 
 function setDoc(text: string): void {
@@ -927,14 +1203,24 @@ watch(locale, () => {
 onMounted(() => {
   createEditor();
   window.addEventListener("keydown", onWindowFindKeydown, true);
+  window.addEventListener("keydown", onWindowKeydownCloseErrorMenu, true);
   window.addEventListener("pointerdown", onWindowPointerDownBlurSource, true);
+  window.addEventListener("pointerdown", onWindowPointerDownCloseErrorMenu, true);
 });
 
 onBeforeUnmount(() => {
   clearEmitTimer();
   clearPathTimer();
+  clearDiagnoseTimer();
+  closeErrorMenu();
   window.removeEventListener("keydown", onWindowFindKeydown, true);
+  window.removeEventListener("keydown", onWindowKeydownCloseErrorMenu, true);
   window.removeEventListener("pointerdown", onWindowPointerDownBlurSource, true);
+  window.removeEventListener(
+    "pointerdown",
+    onWindowPointerDownCloseErrorMenu,
+    true
+  );
   view?.destroy();
   view = null;
 });
@@ -1020,6 +1306,32 @@ defineExpose({
     <div class="editor-body">
       <SourceSkeleton v-if="loading" />
       <div ref="hostEl" class="editor-host" />
+      <div
+        v-if="errorMenu"
+        class="source-error-menu"
+        role="menu"
+        :style="{ left: `${errorMenu.x}px`, top: `${errorMenu.y}px` }"
+      >
+        <button
+          v-for="action in errorMenu.actions"
+          :key="action.id"
+          type="button"
+          class="source-error-menu__item"
+          role="menuitem"
+          @click="onErrorMenuAction(action)"
+        >
+          <span class="source-error-menu__msg">{{
+            formatSourceFixLabel(action)
+          }}</span>
+        </button>
+        <div
+          v-if="errorMenu.truncated"
+          class="source-error-menu__more"
+          aria-hidden="true"
+        >
+          {{ t("app.sourceErrorMore") }}
+        </div>
+      </div>
     </div>
   </aside>
 </template>
@@ -1109,5 +1421,60 @@ defineExpose({
 
 .editor-host :deep(.cm-editor.cm-focused) {
   outline: none;
+}
+
+.source-error-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 220px;
+  max-width: min(420px, calc(100vw - 24px));
+  max-height: min(320px, calc(100vh - 24px));
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--td-radius-default);
+  background: var(--td-bg-color-container);
+  box-shadow: var(--td-shadow-2);
+}
+
+.source-error-menu__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--td-radius-small);
+  background: transparent;
+  color: var(--td-text-color-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.source-error-menu__item:hover {
+  background: var(--td-bg-color-container-hover);
+}
+
+.source-error-menu__msg {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.source-error-menu__fix {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--td-error-color);
+}
+
+.source-error-menu__more {
+  padding: 4px 8px 6px;
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
 }
 </style>

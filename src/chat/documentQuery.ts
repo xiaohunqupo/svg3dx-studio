@@ -166,6 +166,25 @@ const KIND_ATTRS: Record<string, string[]> = {
   ],
 };
 
+/** Structural SVG / Studio hosts plus every kind in {@link KIND_ATTRS}. */
+export function isKnownDocumentElement(localName: string): boolean {
+  const local = localName.trim().toLowerCase();
+  if (!local) return false;
+  if (
+    local === "svg" ||
+    local === "defs" ||
+    local === "style" ||
+    local === "script" ||
+    local === "metadata" ||
+    local === "title" ||
+    local === "desc" ||
+    local === "g"
+  ) {
+    return true;
+  }
+  return Object.prototype.hasOwnProperty.call(KIND_ATTRS, local);
+}
+
 const WORLD =
   "Z-up. XY is the ground plane. XYZ values are space-separated numbers. Angles are degrees. Placement is s3dx:transform on the node or an ancestor <g>.";
 
