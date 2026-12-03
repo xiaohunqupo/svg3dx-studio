@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-03
+
+Requires `svg3dx-viewer@^0.2.5`.
+
+### Added
+
+- Document texture editing: tree / inspector for `<s3dx:texture>`, appearance preview, and texture validation helpers
+- Source editor diagnostics with error markers and quick fixes; stronger document-element recognition for chat / query
+- bool / if / loop container overflow menu (`container-more`) in the node tree
+
+### Fixed
+
+- ViewerHost releases a viewer created while the host unmounts mid-create; BrowseView preview scheduling / reset avoids leaked preview resources
+
+### Changed
+
+- Nav logo asset path (`/logo-nav.png`); file list keeps the active row scrolled into view
+
 ## [0.2.4] - 2026-12-02
 
 Requires `svg3dx-viewer@^0.2.4`.
@@ -88,6 +106,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.5]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.1...v0.2.2
