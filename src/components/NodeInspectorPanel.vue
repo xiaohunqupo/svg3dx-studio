@@ -16,13 +16,13 @@ import {
   type SelectOption,
 } from "tdesign-vue-next";
 import type { TreeSelectPayload } from "@/components/NodeTreePanel.vue";
+import AppearancePreview from "@/components/AppearancePreview.vue";
 import StyleParamEditor from "@/components/StyleParamEditor.vue";
 import BlendAttrSelect from "@/components/BlendAttrSelect.vue";
 import CornerAttrSelect from "@/components/CornerAttrSelect.vue";
 import VecRgbInput from "@/components/VecRgbInput.vue";
 import ExprAttrInput from "@/components/ExprAttrInput.vue";
 import HrefRefInput from "@/components/HrefRefInput.vue";
-import PointAttrInput from "@/components/PointAttrInput.vue";
 import { PenToolIcon } from "@/components/icons/lucideIcons";
 import { useI18n, locale } from "@/i18n";
 import { useStandardsStore } from "@/stores/standards";
@@ -47,7 +47,6 @@ import {
   pickDropdownSubmenuDirection,
   type DropdownSubmenuDirection,
 } from "@/utils/dropdownSubmenuDirection";
-import { collectPointIds } from "@/utils/documentPoints";
 import { isSectionEditable } from "@/utils/shapeSvgEditor";
 import {
   APPEARANCE_ATTR_NAMES,
@@ -117,6 +116,10 @@ const props = defineProps<{
   selected: TreeSelectPayload | null;
   /** Raw SVG — source of truth for editable attributes. */
   content?: string;
+  /** Document base URL for external texture / glTF hrefs. */
+  documentBaseUrl?: string;
+  /** Package sidecar blob URLs (`path → blob:`). */
+  documentAssetUrls?: Record<string, string>;
   /**
    * Resolve expression-capable metadata attrs (document-root param scope).
    * Bump `paramEpoch` when params change so resolved values refresh.
@@ -134,8 +137,6 @@ const emit = defineEmits<{
   nodeAttrsChange: [payload: { path: string; updates: Record<string, string> }];
   editSection: [payload: { path: string }];
   pickGltfHref: [payload: { path: string }];
-  /** Arm / disarm viewport pick that writes `ref(#id)` into a point attr. */
-  armPointPick: [payload: { path: string; attr: string } | null];
   /** Insert vendor host-metadata under the selected geometry host. */
   addVendorChild: [
     payload: {
@@ -154,19 +155,6 @@ const emit = defineEmits<{
 const standardsStore = useStandardsStore();
 const { vendorIntroduced, vendorCatalog, validity, nsdefByNamespace } =
   storeToRefs(standardsStore);
-
-/** Attr currently waiting for a viewport point pick. */
-const pointPickAttr = ref<string | null>(null);
-
-watch(
-  () => props.selected,
-  () => {
-    if (pointPickAttr.value) {
-      pointPickAttr.value = null;
-      emit("armPointPick", null);
-    }
-  }
-);
 
 const canEditSectionProfile = computed(() => {
   const sel = props.selected;
@@ -225,7 +213,8 @@ const openSections = ref<Array<string | number>>([]);
 /** Style inspector sections — keep basic + params expanded together. */
 const styleOpenSections = ref<Array<string | number>>(["basic", "params"]);
 /** Material inspector section. */
-const materialOpenSections = ref<Array<string | number>>(["basic"]);
+const materialOpenSections = ref<Array<string | number>>(["basic", "shading"]);
+const textureOpenSections = ref<Array<string | number>>(["basic", "pattern"]);
 /** Model inspector sections. */
 const modelOpenSections = ref<Array<string | number>>(["basic", "transform"]);
 
@@ -434,45 +423,431 @@ function classFieldWithCategories(value: string): AttrField {
   return { name: "class", enumValues };
 }
 
-const materialBasicFields = computed((): FieldRow[] => {
+type MaterialInspectorSection = {
+  id: string;
+  title: string;
+  fields: FieldRow[];
+};
+
+const materialSections = computed((): MaterialInspectorSection[] => {
   if (props.selected?.kind !== "material") return [];
   // Touch locale via attrLabel/tagLabel so labels refresh on language switch.
   void attrLabel("type");
+  void t("app.basicInfo");
   const sel = props.selected;
   const xml = props.content ? readAttrsAtPath(props.content, sel.path) : null;
+  const mapPh = "url(#id)";
   return [
     {
-      key: "material:type",
-      name: "type",
-      value: tagLabel("material"),
-      readonly: true,
-      valueTitle: "material",
+      id: "basic",
+      title: t("app.basicInfo"),
+      fields: [
+        {
+          key: "material:type",
+          name: "type",
+          value: tagLabel("material"),
+          readonly: true,
+          valueTitle: "material",
+        },
+        {
+          key: "material:id",
+          name: "id",
+          value: xml?.id ?? sel.materialId,
+        },
+      ],
     },
     {
-      key: "material:id",
-      name: "id",
-      value: xml?.id ?? sel.materialId,
+      id: "shading",
+      title: t("app.materialShading"),
+      fields: [
+        {
+          key: "material:color",
+          name: "color",
+          value: xml?.color ?? sel.color ?? "",
+          placeholder: DEFAULT_MATERIAL_COLOR_HEX8,
+        },
+        {
+          key: "material:metalness",
+          name: "metalness",
+          value: xml?.metalness ?? String(sel.metalness ?? ""),
+          placeholder: "0",
+        },
+        {
+          key: "material:roughness",
+          name: "roughness",
+          value: xml?.roughness ?? String(sel.roughness ?? ""),
+          placeholder: "0.5",
+        },
+        {
+          key: "material:emissive",
+          name: "emissive",
+          value: xml?.emissive ?? "",
+          placeholder: "0 0 0",
+        },
+        {
+          key: "material:emissiveIntensity",
+          name: "emissiveIntensity",
+          value: xml?.emissiveIntensity ?? "",
+          placeholder: "1",
+        },
+      ],
     },
     {
-      key: "material:color",
-      name: "color",
-      value: xml?.color ?? sel.color ?? "",
-      placeholder: DEFAULT_MATERIAL_COLOR_HEX8,
+      id: "physical",
+      title: t("app.materialPhysical"),
+      fields: [
+        {
+          key: "material:ior",
+          name: "ior",
+          value: xml?.ior ?? "",
+          placeholder: "1.5",
+        },
+        {
+          key: "material:transmission",
+          name: "transmission",
+          value: xml?.transmission ?? "",
+          placeholder: "0",
+        },
+        {
+          key: "material:thickness",
+          name: "thickness",
+          value: xml?.thickness ?? "",
+          placeholder: "0",
+        },
+        {
+          key: "material:clearcoat",
+          name: "clearcoat",
+          value: xml?.clearcoat ?? "",
+          placeholder: "0",
+        },
+        {
+          key: "material:clearcoatRoughness",
+          name: "clearcoatRoughness",
+          value: xml?.clearcoatRoughness ?? "",
+          placeholder: "0",
+        },
+        {
+          key: "material:occlusion",
+          name: "occlusion",
+          value: xml?.occlusion ?? "",
+          placeholder: "1",
+        },
+        {
+          key: "material:normalScale",
+          name: "normalScale",
+          value: xml?.normalScale ?? "",
+          placeholder: "1",
+        },
+      ],
     },
     {
-      key: "material:metalness",
-      name: "metalness",
-      value: xml?.metalness ?? String(sel.metalness ?? ""),
-      placeholder: "0",
-    },
-    {
-      key: "material:roughness",
-      name: "roughness",
-      value: xml?.roughness ?? String(sel.roughness ?? ""),
-      placeholder: "0.5",
+      id: "maps",
+      title: t("app.materialMaps"),
+      fields: [
+        {
+          key: "material:colorMap",
+          name: "colorMap",
+          value: xml?.colorMap ?? "",
+          placeholder: mapPh,
+        },
+        {
+          key: "material:roughnessMap",
+          name: "roughnessMap",
+          value: xml?.roughnessMap ?? "",
+          placeholder: mapPh,
+        },
+        {
+          key: "material:metalnessMap",
+          name: "metalnessMap",
+          value: xml?.metalnessMap ?? "",
+          placeholder: mapPh,
+        },
+        {
+          key: "material:emissiveMap",
+          name: "emissiveMap",
+          value: xml?.emissiveMap ?? "",
+          placeholder: mapPh,
+        },
+        {
+          key: "material:normalMap",
+          name: "normalMap",
+          value: xml?.normalMap ?? "",
+          placeholder: mapPh,
+        },
+        {
+          key: "material:occlusionMap",
+          name: "occlusionMap",
+          value: xml?.occlusionMap ?? "",
+          placeholder: mapPh,
+        },
+        {
+          key: "material:ormMap",
+          name: "ormMap",
+          value: xml?.ormMap ?? "",
+          placeholder: mapPh,
+        },
+      ],
     },
   ];
 });
+
+const materialAllFields = computed((): FieldRow[] =>
+  materialSections.value.flatMap((s) => s.fields)
+);
+
+const TEXTURE_FN_VALUES = [
+  "noise",
+  "checker",
+  "stripes",
+  "gradient",
+  "dots",
+  "normal-from-height",
+  "constant",
+  "image",
+];
+
+type TextureInspectorSection = {
+  id: string;
+  title: string;
+  fields: FieldRow[];
+};
+
+const textureSections = computed((): TextureInspectorSection[] => {
+  if (props.selected?.kind !== "texture") return [];
+  void attrLabel("type");
+  void t("app.basicInfo");
+  const sel = props.selected;
+  const xml = props.content ? readAttrsAtPath(props.content, sel.path) : null;
+  const fn = (
+    draft.fn ??
+    xml?.fn ??
+    sel.fn ??
+    "noise"
+  )
+    .trim()
+    .toLowerCase() || "noise";
+
+  const sections: TextureInspectorSection[] = [
+    {
+      id: "basic",
+      title: t("app.basicInfo"),
+      fields: [
+        {
+          key: "texture:type",
+          name: "type",
+          value: tagLabel("texture"),
+          readonly: true,
+          valueTitle: "texture",
+        },
+        {
+          key: "texture:id",
+          name: "id",
+          value: xml?.id ?? sel.textureId,
+        },
+        {
+          key: "texture:fn",
+          name: "fn",
+          value: xml?.fn ?? sel.fn ?? "noise",
+          enumValues: TEXTURE_FN_VALUES,
+        },
+      ],
+    },
+  ];
+
+  if (fn === "image") {
+    sections.push({
+      id: "source",
+      title: t("app.textureSource"),
+      fields: [
+        {
+          key: "texture:href",
+          name: "href",
+          value: xml?.href ?? "",
+          placeholder: "assets/map.png",
+        },
+      ],
+    });
+  } else {
+    const pattern: FieldRow[] = [
+      {
+        key: "texture:resolution",
+        name: "resolution",
+        value: xml?.resolution ?? "",
+        placeholder: "256",
+      },
+    ];
+    if (fn === "constant") {
+      pattern.push({
+        key: "texture:color",
+        name: "color",
+        value: xml?.color ?? "",
+        placeholder: "1 1 1 1",
+      });
+    } else {
+      pattern.push({
+        key: "texture:scale",
+        name: "scale",
+        value: xml?.scale ?? "",
+        placeholder: fn === "stripes" || fn === "dots" ? "8" : "4",
+      });
+    }
+    if (fn === "noise" || fn === "normal-from-height") {
+      pattern.push(
+        {
+          key: "texture:octaves",
+          name: "octaves",
+          value: xml?.octaves ?? "",
+          placeholder: "1",
+        },
+        {
+          key: "texture:persistence",
+          name: "persistence",
+          value: xml?.persistence ?? "",
+          placeholder: "0.5",
+        },
+        {
+          key: "texture:lacunarity",
+          name: "lacunarity",
+          value: xml?.lacunarity ?? "",
+          placeholder: "2",
+        },
+        {
+          key: "texture:seed",
+          name: "seed",
+          value: xml?.seed ?? "",
+          placeholder: "0",
+        },
+        {
+          key: "texture:contrast",
+          name: "contrast",
+          value: xml?.contrast ?? "",
+          placeholder: "1",
+        }
+      );
+    }
+    if (fn === "normal-from-height") {
+      pattern.push(
+        {
+          key: "texture:source",
+          name: "source",
+          value: xml?.source ?? "",
+          placeholder: "url(#id)",
+        },
+        {
+          key: "texture:strength",
+          name: "strength",
+          value: xml?.strength ?? "",
+          placeholder: "1",
+        }
+      );
+    }
+    if (fn === "stripes" || fn === "gradient") {
+      pattern.push({
+        key: "texture:axis",
+        name: "axis",
+        value: xml?.axis ?? "",
+        placeholder: "u",
+        enumValues: ["u", "v"],
+      });
+    }
+    if (fn === "stripes") {
+      pattern.push({
+        key: "texture:duty",
+        name: "duty",
+        value: xml?.duty ?? "",
+        placeholder: "0.5",
+      });
+    }
+    if (fn === "gradient") {
+      pattern.push({
+        key: "texture:ease",
+        name: "ease",
+        value: xml?.ease ?? "",
+        placeholder: "linear",
+        enumValues: ["linear", "smooth"],
+      });
+    }
+    if (fn === "dots") {
+      pattern.push({
+        key: "texture:radius",
+        name: "radius",
+        value: xml?.radius ?? "",
+        placeholder: "0.35",
+      });
+    }
+    if (
+      fn === "checker" ||
+      fn === "stripes" ||
+      fn === "gradient" ||
+      fn === "dots" ||
+      fn === "noise"
+    ) {
+      pattern.push(
+        {
+          key: "texture:colorA",
+          name: "colorA",
+          value: xml?.colorA ?? "",
+          placeholder: "0 0 0 1",
+        },
+        {
+          key: "texture:colorB",
+          name: "colorB",
+          value: xml?.colorB ?? "",
+          placeholder: "1 1 1 1",
+        }
+      );
+    }
+    sections.push({
+      id: "pattern",
+      title: t("app.texturePattern"),
+      fields: pattern,
+    });
+  }
+
+  sections.push({
+    id: "sampling",
+    title: t("app.textureSampling"),
+    fields: [
+      {
+        key: "texture:wrap",
+        name: "wrap",
+        value: xml?.wrap ?? "",
+        placeholder: "repeat",
+        enumValues: ["repeat", "clamp", "mirror"],
+      },
+      {
+        key: "texture:offset",
+        name: "offset",
+        value: xml?.offset ?? "",
+        placeholder: "0 0",
+      },
+      {
+        key: "texture:repeat",
+        name: "repeat",
+        value: xml?.repeat ?? "",
+        placeholder: "1 1",
+      },
+      {
+        key: "texture:rotation",
+        name: "rotation",
+        value: xml?.rotation ?? "",
+        placeholder: "0",
+      },
+      {
+        key: "texture:colorSpace",
+        name: "colorSpace",
+        value: xml?.colorSpace ?? "",
+        enumValues: ["srgb", "linear"],
+      },
+    ],
+  });
+
+  return sections;
+});
+
+const textureAllFields = computed((): FieldRow[] =>
+  textureSections.value.flatMap((s) => s.fields)
+);
 
 const modelBasicFields = computed((): FieldRow[] => {
   if (props.selected?.kind !== "model") return [];
@@ -994,7 +1369,7 @@ watch(
     if (props.selected?.kind === "style") {
       openSections.value = [];
       styleOpenSections.value = ["basic", "params"];
-      materialOpenSections.value = ["basic"];
+      materialOpenSections.value = ["basic", "shading"];
       fillHexUi.value = "";
       transformExpanded.value = false;
       Object.assign(transformParts, emptyTransformParts());
@@ -1010,18 +1385,33 @@ watch(
       const path = props.selected.path;
       const samePath = draftPath === path;
       openSections.value = [];
-      materialOpenSections.value = ["basic"];
+      materialOpenSections.value = ["basic", "shading"];
       transformExpanded.value = false;
       Object.assign(transformParts, emptyTransformParts());
-      seedDraft(materialBasicFields.value, path);
-      if (!samePath) materialOpenSections.value = ["basic"];
+      seedDraft(materialAllFields.value, path);
+      if (!samePath) materialOpenSections.value = ["basic", "shading"];
+      return;
+    }
+    if (props.selected?.kind === "texture") {
+      const path = props.selected.path;
+      const samePath = draftPath === path;
+      openSections.value = [];
+      materialOpenSections.value = ["basic", "shading"];
+      transformExpanded.value = false;
+      Object.assign(transformParts, emptyTransformParts());
+      seedDraft(textureAllFields.value, path);
+      if (!samePath) {
+        const fn = (draft.fn ?? "").trim().toLowerCase();
+        textureOpenSections.value =
+          fn === "image" ? ["basic", "source", "sampling"] : ["basic", "pattern", "sampling"];
+      }
       return;
     }
     if (props.selected?.kind === "model") {
       const path = props.selected.path;
       const samePath = draftPath === path;
       openSections.value = [];
-      materialOpenSections.value = ["basic"];
+      materialOpenSections.value = ["basic", "shading"];
       seedDraft(modelAllFields.value, path);
       if (!samePath) modelOpenSections.value = ["basic", "transform"];
       return;
@@ -1112,7 +1502,7 @@ function commitField(_name: string): void {
 function commitMaterialAttrs(_name?: string): void {
   const sel = props.selected;
   if (!sel || sel.kind !== "material" || draftPath !== sel.path) return;
-  const fields = materialBasicFields.value;
+  const fields = materialAllFields.value;
   const updates: Record<string, string> = {};
   let changed = false;
   for (const f of fields) {
@@ -1131,6 +1521,37 @@ function commitMaterialAttrs(_name?: string): void {
   // id is required — restore previous when cleared
   if (!updates.id) {
     draft.id = sel.materialId;
+    return;
+  }
+  emit("nodeAttrsChange", { path: sel.path, updates });
+}
+
+/** Commit editable texture node attributes. */
+function commitTextureAttrs(_name?: string): void {
+  const sel = props.selected;
+  if (!sel || sel.kind !== "texture" || draftPath !== sel.path) return;
+  const fields = textureAllFields.value;
+  const updates: Record<string, string> = {};
+  let changed = false;
+  for (const f of fields) {
+    if (f.readonly || f.name === "type") continue;
+    let next = blankIfEqualsDefault(
+      draft[f.name] ?? "",
+      f.placeholder,
+      f.name
+    );
+    if (f.name === "href" && next.toLowerCase().startsWith("data:")) {
+      next = "";
+      draft.href = "";
+    }
+    if (draft[f.name] !== next) draft[f.name] = next;
+    const prev = blankIfEqualsDefault(f.value ?? "", f.placeholder, f.name);
+    updates[f.name] = next;
+    if (next !== prev) changed = true;
+  }
+  if (!changed) return;
+  if (!updates.id) {
+    draft.id = sel.textureId;
     return;
   }
   emit("nodeAttrsChange", { path: sel.path, updates });
@@ -1577,7 +1998,7 @@ function rowsForSection(fields: FieldRow[]): InspectorRow[] {
 
 /** Points / vectors / matrices whose numbers should render as R·G·B segments. */
 function isVecRgbField(field: AttrField): boolean {
-  if (field.pointAttr || field.attrType === "point") return false;
+  if (field.pointAttr || field.attrType === "point") return true;
   if (field.attrType === "matrix12" || field.name === "s3dx:transform") {
     return detectTransformForm(draft["s3dx:transform"] ?? "") === "matrix";
   }
@@ -1588,41 +2009,6 @@ function isVecRgbField(field: AttrField): boolean {
 /** Color swatch fields from nsdef `type="color"` (and legacy `fill`). */
 function isColorField(field: AttrField): boolean {
   return field.attrType === "color" || field.name === "fill" || field.name === "color";
-}
-
-const pointIdOptions = computed(() =>
-  props.content ? collectPointIds(props.content) : []
-);
-
-function armPointPickFor(attr: string): void {
-  const sel = props.selected;
-  if (!sel || sel.kind !== "geometry") return;
-  if (pointPickAttr.value === attr) {
-    pointPickAttr.value = null;
-    emit("armPointPick", null);
-    return;
-  }
-  pointPickAttr.value = attr;
-  emit("armPointPick", { path: sel.path, attr });
-}
-
-/** Host calls after a successful viewport point pick. */
-function applyPointPick(pointId: string): void {
-  const attr = pointPickAttr.value;
-  const sel = props.selected;
-  if (!attr || !sel || sel.kind !== "geometry") return;
-  const bare = pointId.trim().replace(/^#/, "");
-  if (!bare) return;
-  draft[attr] = `ref(#${bare})`;
-  commitField(attr);
-  pointPickAttr.value = null;
-  emit("armPointPick", null);
-}
-
-function clearPointPick(): void {
-  if (!pointPickAttr.value) return;
-  pointPickAttr.value = null;
-  emit("armPointPick", null);
 }
 
 /** Scalar geometry attrs that accept literals / var / calc. */
@@ -1833,7 +2219,7 @@ function commitStyleCategoryName(): void {
   emit("styleCategoryRename", { from, to });
 }
 
-defineExpose({ applyTransformPreview, applyPointPick, clearPointPick });
+defineExpose({ applyTransformPreview });
 </script>
 
 <template>
@@ -2083,17 +2469,108 @@ defineExpose({ applyTransformPreview, applyPointPick, clearPointPick });
       </t-collapse>
     </template>
 
+    <!-- Texture -->
+    <template v-else-if="selected?.kind === 'texture'">
+      <AppearancePreview
+        mode="texture"
+        :texture-id="selected.textureId"
+        :draft="draft"
+        :content="content"
+        :document-base-url="documentBaseUrl"
+        :document-asset-urls="documentAssetUrls"
+      />
+      <t-collapse
+        v-model="textureOpenSections"
+        expand-icon-placement="left"
+        class="param-collapse"
+      >
+        <t-collapse-panel
+          v-for="sec in textureSections"
+          :key="sec.id"
+          :value="sec.id"
+          :header="sec.title"
+        >
+          <div class="param-fields">
+            <div
+              v-for="field in sec.fields"
+              :key="field.key"
+              class="param-row"
+              :class="{ 'readonly-row': field.readonly }"
+            >
+              <span class="name" :title="field.name">{{
+                fieldDisplayName(field.name)
+              }}</span>
+              <span
+                v-if="field.readonly"
+                class="value"
+                :title="field.valueTitle || undefined"
+                >{{ draft[field.name] ?? field.value }}</span
+              >
+              <div v-else class="value-cell">
+                <t-select
+                  v-if="field.enumValues?.length"
+                  v-model="draft[field.name]"
+                  size="small"
+                  clearable
+                  :placeholder="field.placeholder || undefined"
+                  class="value-input"
+                  @change="commitTextureAttrs(field.name)"
+                  @blur="commitTextureAttrs(field.name)"
+                >
+                  <t-option
+                    v-for="opt in field.enumValues"
+                    :key="opt"
+                    :value="opt"
+                    :label="attrValueLabel(field.name, opt)"
+                  />
+                </t-select>
+                <t-input
+                  v-else
+                  v-model="draft[field.name]"
+                  size="small"
+                  clearable
+                  :placeholder="field.placeholder || undefined"
+                  class="value-input"
+                  @blur="commitTextureAttrs(field.name)"
+                  @enter="commitTextureAttrs(field.name)"
+                  @clear="
+                    () => {
+                      draft[field.name] = '';
+                      commitTextureAttrs(field.name);
+                    }
+                  "
+                />
+              </div>
+            </div>
+          </div>
+        </t-collapse-panel>
+      </t-collapse>
+    </template>
+
     <!-- Material -->
     <template v-else-if="selected?.kind === 'material'">
+      <AppearancePreview
+        mode="material"
+        :material-id="selected.materialId"
+        :draft="draft"
+        :content="content"
+        :document-base-url="documentBaseUrl"
+        :document-asset-urls="documentAssetUrls"
+      />
       <t-collapse
         v-model="materialOpenSections"
         expand-icon-placement="left"
         class="param-collapse"
       >
-        <t-collapse-panel value="basic" :header="t('app.basicInfo')">
+        <t-collapse-panel
+          v-for="sec in materialSections"
+          :key="sec.id"
+          :value="sec.id"
+          :header="sec.title"
+        >
           <div class="param-fields">
             <div
-              v-for="field in materialBasicFields"
+              v-for="field in sec.fields"
               :key="field.key"
               class="param-row"
               :class="{ 'readonly-row': field.readonly }"
@@ -2510,29 +2987,6 @@ defineExpose({ applyTransformPreview, applyPointPick, clearPointPick });
                     @enter="commitTransformCompact"
                     @clear="clearTransform"
                   />
-                  <PointAttrInput
-                    v-else-if="row.field.pointAttr"
-                    v-model="draft[row.field.name]"
-                    clearable
-                    class="value-input"
-                    :placeholder="
-                      row.field.placeholder || t('app.unsetHint')
-                    "
-                    :point-ids="pointIdOptions"
-                    :pick-armed="pointPickAttr === row.field.name"
-                    :param-groups="paramSourceGroups"
-                    :effective-names="effectiveParamNames"
-                    :param-values="effectiveParamValues"
-                    @blur="commitField(row.field.name)"
-                    @enter="commitField(row.field.name)"
-                    @pick-viewport="armPointPickFor(row.field.name)"
-                    @clear="
-                      () => {
-                        draft[row.field.name] = '';
-                        commitField(row.field.name);
-                      }
-                    "
-                  />
                   <VecRgbInput
                     v-else-if="isVecRgbField(row.field)"
                     v-model="draft[row.field.name]"
@@ -2921,6 +3375,9 @@ defineExpose({ applyTransformPreview, applyPointPick, clearPointPick });
 }
 
 .section-profile-action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 8px 10px 4px;
 }
 

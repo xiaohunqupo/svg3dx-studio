@@ -8,9 +8,47 @@ export type DocMaterial = {
   color?: string;
   metalness?: string;
   roughness?: string;
+  emissive?: string;
+  emissiveIntensity?: string;
+  ior?: string;
+  transmission?: string;
+  thickness?: string;
+  clearcoat?: string;
+  clearcoatRoughness?: string;
+  occlusion?: string;
+  normalScale?: string;
+  colorMap?: string;
+  metalnessMap?: string;
+  roughnessMap?: string;
+  emissiveMap?: string;
+  normalMap?: string;
+  occlusionMap?: string;
+  ormMap?: string;
 };
 
-/** Parse `<s3dx:material id="…" color="…">` from SVG text. */
+const MATERIAL_ATTRS = [
+  "color",
+  "metalness",
+  "roughness",
+  "emissive",
+  "emissiveIntensity",
+  "ior",
+  "transmission",
+  "thickness",
+  "clearcoat",
+  "clearcoatRoughness",
+  "occlusion",
+  "normalScale",
+  "colorMap",
+  "metalnessMap",
+  "roughnessMap",
+  "emissiveMap",
+  "normalMap",
+  "occlusionMap",
+  "ormMap",
+] as const;
+
+/** Parse `<s3dx:material id="…" …>` from SVG text. */
 export function extractDocumentMaterials(svg: string): DocMaterial[] {
   if (!svg) return [];
   const out: DocMaterial[] = [];
@@ -22,12 +60,12 @@ export function extractDocumentMaterials(svg: string): DocMaterial[] {
     const id = attrOf(attrs, "id");
     if (!id || seen.has(id)) continue;
     seen.add(id);
-    out.push({
-      id,
-      color: attrOf(attrs, "color") ?? undefined,
-      metalness: attrOf(attrs, "metalness") ?? undefined,
-      roughness: attrOf(attrs, "roughness") ?? undefined,
-    });
+    const entry: DocMaterial = { id };
+    for (const name of MATERIAL_ATTRS) {
+      const v = attrOf(attrs, name);
+      if (v != null) (entry as Record<string, string>)[name] = v;
+    }
+    out.push(entry);
   }
   return out;
 }

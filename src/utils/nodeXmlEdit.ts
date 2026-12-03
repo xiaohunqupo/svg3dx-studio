@@ -34,6 +34,10 @@ export type PathLocator =
       materialId: string;
     }
   | {
+      kind: "texture";
+      textureId: string;
+    }
+  | {
       /** Direct root `<s3dx:animate>` child (`anim:0`); document-global params. */
       kind: "anim";
       index: number;
@@ -69,6 +73,12 @@ export function parseTreePath(path: string): PathLocator | null {
     const materialId = path.slice("material:".length).trim();
     if (!materialId) return null;
     return { kind: "material", materialId };
+  }
+
+  if (path.startsWith("texture:")) {
+    const textureId = path.slice("texture:".length).trim();
+    if (!textureId) return null;
+    return { kind: "texture", textureId };
   }
 
   if (path.startsWith("anim:")) {
@@ -184,6 +194,25 @@ function findMaterialOpen(svg: string, materialId: string): OpenTag | null {
       attrs,
       selfClosing: /\/\s*>$/.test(full),
       local: "material",
+    };
+  }
+  return null;
+}
+
+/** Find `<s3dx:texture id="textureId">` open tag. */
+function findTextureOpen(svg: string, textureId: string): OpenTag | null {
+  const openRe = /<s3dx:texture\b([^>]*)\/?>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = openRe.exec(svg))) {
+    const attrs = m[1] ?? "";
+    if (attrOf(attrs, "id") !== textureId) continue;
+    const full = m[0];
+    return {
+      start: m.index,
+      end: m.index + full.length,
+      attrs,
+      selfClosing: /\/\s*>$/.test(full),
+      local: "texture",
     };
   }
   return null;
@@ -419,6 +448,17 @@ function listMaterialIds(content: string): string[] {
   return ids;
 }
 
+function listTextureIds(content: string): string[] {
+  const ids: string[] = [];
+  const re = /<s3dx:texture\b([^>]*)\/?>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content))) {
+    const id = attrOf(m[1] ?? "", "id");
+    if (id) ids.push(id);
+  }
+  return ids;
+}
+
 function listModelIds(content: string): string[] {
   const ids: string[] = [];
   const re = /<s3dx:model\b([^>]*)\/?>/gi;
@@ -565,6 +605,13 @@ export function findTreePathAtOffset(
     }
   }
 
+  for (const id of listTextureIds(content)) {
+    const open = findTextureOpen(content, id);
+    if (open && openContains(content, open, offset)) {
+      return `texture:${id}`;
+    }
+  }
+
   for (const id of listModelIds(content)) {
     const open = findModelOpen(content, id);
     if (!open || !openContains(content, open, offset)) continue;
@@ -627,6 +674,9 @@ export function findOpenTagAtPath(
   }
   if (locator.kind === "material") {
     return findMaterialOpen(content, locator.materialId);
+  }
+  if (locator.kind === "texture") {
+    return findTextureOpen(content, locator.textureId);
   }
   if (locator.kind === "anim") {
     return listRootAnimOpens(content)[locator.index] ?? null;

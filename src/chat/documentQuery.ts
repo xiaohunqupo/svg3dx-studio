@@ -7,6 +7,7 @@
  */
 
 import { extractDocumentMaterials } from "@/utils/documentMaterials";
+import { extractDocumentTextures } from "@/utils/documentTextures";
 import {
   applyAttrsAtPath,
   listChildOpensAtPath,
@@ -26,6 +27,7 @@ export type NodeRole =
   | "instance"
   | "model"
   | "material"
+  | "texture"
   | "animate";
 
 export type ListedNode = {
@@ -63,38 +65,19 @@ const META_ATTRS = [
 
 /** Geometry / container attrs the evaluator knows. Meta attrs are added on top. */
 const KIND_ATTRS: Record<string, string[]> = {
-  box: ["length", "width", "height", "lengthVec", "widthVec"],
-  cylinder: ["diameter", "bottomCenterPt", "topCenterPt"],
-  sphere: ["radius", "center"],
-  cone: ["bottomDiameter", "topDiameter", "bottomCenterPt", "topCenterPt"],
-  torus: ["diameter1", "diameter2", "angle", "torusCenterPt", "normal"],
-  wedge: ["length", "width", "height", "lengthVec", "widthVec", "topLength"],
-  pyramid: [
-    "length",
-    "width",
-    "height",
-    "lengthVec",
-    "widthVec",
-    "topLength",
-    "topWidth",
-  ],
-  prism: ["points", "height", "normal"],
-  "sector-cylinder": ["diameter", "bottomCenterPt", "topCenterPt", "angle"],
-  point: ["at"],
+  box: ["length", "width", "height"],
+  cylinder: ["diameter", "height"],
+  sphere: ["radius"],
+  cone: ["bottomDiameter", "topDiameter", "height"],
+  torus: ["diameter1", "diameter2", "angle"],
+  wedge: ["length", "width", "height", "topLength"],
+  pyramid: ["length", "width", "height", "topLength", "topWidth"],
+  prism: ["points", "height"],
+  "sector-cylinder": ["diameter", "height", "angle"],
   line: ["from", "to"],
-  arc: [
-    "form",
-    "center",
-    "normal",
-    "radius",
-    "xDir",
-    "startAngle",
-    "angle",
-    "from",
-    "to",
-  ],
+  arc: ["form", "radius", "startAngle", "angle", "from", "to"],
   path: ["form", "points", "d"],
-  extrude: ["origin", "xDir", "normal", "dir", "length"],
+  extrude: ["length"],
   revolve: ["angle", "solid"],
   loft: ["solid", "blend"],
   sweep: [
@@ -121,8 +104,57 @@ const KIND_ATTRS: Record<string, string[]> = {
   group: [],
   use: ["href"],
   model: ["id", "mode", "active"],
-  material: ["id", "color", "metalness", "roughness"],
-  section: ["origin", "normal"],
+  materials: [],
+  textures: [],
+  material: [
+    "id",
+    "color",
+    "metalness",
+    "roughness",
+    "emissive",
+    "emissiveIntensity",
+    "ior",
+    "transmission",
+    "thickness",
+    "clearcoat",
+    "clearcoatRoughness",
+    "occlusion",
+    "normalScale",
+    "colorMap",
+    "metalnessMap",
+    "roughnessMap",
+    "emissiveMap",
+    "normalMap",
+    "occlusionMap",
+    "ormMap",
+  ],
+  texture: [
+    "id",
+    "fn",
+    "href",
+    "resolution",
+    "wrap",
+    "offset",
+    "repeat",
+    "rotation",
+    "colorSpace",
+    "scale",
+    "octaves",
+    "persistence",
+    "lacunarity",
+    "seed",
+    "contrast",
+    "colorA",
+    "colorB",
+    "color",
+    "axis",
+    "duty",
+    "ease",
+    "radius",
+    "source",
+    "strength",
+  ],
+  section: [],
   "svg-path": ["d"],
   "svg-circle": ["cx", "cy", "r"],
   circle: ["cx", "cy", "r"],
@@ -166,23 +198,28 @@ const KIND_ATTRS: Record<string, string[]> = {
   ],
 };
 
+const STRUCTURAL_LOCALS = new Set([
+  "svg",
+  "defs",
+  "style",
+  "script",
+  "metadata",
+  "title",
+  "desc",
+  "g",
+]);
+
+/** Lowercased keys of {@link KIND_ATTRS} for case-insensitive open-tag checks. */
+const KNOWN_KIND_LOCALS = new Set(
+  Object.keys(KIND_ATTRS).map((k) => k.toLowerCase())
+);
+
 /** Structural SVG / Studio hosts plus every kind in {@link KIND_ATTRS}. */
 export function isKnownDocumentElement(localName: string): boolean {
   const local = localName.trim().toLowerCase();
   if (!local) return false;
-  if (
-    local === "svg" ||
-    local === "defs" ||
-    local === "style" ||
-    local === "script" ||
-    local === "metadata" ||
-    local === "title" ||
-    local === "desc" ||
-    local === "g"
-  ) {
-    return true;
-  }
-  return Object.prototype.hasOwnProperty.call(KIND_ATTRS, local);
+  if (STRUCTURAL_LOCALS.has(local)) return true;
+  return KNOWN_KIND_LOCALS.has(local);
 }
 
 const WORLD =
@@ -194,56 +231,47 @@ const KIND_NOTES: Record<
 > = {
   box: {
     coords:
-      "Centered on the local origin. length is X, width is Y, height is Z. The viewer draws this box axis-aligned; move it with s3dx:transform.",
+      "Axis-aligned about the local origin. length=X, width=Y, height=Z. Pose with s3dx:transform.",
     params: {
       length: "Size along local X.",
       width: "Size along local Y.",
       height: "Size along local Z.",
-      lengthVec: "Accepted; the viewer box is still axis-aligned in local space.",
-      widthVec: "Accepted; the viewer box is still axis-aligned in local space.",
     },
   },
   cylinder: {
-    coords: "Axis runs from bottomCenterPt to topCenterPt.",
-    params: {
-      diameter: "Diameter.",
-      bottomCenterPt: "XYZ of the bottom center.",
-      topCenterPt: "XYZ of the top center.",
-    },
+    coords: "Axis along local +Z from z=0 to z=height, centered on XY. Pose with s3dx:transform.",
+    params: { diameter: "Diameter.", height: "Height along +Z." },
   },
   sphere: {
-    coords: "center is the sphere center in local space.",
-    params: { radius: "Radius.", center: "XYZ center." },
+    coords: "Centered on the local origin. Pose with s3dx:transform.",
+    params: { radius: "Radius." },
   },
   cone: {
-    coords: "Axis runs from bottomCenterPt to topCenterPt. A smaller topDiameter makes a truncated cone.",
+    coords:
+      "Axis along local +Z from z=0 to z=height. bottomDiameter at z=0, topDiameter at z=height.",
     params: {
-      bottomDiameter: "Diameter at bottomCenterPt.",
-      topDiameter: "Diameter at topCenterPt.",
-      bottomCenterPt: "XYZ.",
-      topCenterPt: "XYZ.",
+      bottomDiameter: "Diameter at z=0.",
+      topDiameter: "Diameter at z=height.",
+      height: "Height along +Z.",
     },
   },
   torus: {
-    coords: "Ring in the plane whose normal is `normal` (default +Z), centered at torusCenterPt.",
+    coords: "Ring in the local XY plane, centered on the origin. Pose with s3dx:transform.",
     params: {
-      diameter1: "Major diameter (centerline of the tube).",
+      diameter1: "Major diameter (tube centerline).",
       diameter2: "Tube diameter.",
-      angle: "Sweep of the ring in degrees. 360 is closed.",
-      torusCenterPt: "XYZ.",
-      normal: "XYZ plane normal.",
+      angle: "Sweep in degrees. 360 is closed.",
     },
   },
   wedge: {
     coords:
-      "Corner at the local origin. length along lengthVec (default +X), width along widthVec (default +Y), height along their cross product (default +Z). Thick face at length 0.",
+      "Corner at the local origin. length=+X, width=+Y, height=+Z. Thick face at length 0.",
     params: {
       topLength: "Top-face length from the thick end. 0 collapses the top to a ridge.",
     },
   },
   pyramid: {
-    coords:
-      "Base center at the local origin. Height along lengthVec × widthVec (default +Z).",
+    coords: "Base centered on the local origin in XY; height along +Z.",
     params: {
       topLength: "Top rectangle length. 0 is a point apex.",
       topWidth: "Top rectangle width. Defaults to topLength.",
@@ -251,34 +279,29 @@ const KIND_NOTES: Record<
   },
   prism: {
     coords:
-      "points are XYZ triplets of the base polygon (at least 3). height extrudes along normal. If normal is omitted, the polygon's own normal is used — an XY base (z=0) extrudes toward +Z.",
+      "points are XYZ triplets of the base polygon (≥3). height extrudes along the polygon normal (XY base → +Z).",
     params: {
       points:
-        "XYZ triplets, e.g. \"0 0 0  100 0 0  100 100 0  0 100 0\". Winding of the first three points sets the normal when normal is omitted.",
-      height: "Extrusion distance along normal. Omitted height evaluates as 1.",
-      normal: "Optional XYZ extrusion direction. Omitted: polygon normal; a degenerate polygon uses +Z.",
+        "XYZ triplets, e.g. \"0 0 0  100 0 0  100 100 0  0 100 0\".",
+      height: "Extrusion distance. Omitted height evaluates as 1.",
     },
   },
   "sector-cylinder": {
-    coords: "Axis from bottomCenterPt to topCenterPt. angle is the sector in degrees.",
-  },
-  point: {
-    coords: "Positioning point. Not a solid. Other nodes read it with ref(#id).",
-    params: { at: "XYZ position." },
+    coords: "Partial cylinder: axis along local +Z, angle is the sector sweep in degrees.",
   },
   line: { coords: "Straight segment from `from` to `to` (both XYZ)." },
   arc: {
     coords:
-      "form=angles uses center, normal, radius, xDir, startAngle, angle. form=ends uses center, normal, radius, from, to.",
+      "In local XY. form=angles: radius, startAngle, angle. form=ends: from, to (optional radius).",
   },
   path: {
     coords:
-      "form=segments uses child s3dx:line / s3dx:arc. form=polyline uses points as XYZ triplets. A sweep trajectory is a child path, usually form=polyline.",
+      "form=segments uses child s3dx:line / s3dx:arc. form=polyline uses points as XYZ triplets.",
     children: "line and arc children when form=segments.",
   },
   extrude: {
     coords:
-      "Section is drawn in the plane at origin with normal (default +Z) and xDir (default +X). length extrudes along dir, or along normal when dir is omitted.",
+      "Extrudes the child section along dir (default section +Z) by length. Section pose is s3dx:transform on the section.",
     children: "One s3dx:section containing a 2D path, circle, rect, ellipse, or polygon.",
   },
   revolve: {
@@ -289,7 +312,7 @@ const KIND_NOTES: Record<
   },
   loft: {
     coords: "Skins ordered section planes. blend=linear between them.",
-    children: "Two or more s3dx:section nodes, each with origin and normal.",
+    children: "Two or more s3dx:section nodes; each section pose is s3dx:transform.",
   },
   sweep: {
     coords:
@@ -298,8 +321,8 @@ const KIND_NOTES: Record<
   },
   pipe: {
     coords:
-      "Tube along the child path. radius is the outer radius; innerRadius makes a hollow pipe.",
-    children: "One s3dx:path (form=polyline and points, or segments).",
+      "Tube along a path. radius is the outer radius; innerRadius makes a hollow pipe. form=inline uses path=…; form=child uses a child s3dx:path.",
+    children: "One s3dx:path when form=child.",
   },
   gltf: { coords: "External triangle asset. href is a document-relative path such as assets/model.glb." },
   group: {
@@ -307,18 +330,44 @@ const KIND_NOTES: Record<
   },
   use: { coords: "Instance of a defs group. href must be #groupId." },
   model: { coords: "A view. Children are s3dx:use instances, not the geometry definitions." },
+  materials: {
+    coords: "Document material library. Direct child of root <svg>; children are s3dx:material only.",
+  },
+  textures: {
+    coords: "Document texture library. Direct child of root <svg>; children are s3dx:texture only.",
+  },
   material: {
     coords:
-      "Document material. color is RGBA in 0..1. Reference it from geometry as material=\"url(#id)\", never as a bare id.",
+      "Document PBR material. Reference it as material=\"url(#id)\". Map attrs are url(#textureId) only.",
     params: {
-      color: "RGBA floats, e.g. \"0.7 0.2 0.2 1\".",
+      color: "RGBA floats 0..1, e.g. \"0.7 0.2 0.2 1\".",
       metalness: "0..1.",
       roughness: "0..1.",
+      emissive: "RGB emissive color.",
+      emissiveIntensity: "Emissive scale.",
+      transmission: "0..1 physical transmission.",
+      ior: "Index of refraction (default 1.5).",
+      clearcoat: "0..1 clearcoat weight.",
+      colorMap: "url(#textureId) base-color map.",
+      ormMap: "url(#textureId) packed occlusion/roughness/metalness. Split maps win if both set.",
+      normalMap: "url(#textureId) tangent-space normal map.",
+    },
+  },
+  texture: {
+    coords:
+      "Document texture resource. Materials reference it with url(#id). fn=image uses external href only (no data:).",
+    params: {
+      fn: "noise | checker | stripes | gradient | dots | normal-from-height | constant | image.",
+      href: "Required for fn=image; package- or document-relative path.",
+      source: "For normal-from-height: url(#heightTextureId).",
+      color: "For fn=constant: RGBA color.",
+      wrap: "repeat | clamp | mirror.",
+      colorSpace: "srgb | linear.",
     },
   },
   section: {
     coords:
-      "2D profile. origin/normal place the plane. Under revolve the section also needs the default s3dx:transform that maps XY onto XOZ.",
+      "2D profile in section-local XY. Pose with s3dx:transform on the section (no origin/normal attrs).",
     children: "A 2D path, circle, rect, ellipse, or polygon.",
   },
   if: { params: { test: "Shown when the expression is true." } },
@@ -469,6 +518,7 @@ export function ancestorHandles(handle: string): string[] {
 
 function roleForHandle(handle: string): NodeRole {
   if (handle.startsWith("material:")) return "material";
+  if (handle.startsWith("texture:")) return "texture";
   if (handle.startsWith("anim:")) return "animate";
   if (handle.startsWith("model:")) {
     return handle.includes(".") ? "instance" : "model";
@@ -579,6 +629,16 @@ function walkAll(content: string, cap: number): { nodes: ListedNode[]; truncated
     }
   }
   if (complete) {
+    for (const tex of extractDocumentTextures(content)) {
+      if (nodes.length >= cap) {
+        complete = false;
+        break;
+      }
+      const node = nodeFromHandle(content, `texture:${tex.id}`);
+      if (node) nodes.push(node);
+    }
+  }
+  if (complete) {
     const rootAnims = listRootAnimOpens(content).length;
     for (let i = 0; i < rootAnims; i++) {
       if (nodes.length >= cap) {
@@ -596,7 +656,7 @@ function scopeOk(node: ListedNode, scope: NodeListScope): boolean {
   if (scope === "all") return true;
   if (scope === "definitions") return node.role === "definition";
   if (scope === "instances") return node.role === "instance" || node.role === "model";
-  return node.role === "material";
+  return node.role === "material" || node.role === "texture";
 }
 
 export function listDocumentNodes(
@@ -771,6 +831,12 @@ export function applyAttrsToSnippet(
 function allowedNames(kind: string): Set<string> | null {
   const listed = KIND_ATTRS[kind];
   if (!listed) return null;
+  if (kind === "materials" || kind === "textures") {
+    return new Set(["id", "class"]);
+  }
+  if (kind === "material" || kind === "texture") {
+    return new Set([...listed, "class", "style"]);
+  }
   return new Set([...listed, ...META_ATTRS]);
 }
 
@@ -816,6 +882,39 @@ export function validateNodeAttrs(
       if (canon.note) notes.push(canon.note);
       continue;
     }
+    if (
+      (kind === "material" && MATERIAL_MAP_ATTRS.has(name)) ||
+      (kind === "texture" && name === "source")
+    ) {
+      const value = raw.trim();
+      if (value) {
+        const found = textureReferenceIssue(content, value, name);
+        if (found) {
+          errors.push(found.message);
+          continue;
+        }
+      }
+      next[name] = value;
+      continue;
+    }
+    if (kind === "texture" && name === "fn") {
+      const value = raw.trim().toLowerCase();
+      if (value && !TEXTURE_FNS.has(value)) {
+        errors.push(`unknown texture fn '${raw.trim()}'`);
+        continue;
+      }
+      next.fn = value;
+      continue;
+    }
+    if (kind === "texture" && name === "href") {
+      const value = raw.trim();
+      if (/^data:/i.test(value)) {
+        errors.push("texture href data: URI is forbidden");
+        continue;
+      }
+      next.href = value;
+      continue;
+    }
     const value = raw.trim();
     if (name === "id" && value) {
       const taken = handle
@@ -828,7 +927,7 @@ export function validateNodeAttrs(
     }
     if (
       !opts.allowIdentityRename &&
-      (kind === "material" || kind === "model") &&
+      (kind === "material" || kind === "texture" || kind === "model") &&
       name === "id" &&
       value &&
       handle
@@ -1109,6 +1208,20 @@ const ENUM_VALUES: Record<string, readonly string[]> = {
   "loft.solid": ["true", "false"],
   "sweep.solid": ["true", "false"],
   "model.active": ["true", "false"],
+  "texture.fn": [
+    "noise",
+    "checker",
+    "stripes",
+    "gradient",
+    "dots",
+    "normal-from-height",
+    "constant",
+    "image",
+  ],
+  "texture.wrap": ["repeat", "clamp", "mirror"],
+  "texture.colorSpace": ["srgb", "linear"],
+  "texture.axis": ["u", "v"],
+  "texture.ease": ["linear", "smooth"],
 };
 
 const REQUIRED_PARAMS: Record<string, readonly string[]> = {
@@ -1116,24 +1229,32 @@ const REQUIRED_PARAMS: Record<string, readonly string[]> = {
   use: ["href"],
   gltf: ["href"],
   material: ["id"],
+  texture: ["id", "fn"],
   line: ["from", "to"],
-  point: ["at"],
 };
 
-const XYZ_NAMES = new Set([
-  "center",
-  "bottomCenterPt",
-  "topCenterPt",
-  "torusCenterPt",
-  "normal",
-  "lengthVec",
-  "widthVec",
-  "at",
-  "origin",
-  "xDir",
-  "dir",
-  "refDir",
+const MATERIAL_MAP_ATTRS = new Set([
+  "colorMap",
+  "metalnessMap",
+  "roughnessMap",
+  "emissiveMap",
+  "normalMap",
+  "occlusionMap",
+  "ormMap",
 ]);
+
+const TEXTURE_FNS = new Set([
+  "noise",
+  "checker",
+  "stripes",
+  "gradient",
+  "dots",
+  "normal-from-height",
+  "constant",
+  "image",
+]);
+
+const XYZ_NAMES = new Set(["dir", "refDir", "from", "to"]);
 
 const NUMBER_NAMES = new Set([
   "length",
@@ -1149,7 +1270,24 @@ const NUMBER_NAMES = new Set([
   "topWidth",
   "metalness",
   "roughness",
+  "emissiveIntensity",
+  "ior",
+  "transmission",
+  "thickness",
+  "clearcoat",
+  "clearcoatRoughness",
+  "occlusion",
   "opacity",
+  "resolution",
+  "rotation",
+  "scale",
+  "octaves",
+  "persistence",
+  "lacunarity",
+  "seed",
+  "contrast",
+  "duty",
+  "strength",
   "outerCornerRadius",
   "innerCornerRadius",
   "miterLimit",
@@ -1186,21 +1324,33 @@ function schemaParam(
   else if (NUMBER_NAMES.has(name) && !anim) type = "number";
   else if (kind === "loop-range" && (name === "start" || name === "end" || name === "step")) {
     type = "number";
+  } else if (kind === "material" && MATERIAL_MAP_ATTRS.has(name)) {
+    type = "texture-ref";
+  } else if (kind === "texture" && name === "source") {
+    type = "texture-ref";
+  } else if (kind === "texture" && name === "href") {
+    type = "href";
+  } else if (
+    (kind === "material" && name === "emissive") ||
+    (kind === "texture" && (name === "colorA" || name === "colorB" || name === "color"))
+  ) {
+    type = "color";
   }
 
   let onInvalid = "The evaluator skips the primitive or ignores the attribute.";
   if (type === "material") {
     onInvalid =
       "A bare document id, an unknown url(#id), or an unknown keyword falls back to the default material. Write document materials as url(#id).";
+  } else if (type === "texture-ref") {
+    onInvalid = "Must be url(#textureId) naming an existing <s3dx:texture>.";
+  } else if (type === "href" && kind === "texture") {
+    onInvalid = "External or package-relative path only. data: URIs are forbidden.";
   } else if (kind === "prism" && name === "points") {
     onInvalid =
-      "Fewer than 3 XYZ triplets produces no mesh. When normal is omitted, extrusion follows the cross product of (p1-p0) and (p2-p0). Reversing that winding reverses the normal. A degenerate polygon uses +Z.";
+      "Fewer than 3 XYZ triplets produces no mesh. Extrusion follows the polygon normal (XY base → +Z).";
   } else if (kind === "prism" && name === "height") {
     onInvalid =
-      "Omitted height evaluates as 1. A non-positive height is clamped to a tiny extrusion along normal.";
-  } else if (kind === "prism" && name === "normal") {
-    onInvalid =
-      "Omit it to use the polygon normal. A zero vector falls back to +Z. Reversing point order reverses the omitted normal.";
+      "Omitted height evaluates as 1. A non-positive height is clamped to a tiny extrusion.";
   } else if (type === "enum" || type === "boolean") {
     onInvalid = `Use one of: ${values!.join(", ")}.`;
   } else if (type === "xyz") {
@@ -1230,9 +1380,6 @@ function schemaParam(
   };
   if (kind === "prism" && name === "points") param.minCount = 3;
   if (kind === "prism" && name === "height") param.whenOmitted = "1";
-  if (kind === "prism" && name === "normal") {
-    param.whenOmitted = "(p1-p0) × (p2-p0), or +Z when that cross product is degenerate";
-  }
   if (name === "repeat" && anim) {
     param.type = "number";
     param.min = 0;
@@ -1249,7 +1396,14 @@ function schemaParam(
 const TRANSFORM_NOTE =
   "Local placement. World = ancestor transforms · this transform · local geometry (column vector, p' = M p). Two syntaxes, not mixed in one value: matrix(a b c d e f g h i tx ty tz) or the same 12 numbers bare — columns are xdir, ydir, zdir, translation; identity is 1 0 0 0 1 0 0 0 1 0 0 0. Or translate(tx ty tz) rotate(rx ry rz) scale(sx sy sz), any subset. Written function order does not change the matrix: M = T · R · S. Inside R, R = Rz · Ry · Rx (fixed-axis X, then Y, then Z; Three.js Euler XYZ), so p' = Rz Ry Rx p. rotate(90 90 0) applies Rx then Ry and equals matrix(0 0 -1 1 0 0 0 -1 0 0 0 0); local +X (1 0 0) lands on (0 0 -1). Empty or identity removes the attribute.";
 
-const WITHOUT_SHARED = new Set(["animate", "animateTransform", "material"]);
+const WITHOUT_SHARED = new Set([
+  "animate",
+  "animateTransform",
+  "material",
+  "materials",
+  "texture",
+  "textures",
+]);
 
 function sharedAttrParams(): SchemaParam[] {
   return [
@@ -1605,6 +1759,37 @@ export type MaterialReferenceIssue = {
   fix: string;
 };
 
+/** Parse `url(#id)` → id. Null when the token is not that form. */
+function parseUrlHashId(raw: string): string | null {
+  const m = /^url\(\s*#([^)\s]+)\s*\)$/i.exec(raw.trim());
+  return m?.[1] ?? null;
+}
+
+/** Material map / texture source must be url(#existingTexture). */
+export function textureReferenceIssue(
+  content: string,
+  raw: string,
+  attr: string
+): MaterialReferenceIssue | null {
+  const token = raw.trim();
+  if (!token) return null;
+  const id = parseUrlHashId(token);
+  if (!id) {
+    return {
+      code: "texture.unparsed",
+      message: `${attr}='${token}' must be url(#textureId)`,
+      fix: "url(#textureId)",
+    };
+  }
+  const docs = new Set(extractDocumentTextures(content).map((t) => t.id));
+  if (docs.has(id)) return null;
+  return {
+    code: "texture.unknown-url",
+    message: `${attr}=url(#${id}) — texture id not found`,
+    fix: "Create that texture, or point the map at an existing url(#id).",
+  };
+}
+
 /** Host material fallback. Null when the reference resolves. */
 export function materialReferenceIssue(
   content: string,
@@ -1842,6 +2027,147 @@ export function validateDocument(content: string): {
             ? `use href="#${target}" does not match a <g> under defs.`
             : "use is missing href.",
           fix: target ? "href=\"#groupId\" of an existing defs group." : "href=\"#groupId\"",
+        });
+      }
+    }
+
+    if (node.kind === "material") {
+      for (const mapAttr of MATERIAL_MAP_ATTRS) {
+        const raw = attrs[mapAttr]?.trim();
+        if (!raw) continue;
+        const found = textureReferenceIssue(content, raw, mapAttr);
+        if (!found) continue;
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: mapAttr,
+          code: found.code,
+          severity: "error",
+          message: found.message,
+          fix: found.fix,
+        });
+      }
+    }
+
+    if (node.kind === "texture") {
+      const fn = (attrs.fn ?? "").trim().toLowerCase();
+      if (!fn) {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: "fn",
+          code: "texture.fn-missing",
+          severity: "error",
+          message: "texture requires fn.",
+          fix: "fn=\"noise\" (or checker, stripes, gradient, dots, normal-from-height, constant, image)",
+        });
+      } else if (!TEXTURE_FNS.has(fn)) {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: "fn",
+          code: "texture.fn-unknown",
+          severity: "error",
+          message: `unknown texture fn '${attrs.fn}'.`,
+          fix: "fn=\"noise\" | checker | stripes | gradient | dots | normal-from-height | constant | image",
+        });
+      }
+      const href = attrs.href?.trim();
+      if (fn === "image") {
+        if (!href) {
+          pushIssue(issues, {
+            handle: node.handle,
+            id: node.id,
+            kind: node.kind,
+            attribute: "href",
+            code: "texture.image-missing-href",
+            severity: "error",
+            message: "fn=image requires href.",
+            fix: "href=\"assets/map.png\"",
+          });
+        } else if (/^data:/i.test(href)) {
+          pushIssue(issues, {
+            handle: node.handle,
+            id: node.id,
+            kind: node.kind,
+            attribute: "href",
+            code: "texture.image-data-uri",
+            severity: "error",
+            message: "fn=image data: URI is forbidden.",
+            fix: "Use a package- or document-relative path.",
+          });
+        }
+      } else if (href) {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: "href",
+          code: "texture.href-ignored",
+          severity: "info",
+          message: "href is ignored unless fn=image.",
+          fix: "Remove href, or set fn=\"image\".",
+        });
+      }
+      if (fn === "normal-from-height") {
+        const source = attrs.source?.trim();
+        if (source) {
+          const found = textureReferenceIssue(content, source, "source");
+          if (found) {
+            pushIssue(issues, {
+              handle: node.handle,
+              id: node.id,
+              kind: node.kind,
+              attribute: "source",
+              code: found.code,
+              severity: "error",
+              message: found.message,
+              fix: found.fix,
+            });
+          } else {
+            const srcId = parseUrlHashId(source);
+            if (srcId && srcId === node.id) {
+              pushIssue(issues, {
+                handle: node.handle,
+                id: node.id,
+                kind: node.kind,
+                attribute: "source",
+                code: "texture.source-self",
+                severity: "error",
+                message: "source cannot reference the same texture.",
+                fix: "url(#otherHeightTexture)",
+              });
+            }
+          }
+        }
+      }
+      const wrap = attrs.wrap?.trim();
+      if (wrap && !["repeat", "clamp", "mirror"].includes(wrap)) {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: "wrap",
+          code: "texture.wrap-unknown",
+          severity: "error",
+          message: `unknown wrap '${wrap}'.`,
+          fix: "wrap=\"repeat\" | clamp | mirror",
+        });
+      }
+      const colorSpace = attrs.colorSpace?.trim().toLowerCase();
+      if (colorSpace && colorSpace !== "srgb" && colorSpace !== "linear") {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: "colorSpace",
+          code: "texture.colorspace-unknown",
+          severity: "error",
+          message: `unknown colorSpace '${attrs.colorSpace}'.`,
+          fix: "colorSpace=\"srgb\" | linear",
         });
       }
     }

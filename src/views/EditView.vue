@@ -79,6 +79,7 @@ import {
   insertChildIntoGroup,
   insertEmptyGroup,
   insertEmptyMaterial,
+  insertEmptyTexture,
   insertEmptyModel,
   insertRootAnimate,
   insertUseIntoModel,
@@ -100,6 +101,7 @@ import {
   setRootRuleProps,
 } from "@/utils/styleClasses";
 import { rewriteMaterialIdRefs } from "@/utils/documentMaterials";
+import { rewriteTextureIdRefs } from "@/utils/documentTextures";
 import { formatXml, type FormatXmlMode } from "@/utils/formatXml";
 import {
   applyAttrsAtPath,
@@ -406,11 +408,7 @@ const inspectorPanel = ref<{
     transform: string,
     attrs?: Record<string, string>
   ) => void;
-  applyPointPick: (pointId: string) => void;
-  clearPointPick: () => void;
 } | null>(null);
-/** When set, next viewport pick of an `<s3dx:point>` writes `ref(#id)`. */
-const pointPickTarget = ref<{ path: string; attr: string } | null>(null);
 const sourcePanel = ref<{
   revealPath: (
     path: string | null | undefined,
@@ -842,7 +840,15 @@ onMounted(async () => {
             ? { modelId: sel.modelId }
             : sel.kind === "material"
               ? { materialId: sel.materialId }
-              : { name: sel.name, groupId: sel.groupId, scope: sel.scope }),
+              : sel.kind === "texture"
+                ? { textureId: sel.textureId, fn: sel.fn }
+                : sel.kind === "style"
+                  ? {
+                      name: sel.name,
+                      groupId: sel.groupId,
+                      scope: sel.scope,
+                    }
+                  : {}),
       });
     },
     selectPath: async (path) => {
@@ -1630,6 +1636,16 @@ async function onAddMaterial(): Promise<void> {
   MessagePlugin.success(`${t("app.addedMaterial")} ${id}`);
 }
 
+async function onAddTexture(): Promise<void> {
+  if (!file.value) return;
+  const { content, id } = insertEmptyTexture(draftContent.value);
+  draftContent.value = content;
+  await store.updateContent(file.value.id, content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit("textures");
+  MessagePlugin.success(`${t("app.addedTexture")} ${id}`);
+}
+
 async function onIntroduceStandards(entries: RegistryEntry[]): Promise<void> {
   if (!file.value || !entries.length) return;
   let content = draftContent.value;
@@ -2164,29 +2180,7 @@ function onDrillCrumbs(crumbs: DrillCrumb[]): void {
     .map((c, i) => ({ path: c.nodePath, n: i + 1 }));
 }
 
-function onArmPointPick(payload: { path: string; attr: string } | null): void {
-  pointPickTarget.value = payload;
-  if (payload) {
-    MessagePlugin.info(t("app.pickPointArmed"));
-  }
-}
-
 function onViewportPick(path: string | null): void {
-  if (pointPickTarget.value) {
-    if (!path) {
-      inspectorPanel.value?.clearPointPick();
-      pointPickTarget.value = null;
-      return;
-    }
-    const info = nodeKindAtPath(draftContent.value, path);
-    if (info?.kind === "point" && info.id) {
-      inspectorPanel.value?.applyPointPick(info.id);
-      pointPickTarget.value = null;
-      return;
-    }
-    MessagePlugin.warning(t("app.pickPointArmed"));
-    return;
-  }
   if (!path) {
     // Viewport already cleared the entity pick and kept the drill level.
     selected.value = null;
@@ -2356,6 +2350,33 @@ async function onNodeAttrsChange(payload: {
     await store.updateContent(file.value.id, next, true);
     if (newPath !== payload.path) {
       treePanel.value?.syncAfterEdit("materials");
+      await nextTick();
+      treePanel.value?.selectPath(newPath);
+    } else {
+      await nextTick();
+      revealSelectedInSource();
+    }
+    return;
+  }
+
+  if (sel?.kind === "texture" && payload.path.startsWith("texture:")) {
+    const oldId = payload.path.slice("texture:".length);
+    const newId = (payload.updates.id ?? oldId).trim() || oldId;
+    if (newId !== oldId) {
+      next = rewriteTextureIdRefs(next, oldId, newId);
+    }
+    next = normalizeXmlNewlines(next);
+    const newPath = `texture:${newId}`;
+    selected.value = {
+      kind: "texture",
+      path: newPath,
+      textureId: newId,
+      fn: payload.updates.fn ?? sel.fn,
+    };
+    draftContent.value = next;
+    await store.updateContent(file.value.id, next, true);
+    if (newPath !== payload.path) {
+      treePanel.value?.syncAfterEdit("textures");
       await nextTick();
       treePanel.value?.selectPath(newPath);
     } else {
@@ -2601,6 +2622,7 @@ onBeforeUnmount(() => {
               @add-group="onAddGroup"
               @add-model="onAddModel"
               @add-material="onAddMaterial"
+              @add-texture="onAddTexture"
               @add-root-animate="onAddRootAnimate"
               @add-style-category="onAddStyleCategory"
               @add-use="onAddUse"
@@ -2777,6 +2799,8 @@ onBeforeUnmount(() => {
                 ref="inspectorPanel"
                 :selected="selected"
                 :content="draftContent"
+                :document-base-url="file.documentBaseUrl"
+                :document-asset-urls="documentAssetUrls"
                 :resolve-attr="resolveMetadataAttr"
                 :param-epoch="paramEpoch"
                 @style-params-change="onStyleParamsChange"
@@ -2784,7 +2808,6 @@ onBeforeUnmount(() => {
                 @node-attrs-change="onNodeAttrsChange"
                 @edit-section="onEditSection"
                 @pick-gltf-href="onPickGltfHref"
-                @arm-point-pick="onArmPointPick"
                 @add-vendor-child="onAddVendorChild"
                 @delete-metadata-entry="onDeleteMetadataEntry"
               />

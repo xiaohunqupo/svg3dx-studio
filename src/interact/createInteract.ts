@@ -40,6 +40,10 @@ import {
   SectionProxy,
 } from "./sectionProxy";
 import { attachPointBillboard } from "./pointMarker";
+import { attachLocatorAxes } from "./locatorMarker";
+
+/** Latest document text for scene build hooks (locator overlays). */
+let interactBuildDocument = "";
 
 // Match viewer: Z-up before any studio Object3D / raycast helpers.
 applyWorldUp();
@@ -94,6 +98,11 @@ function studioSceneBuildHooks(viewport: {
           getCamera: () => viewport.camera,
           getViewHeight: () => viewport.renderer.domElement.clientHeight || 1,
         });
+      }
+      if (inst.type === "group" && inst.id && interactBuildDocument) {
+        const attrs =
+          readAttrsAtPath(interactBuildDocument, `defs:${inst.id}`) ?? {};
+        if (attrs.role === "locator") attachLocatorAxes(obj);
       }
     },
     afterGltfHydrated: (
@@ -581,25 +590,25 @@ export class InteractViewport {
     };
     this.onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        const target = event.target as HTMLElement | null;
+        if (
+          target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable)
+        ) {
+          return;
+        }
+        const dialog = document.querySelector<HTMLElement>(".t-dialog");
+        if (dialog && dialog.getClientRects().length > 0) return;
+        if (this.transform.dragging) return;
         const hasDrill =
           !!this.scopePath ||
           !!this.selection ||
           !!this.highlightPath ||
           this.locationChain.length > 0;
         if (hasDrill) {
-          const target = event.target as HTMLElement | null;
-          if (
-            target &&
-            (target.tagName === "INPUT" ||
-              target.tagName === "TEXTAREA" ||
-              target.tagName === "SELECT" ||
-              target.isContentEditable)
-          ) {
-            return;
-          }
-          const dialog = document.querySelector<HTMLElement>(".t-dialog");
-          if (dialog && dialog.getClientRects().length > 0) return;
-          if (this.transform.dragging) return;
           event.preventDefault();
           // Esc always leaves every drill level and clears the pick.
           this.exitDrill({ select: null });
@@ -641,6 +650,7 @@ export class InteractViewport {
   setDocument(content: string): void {
     if (content === this.document) return;
     this.document = content;
+    interactBuildDocument = content;
     this.chainCache.clear();
   }
 

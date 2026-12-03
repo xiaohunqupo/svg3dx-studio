@@ -23,9 +23,8 @@ export const MATERIAL_LABELS = {
 
 export type MaterialKey = keyof typeof MATERIAL_LABELS;
 
-/** Element / type official names (§3.2). */
+/** Element / type official names (§3.2 / §8). */
 export const ELEMENT_LABELS = {
-  point: { zh: "定位点", en: "Point" },
   line: { zh: "直线", en: "Line" },
   arc: { zh: "圆弧", en: "Arc" },
   path: { zh: "路径", en: "Path" },
@@ -56,6 +55,8 @@ export const ELEMENT_LABELS = {
   model: { zh: "模型", en: "Model" },
   material: { zh: "材质", en: "Material" },
   materials: { zh: "材质集", en: "Materials" },
+  texture: { zh: "贴图", en: "Texture" },
+  textures: { zh: "贴图集", en: "Textures" },
   animate: { zh: "动画", en: "Animate" },
   animateTransform: { zh: "变换动画", en: "Animate transform" },
   group: { zh: "组", en: "Group" },
@@ -85,6 +86,42 @@ export const ATTR_LABELS = {
   color: { zh: "颜色", en: "color" },
   metalness: { zh: "金属度", en: "metalness" },
   roughness: { zh: "粗糙度", en: "roughness" },
+  emissive: { zh: "自发光", en: "emissive" },
+  emissiveIntensity: { zh: "自发光强度", en: "emissiveIntensity" },
+  ior: { zh: "折射率", en: "ior" },
+  transmission: { zh: "透射", en: "transmission" },
+  thickness: { zh: "厚度", en: "thickness" },
+  clearcoat: { zh: "清漆", en: "clearcoat" },
+  clearcoatRoughness: { zh: "清漆粗糙度", en: "clearcoatRoughness" },
+  occlusion: { zh: "遮蔽", en: "occlusion" },
+  normalScale: { zh: "法线强度", en: "normalScale" },
+  colorMap: { zh: "颜色贴图", en: "colorMap" },
+  metalnessMap: { zh: "金属度贴图", en: "metalnessMap" },
+  roughnessMap: { zh: "粗糙度贴图", en: "roughnessMap" },
+  emissiveMap: { zh: "自发光贴图", en: "emissiveMap" },
+  normalMap: { zh: "法线贴图", en: "normalMap" },
+  occlusionMap: { zh: "遮蔽贴图", en: "occlusionMap" },
+  ormMap: { zh: "ORM贴图", en: "ormMap" },
+
+  // texture §8.6
+  fn: { zh: "函数", en: "fn" },
+  resolution: { zh: "分辨率", en: "resolution" },
+  wrap: { zh: "环绕", en: "wrap" },
+  offset: { zh: "偏移", en: "offset" },
+  rotation: { zh: "旋转", en: "rotation" },
+  colorSpace: { zh: "颜色空间", en: "colorSpace" },
+  octaves: { zh: "倍频", en: "octaves" },
+  persistence: { zh: "持续度", en: "persistence" },
+  lacunarity: { zh: "间隙度", en: "lacunarity" },
+  seed: { zh: "种子", en: "seed" },
+  contrast: { zh: "对比度", en: "contrast" },
+  colorA: { zh: "颜色A", en: "colorA" },
+  colorB: { zh: "颜色B", en: "colorB" },
+  axis: { zh: "轴向", en: "axis" },
+  duty: { zh: "占空比", en: "duty" },
+  ease: { zh: "缓动", en: "ease" },
+  source: { zh: "高度源", en: "source" },
+  strength: { zh: "强度", en: "strength" },
 
   // transform
   "s3dx:transform": { zh: "变换", en: "transform" },
@@ -103,29 +140,20 @@ export const ATTR_LABELS = {
   length: { zh: "长度", en: "length" },
   width: { zh: "宽度", en: "width" },
   height: { zh: "高度", en: "height" },
-  lengthVec: { zh: "长度方向", en: "lengthVec" },
-  widthVec: { zh: "宽度方向", en: "widthVec" },
   diameter: { zh: "直径", en: "diameter" },
-  bottomCenterPt: { zh: "底面圆心", en: "bottomCenterPt" },
-  topCenterPt: { zh: "顶面圆心", en: "topCenterPt" },
   radius: { zh: "半径", en: "radius" },
-  center: { zh: "中心", en: "center" },
   bottomDiameter: { zh: "底面直径", en: "bottomDiameter" },
   topDiameter: { zh: "顶面直径", en: "topDiameter" },
   diameter1: { zh: "主直径", en: "diameter1" },
   diameter2: { zh: "圆管直径", en: "diameter2" },
   angle: { zh: "角度", en: "angle" },
-  torusCenterPt: { zh: "环心", en: "torusCenterPt" },
-  normal: { zh: "法向", en: "normal" },
   topLength: { zh: "顶边长度", en: "topLength" },
   topWidth: { zh: "顶边宽度", en: "topWidth" },
   points: { zh: "点列", en: "points" },
-  at: { zh: "位置", en: "at" },
-  from: { zh: "起始", en: "from" },
-  to: { zh: "终止", en: "to" },
-  xDir: { zh: "X 方向", en: "xDir" },
+  from: { zh: "起点", en: "from" },
+  to: { zh: "终点", en: "to" },
   startAngle: { zh: "起始角", en: "startAngle" },
-  origin: { zh: "原点", en: "origin" },
+  role: { zh: "角色", en: "role" },
   dir: { zh: "方向", en: "dir" },
   solid: { zh: "实体", en: "solid" },
   blend: { zh: "混合", en: "blend" },
@@ -211,3 +239,58 @@ export const ANIM_FILL_VALUE_LABELS = {
 } as const satisfies Record<string, LocalePair>;
 
 export type AnimFillValueKey = keyof typeof ANIM_FILL_VALUE_LABELS;
+
+/** Texture `fn` values (§8.6). */
+export const TEXTURE_FN_VALUE_LABELS = {
+  noise: { zh: "噪声", en: "Noise" },
+  checker: { zh: "棋盘", en: "Checker" },
+  stripes: { zh: "条纹", en: "Stripes" },
+  gradient: { zh: "渐变", en: "Gradient" },
+  dots: { zh: "圆点", en: "Dots" },
+  "normal-from-height": { zh: "高度转法线", en: "Normal from height" },
+  constant: { zh: "常量", en: "Constant" },
+  image: { zh: "外部图像", en: "Image" },
+} as const satisfies Record<string, LocalePair>;
+
+export type TextureFnValueKey = keyof typeof TEXTURE_FN_VALUE_LABELS;
+
+/** Texture `wrap` values (§8.6). */
+export const TEXTURE_WRAP_VALUE_LABELS = {
+  repeat: { zh: "重复", en: "Repeat" },
+  clamp: { zh: "钳制", en: "Clamp" },
+  mirror: { zh: "镜像", en: "Mirror" },
+} as const satisfies Record<string, LocalePair>;
+
+export type TextureWrapValueKey = keyof typeof TEXTURE_WRAP_VALUE_LABELS;
+
+/** Texture `colorSpace` values (§8.6). */
+export const TEXTURE_COLOR_SPACE_VALUE_LABELS = {
+  srgb: { zh: "sRGB", en: "sRGB" },
+  linear: { zh: "线性", en: "Linear" },
+} as const satisfies Record<string, LocalePair>;
+
+export type TextureColorSpaceValueKey =
+  keyof typeof TEXTURE_COLOR_SPACE_VALUE_LABELS;
+
+/** Texture `axis` values (§8.6). */
+export const TEXTURE_AXIS_VALUE_LABELS = {
+  u: { zh: "U", en: "U" },
+  v: { zh: "V", en: "V" },
+} as const satisfies Record<string, LocalePair>;
+
+export type TextureAxisValueKey = keyof typeof TEXTURE_AXIS_VALUE_LABELS;
+
+/** Texture `ease` values (§8.6 gradient). */
+export const TEXTURE_EASE_VALUE_LABELS = {
+  linear: { zh: "线性", en: "Linear" },
+  smooth: { zh: "平滑", en: "Smooth" },
+} as const satisfies Record<string, LocalePair>;
+
+export type TextureEaseValueKey = keyof typeof TEXTURE_EASE_VALUE_LABELS;
+
+/** Group `role` values (§4.1). */
+export const ROLE_VALUE_LABELS = {
+  locator: { zh: "位姿插座", en: "Locator" },
+} as const satisfies Record<string, LocalePair>;
+
+export type RoleValueKey = keyof typeof ROLE_VALUE_LABELS;

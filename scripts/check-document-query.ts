@@ -8,6 +8,7 @@ import {
   canonicalMaterialAttribute,
   findNodeById,
   getNodeSchema,
+  isKnownDocumentElement,
   listDocumentNodes,
   materialView,
   parseXyzList,
@@ -23,12 +24,16 @@ const DOC = `<?xml version="1.0"?>
   <style>
     .skin { --material: url(#paint); }
   </style>
+  <s3dx:textures>
+    <s3dx:texture id="rust" fn="noise" scale="4" seed="1"/>
+  </s3dx:textures>
   <s3dx:materials>
-    <s3dx:material id="paint" color="1 0 0 1" metalness="0" roughness="0.4"/>
+    <s3dx:material id="paint" color="1 0 0 1" metalness="0" roughness="0.4"
+                   roughnessMap="url(#rust)" transmission="0.2"/>
   </s3dx:materials>
   <defs>
     <g id="head">
-      <s3dx:sphere id="nose" radius="10" center="0 0 0"/>
+      <s3dx:sphere id="nose" radius="10"/>
       <s3dx:box id="brow" material="paint" length="1" width="1" height="1"/>
       <s3dx:box id="cheek" class="skin" material="steel" length="1" width="1" height="1"/>
     </g>
@@ -97,16 +102,18 @@ assert.equal(prism.ok, true);
 if (prism.ok) {
   const points = prism.schema.params.find((p) => p.name === "points");
   const height = prism.schema.params.find((p) => p.name === "height");
-  const normal = prism.schema.params.find((p) => p.name === "normal");
   assert.ok(points?.insertDefault);
   assert.equal("default" in (height ?? {}), false);
   assert.equal(height?.insertDefault, "100");
   assert.equal(points?.type, "xyz-list");
   assert.equal(points?.required, true);
   assert.equal(points?.minCount, 3);
-  assert.match(points?.onInvalid ?? "", /[Rr]evers/);
+  assert.match(points?.onInvalid ?? "", /3 XYZ/);
   assert.equal(height?.whenOmitted, "1");
-  assert.match(normal?.whenOmitted ?? "", /p1-p0/);
+  assert.equal(
+    prism.schema.params.some((p) => p.name === "normal"),
+    false
+  );
   assert.match(prism.schema.coords, /Z-up/);
   assert.ok(prism.schema.params.some((p) => p.name === "s3dx:transform"));
 }
@@ -354,5 +361,64 @@ const stamped = ensureSnippetId(
 );
 assert.equal(stamped.id, "box-1");
 assert.match(stamped.snippet, /id="box-1"/);
+
+const docReport = validateDocument(DOC);
+assert.equal(
+  docReport.issues.filter((i) => i.code === "attr.unknown").length,
+  0,
+  JSON.stringify(
+    docReport.issues.filter((i) => i.code === "attr.unknown"),
+    null,
+    2
+  )
+);
+assert.ok(
+  docReport.issues.some((i) => i.code === "material.bare-document-id"),
+  "DOC keeps a deliberate bare material id on brow"
+);
+assert.ok(listDocumentNodes(DOC, { scope: "materials" }).nodes.some((n) => n.kind === "texture"));
+assert.ok(listDocumentNodes(DOC, { scope: "materials" }).nodes.some((n) => n.kind === "material"));
+const paintSchema = getNodeSchema("material");
+assert.ok(paintSchema.ok);
+if (paintSchema.ok) {
+  assert.ok(paintSchema.schema.params.some((p) => p.name === "roughnessMap"));
+  assert.ok(paintSchema.schema.params.some((p) => p.name === "transmission"));
+}
+const texSchema = getNodeSchema("texture");
+assert.ok(texSchema.ok);
+if (texSchema.ok) {
+  assert.ok(texSchema.schema.params.some((p) => p.name === "fn"));
+  assert.ok(texSchema.schema.params.some((p) => p.name === "color"));
+}
+
+const MAPS_BAD = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
+  <s3dx:textures>
+    <s3dx:texture id="bad-img" fn="image" href="data:image/png;base64,xx"/>
+    <s3dx:texture id="bump" fn="normal-from-height" source="url(#missing)"/>
+  </s3dx:textures>
+  <s3dx:materials>
+    <s3dx:material id="m" colorMap="bare" ormMap="url(#nope)"/>
+  </s3dx:materials>
+  <defs><g id="g"><s3dx:box length="1" width="1" height="1" material="url(#m)"/></g></defs>
+  <s3dx:model id="main" mode="solid" active="true"><s3dx:use href="#g"/></s3dx:model>
+</svg>`;
+const mapsBad = validateDocument(MAPS_BAD);
+assert.ok(mapsBad.issues.some((i) => i.code === "texture.image-data-uri"));
+assert.ok(mapsBad.issues.some((i) => i.code === "texture.unknown-url" && i.attribute === "source"));
+assert.ok(mapsBad.issues.some((i) => i.code === "texture.unparsed" && i.attribute === "colorMap"));
+assert.ok(mapsBad.issues.some((i) => i.code === "texture.unknown-url" && i.attribute === "ormMap"));
+assert.equal(mapsBad.documentValid, false);
+
+for (const name of [
+  "materials",
+  "material",
+  "textures",
+  "texture",
+  "animateTransform",
+  "animatetransform",
+]) {
+  assert.equal(isKnownDocumentElement(name), true, `known element: ${name}`);
+}
 
 console.log("document query checks passed");

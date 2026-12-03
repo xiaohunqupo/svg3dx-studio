@@ -279,7 +279,7 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "add_child",
     description:
-      "Add a child into a definition group and return its handle. Pass attrs so the node is created with those parameters (one undo). kind: group|box|cylinder|sphere|cone|torus|wedge|pyramid|prism|sector-cylinder|point|line|arc|path|extrude|revolve|loft|sweep|pipe|gltf|bool-*|if|if-not|loop-*|animate|animateTransform. Call get_node_schema(kind) for parameters. gltf requires href.",
+      "Add a child into a definition group and return its handle. Pass attrs so the node is created with those parameters (one undo). kind: group|locator|box|cylinder|sphere|cone|torus|wedge|pyramid|prism|sector-cylinder|line|arc|path|extrude|revolve|loft|sweep|pipe|gltf|bool-*|if|if-not|loop-*|animate|animateTransform. Call get_node_schema(kind) for parameters. gltf requires href.",
     parameters: z.object({
       parentGroupId: z
         .string()

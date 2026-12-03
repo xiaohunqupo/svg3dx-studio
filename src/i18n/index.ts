@@ -15,6 +15,12 @@ import {
   FORM_VALUE_LABELS,
   MATERIAL_LABELS,
   ORIENT_VALUE_LABELS,
+  ROLE_VALUE_LABELS,
+  TEXTURE_AXIS_VALUE_LABELS,
+  TEXTURE_COLOR_SPACE_VALUE_LABELS,
+  TEXTURE_EASE_VALUE_LABELS,
+  TEXTURE_FN_VALUE_LABELS,
+  TEXTURE_WRAP_VALUE_LABELS,
   type AnimFillValueKey,
   type AttrKey,
   type BlendValueKey,
@@ -23,6 +29,12 @@ import {
   type FormValueKey,
   type MaterialKey,
   type OrientValueKey,
+  type RoleValueKey,
+  type TextureAxisValueKey,
+  type TextureColorSpaceValueKey,
+  type TextureEaseValueKey,
+  type TextureFnValueKey,
+  type TextureWrapValueKey,
 } from "./vocab";
 
 const STORAGE_KEY = "svg3dx-studio-locale";
@@ -135,7 +147,7 @@ export function materialLabel(id: string): string {
   return hit ? hit[locale.value] : id;
 }
 
-/** Enum attr value display name (`orient` / `outerCorner` / `form` / `blend`, …). */
+/** Enum attr value display name (`orient` / `outerCorner` / `form` / `blend` / texture, …). */
 export function attrValueLabel(attr: string, value: string): string {
   const v = value.trim();
   if (!v) return v;
@@ -158,6 +170,30 @@ export function attrValueLabel(attr: string, value: string): string {
   if (attr === "fill") {
     const hit = ANIM_FILL_VALUE_LABELS[v as AnimFillValueKey];
     if (hit) return hit[locale.value];
+  }
+  if (attr === "fn") {
+    const hit = TEXTURE_FN_VALUE_LABELS[v as TextureFnValueKey];
+    return hit ? hit[locale.value] : v;
+  }
+  if (attr === "wrap") {
+    const hit = TEXTURE_WRAP_VALUE_LABELS[v as TextureWrapValueKey];
+    return hit ? hit[locale.value] : v;
+  }
+  if (attr === "colorSpace") {
+    const hit = TEXTURE_COLOR_SPACE_VALUE_LABELS[v as TextureColorSpaceValueKey];
+    return hit ? hit[locale.value] : v;
+  }
+  if (attr === "axis") {
+    const hit = TEXTURE_AXIS_VALUE_LABELS[v as TextureAxisValueKey];
+    return hit ? hit[locale.value] : v;
+  }
+  if (attr === "ease") {
+    const hit = TEXTURE_EASE_VALUE_LABELS[v as TextureEaseValueKey];
+    return hit ? hit[locale.value] : v;
+  }
+  if (attr === "role") {
+    const hit = ROLE_VALUE_LABELS[v as RoleValueKey];
+    return hit ? hit[locale.value] : v;
   }
   return v;
 }

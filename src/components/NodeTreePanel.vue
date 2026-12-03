@@ -95,6 +95,7 @@ import PanelSkeleton from "@/components/skeletons/PanelSkeleton.vue";
 import { locale, useI18n } from "@/i18n";
 import type { AddChildKind, GeometryKind } from "@/types/file";
 import { extractDocumentMaterials } from "@/utils/documentMaterials";
+import { extractDocumentTextures } from "@/utils/documentTextures";
 import {
   canMount,
   canMountAnimation,
@@ -118,7 +119,6 @@ import {
   LOGIC_MENU,
   LOOP_MENU,
   MODELING_MENU,
-  POINT_MENU,
   PRIMITIVE_MENU,
   SOLID_MENU,
   type AddChildMenuItem,
@@ -198,6 +198,12 @@ export type TreeSelectPayload =
       roughness?: string;
     }
   | {
+      kind: "texture";
+      path: string;
+      textureId: string;
+      fn?: string;
+    }
+  | {
       kind: "style";
       path: string;
       /** CSS class name(s) on the group, space-joined — or `:root`. */
@@ -238,6 +244,7 @@ const emit = defineEmits<{
   addGroup: [];
   addModel: [];
   addMaterial: [];
+  addTexture: [];
   /** Document-global `<s3dx:animate>` under root `<svg>` (§10.2). */
   addRootAnimate: [];
   addStyleCategory: [];
@@ -279,6 +286,7 @@ type TreeKind =
   | "geometry"
   | "style"
   | "material"
+  | "texture"
   | "resource"
   | "standard";
 
@@ -293,6 +301,8 @@ type TreeItem = {
     modelId?: string;
     modelMode?: string;
     className?: string;
+    /** `<g role="…">` when present (e.g. locator pose socket). */
+    groupRole?: string;
     styleName?: string;
     styleGroupId?: string;
     styleProps?: Record<string, string>;
@@ -302,6 +312,8 @@ type TreeItem = {
     materialColor?: string;
     materialMetalness?: string;
     materialRoughness?: string;
+    textureId?: string;
+    textureFn?: string;
     /** Relative path inside the package / document asset tree. */
     resourcePath?: string;
     /** Folder vs leaf file under Resources. */
@@ -316,6 +328,7 @@ type TreeItem = {
       | "add-child"
       | "add-model"
       | "add-material"
+      | "add-texture"
       | "add-animate"
       | "add-style"
       | "add-standard"
@@ -335,6 +348,7 @@ type TreeItem = {
       | "path-more"
       /** Material row: more menu with delete. */
       | "material-more"
+      | "texture-more"
       /** Style category row: more menu with delete. */
       | "style-more"
       /** Vendor standard row: more menu with remove. */
@@ -392,6 +406,7 @@ const expanded = ref<string[]>([
   "standards",
   "models",
   "defs",
+  "textures",
   "materials",
   "style",
   "animations",
@@ -444,6 +459,8 @@ function collectResourceExpandKeys(item: TreeItem): string[] {
 }
 
 const PRIMITIVE_KIND_SET = new Set<string>(PRIMITIVE_MENU.map((p) => p.kind));
+/** Legacy kinds still renderable in tree when opening older documents. */
+const LEGACY_PRIMITIVE_KINDS = new Set(["point"]);
 /** Bool / if / loop containers — editable in the tree but not eval leaf kinds. */
 const CONTAINER_KIND_SET = new Set<string>([
   ...BOOL_MENU.map((p) => p.kind),
@@ -546,6 +563,7 @@ function childrenFromPathMarkup(
     if (local === "g") {
       const id = attrOf(attrs, "id") ?? `g-${idx}`;
       const classAttr = attrOf(attrs, "class");
+      const groupRole = attrOf(attrs, "role") ?? undefined;
       return [
         {
           value: path,
@@ -558,6 +576,7 @@ function childrenFromPathMarkup(
             className:
               classAttr?.split(/\s+/).filter(Boolean).join(" ") ||
               classById.get(id),
+            groupRole,
             action: "add-child" as const,
           },
         },
@@ -573,7 +592,7 @@ function childrenFromPathMarkup(
         ),
       ];
     }
-    if (PRIMITIVE_KIND_SET.has(local)) {
+    if (PRIMITIVE_KIND_SET.has(local) || LEGACY_PRIMITIVE_KINDS.has(local)) {
       const kind = local as GeometryKind;
       const elemId = attrOf(attrs, "id") ?? undefined;
       const classAttr = attrOf(attrs, "class");
@@ -723,6 +742,7 @@ function ancestorPaths(path: string): string[] {
   if (path.startsWith("standard:")) return ["standards"];
   if (path.startsWith("style:")) return ["style"];
   if (path.startsWith("material:")) return ["materials"];
+  if (path.startsWith("texture:")) return ["textures"];
   if (path.startsWith("anim:")) return ["animations"];
   if (path === "resources" || path.startsWith("resource:")) {
     const parts: string[] = ["resources"];
@@ -798,6 +818,7 @@ function focusAfterEdit(
     "standards",
     "models",
     "defs",
+    "textures",
     "materials",
     "style",
     "animations",
@@ -1061,12 +1082,6 @@ function modelUseTargetOptions(): DropdownOption[] {
 function assemblyChildCategories(parent: string): DropdownOption[] {
   return [
     categoryOption(
-      "app.addPoint",
-      "__add-point",
-      PointIcon,
-      menuAllowedOn(parent, POINT_MENU)
-    ),
-    categoryOption(
       "app.addCurve",
       "__add-curve",
       CurveCategoryIcon,
@@ -1125,6 +1140,11 @@ const groupMoreOptions = computed<DropdownOption[]>(() => {
       content: t("app.addGroup"),
       value: "group",
       prefixIcon: menuPrefixIcon(GroupIcon),
+    },
+    {
+      content: t("app.addLocator"),
+      value: "locator",
+      prefixIcon: menuPrefixIcon(PointIcon),
     },
     ...assemblyChildCategories(parent),
   ];
@@ -1768,6 +1788,7 @@ function buildTree(
 
   // XML is source of truth. Do not fall back to eval materials when XML is
   // empty — that resurrects deleted material nodes in the tree.
+  const docTextures = content ? extractDocumentTextures(content) : [];
   const docMaterials = content
     ? extractDocumentMaterials(content)
     : (result.materials ?? []).map((m) => ({
@@ -1850,6 +1871,22 @@ function buildTree(
       label: tagLabel("defs"),
       meta: { kind: "section", icon: DefsSectionIcon, action: "add-group" },
       children: buildDefsChildren(result, content, classById),
+    },
+    {
+      value: "textures",
+      label: tagLabel("textures"),
+      meta: { kind: "section", icon: ChartBubbleIcon, action: "add-texture" },
+      children: docTextures.map((tex) => ({
+        value: `texture:${tex.id}`,
+        label: tex.id,
+        meta: {
+          kind: "texture" as const,
+          icon: ChartBubbleIcon,
+          textureId: tex.id,
+          textureFn: tex.fn,
+          action: "texture-more" as const,
+        },
+      })),
     },
     {
       value: "materials",
@@ -2003,6 +2040,12 @@ function materialsStructureKey(content: string): string {
     .join("\n");
 }
 
+function texturesStructureKey(content: string): string {
+  return extractDocumentTextures(content)
+    .map((t) => `${t.id}:${t.fn ?? ""}`)
+    .join("\n");
+}
+
 /** Root xmlns vendor bindings — drives the 标准集 tree with undo/redo. */
 function standardsStructureKey(content: string): string {
   return listDocumentVendorStandards(content, knownStandardEntries.value)
@@ -2024,6 +2067,11 @@ function resultStructureKey(r: EvaluationResult): string {
       .join("|"),
     r.instructions.map(walk).join("|"),
     (r.materials ?? []).map((m) => m.id).join(","),
+    (
+      (r as unknown as { textures?: { id: string }[] }).textures ?? []
+    )
+      .map((t) => t.id)
+      .join(","),
   ].join("||");
 }
 
@@ -2042,6 +2090,7 @@ watch(
         "standards",
         "models",
         "defs",
+        "textures",
         "materials",
         "style",
         "animations",
@@ -2069,6 +2118,7 @@ watch(
       defsStructureKey(prev) === defsStructureKey(content) &&
       rootAnimsStructureKey(prev) === rootAnimsStructureKey(content) &&
       materialsStructureKey(prev) === materialsStructureKey(content) &&
+      texturesStructureKey(prev) === texturesStructureKey(content) &&
       standardsStructureKey(prev) === standardsStructureKey(content)
     ) {
       return;
@@ -2129,6 +2179,7 @@ function onActive(values: Array<string | number>): void {
     path === "models" ||
     path === "defs" ||
     path === "materials" ||
+    path === "textures" ||
     path === "style" ||
     path === "resources" ||
     path.startsWith("resource:") ||
@@ -2156,6 +2207,13 @@ function onActive(values: Array<string | number>): void {
       color: meta.materialColor,
       metalness: meta.materialMetalness,
       roughness: meta.materialRoughness,
+    });
+  } else if (meta.kind === "texture" && meta.textureId) {
+    emit("select", {
+      kind: "texture",
+      path,
+      textureId: meta.textureId,
+      fn: meta.textureFn,
     });
   } else if (meta.kind === "style" && meta.styleName !== undefined) {
     const scope = meta.styleScope ?? "class";
@@ -2189,6 +2247,7 @@ function labelHint(item: TreeItem | undefined): string {
     return "";
   }
   if (meta.animHint) return meta.animHint;
+  if (meta.groupRole === "locator") return t("app.roleLocator");
   if (meta.className) return meta.className;
   if (meta.kind === "model" && meta.modelMode) {
     return KNOWN_MODES.has(meta.modelMode)
@@ -2224,6 +2283,12 @@ function onAddMaterial(ev: Event): void {
   ev.preventDefault();
   ev.stopPropagation();
   emit("addMaterial");
+}
+
+function onAddTexture(ev: Event): void {
+  ev.preventDefault();
+  ev.stopPropagation();
+  emit("addTexture");
 }
 
 function onAddRootAnimate(ev: Event): void {
@@ -2462,7 +2527,7 @@ function onStyleMoreClick(
 }
 
 function isAddChildKind(v: unknown): v is AddChildKind {
-  if (v === "group") return true;
+  if (v === "group" || v === "locator") return true;
   return ADD_CHILD_MENU.some((p) => p.kind === v);
 }
 
@@ -2474,7 +2539,6 @@ function groupIdOf(item: TreeItem): string | undefined {
 }
 
 const MENU_CATEGORY_VALUES = new Set([
-  "__add-point",
   "__add-curve",
   "__add-solid",
   "__add-modeling",
@@ -2693,6 +2757,22 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
           :title="t('app.addModel')"
           :aria-label="t('app.addModel')"
           @click="onAddModel"
+          @mousedown.stop
+        >
+          <template #icon><AddIcon /></template>
+        </t-button>
+        <t-button
+          v-else-if="
+            (node.data as TreeItem | undefined)?.meta?.action === 'add-texture'
+          "
+          class="tree-action"
+          theme="default"
+          shape="square"
+          variant="text"
+          size="small"
+          :title="t('app.addTexture')"
+          :aria-label="t('app.addTexture')"
+          @click="onAddTexture"
           @mousedown.stop
         >
           <template #icon><AddIcon /></template>

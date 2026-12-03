@@ -6,34 +6,33 @@ import type {
 } from "@/types/file";
 import { extractRootProps } from "@/utils/styleClasses";
 
-/** New documents default to draft 0.2 (point + ref). Opening 0.1 files stays supported. */
+/** New documents default to draft 0.2 (frame-first). Opening 0.1 files stays supported. */
 const NS = "urn:s3dx:draft:0.2";
 
 export type AddChildMenuItem = {
-  kind: Exclude<AddChildKind, "group">;
+  kind: Exclude<AddChildKind, "group" | "locator">;
   labelZh: string;
   labelEn: string;
 };
 
 const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
-  box: `<s3dx:box length="100" width="100" height="100" lengthVec="1 0 0" widthVec="0 1 0"/>`,
-  cylinder: `<s3dx:cylinder diameter="100" bottomCenterPt="0 0 0" topCenterPt="0 0 100"/>`,
-  sphere: `<s3dx:sphere radius="50" center="0 0 0"/>`,
-  cone: `<s3dx:cone bottomDiameter="100" topDiameter="40" bottomCenterPt="0 0 0" topCenterPt="0 0 100"/>`,
-  torus: `<s3dx:torus diameter1="100" diameter2="25" angle="360" torusCenterPt="0 0 0" normal="0 0 1"/>`,
-  wedge: `<s3dx:wedge length="100" width="100" height="100" lengthVec="1 0 0" widthVec="0 1 0"/>`,
-  pyramid: `<s3dx:pyramid length="100" width="100" height="100" lengthVec="1 0 0" widthVec="0 1 0"/>`,
+  box: `<s3dx:box length="100" width="100" height="100"/>`,
+  cylinder: `<s3dx:cylinder diameter="100" height="100"/>`,
+  sphere: `<s3dx:sphere radius="50"/>`,
+  cone: `<s3dx:cone bottomDiameter="100" topDiameter="40" height="100"/>`,
+  torus: `<s3dx:torus diameter1="100" diameter2="25" angle="360"/>`,
+  wedge: `<s3dx:wedge length="100" width="100" height="100"/>`,
+  pyramid: `<s3dx:pyramid length="100" width="100" height="100"/>`,
   prism: `<s3dx:prism points="0 0 0  100 0 0  100 100 0  0 100 0" height="100"/>`,
-  "sector-cylinder": `<s3dx:sector-cylinder diameter="100" bottomCenterPt="0 0 0" topCenterPt="0 0 100" angle="90"/>`,
-  point: `<s3dx:point id="point-1" at="0 0 0"/>`,
+  "sector-cylinder": `<s3dx:sector-cylinder diameter="100" height="100" angle="90"/>`,
   line: `<s3dx:line from="0 0 0" to="100 0 0"/>`,
-  arc: `<s3dx:arc form="angles" center="0 0 0" normal="0 0 1" radius="100" xDir="1 0 0" startAngle="0" angle="90"/>`,
+  arc: `<s3dx:arc form="angles" radius="100" startAngle="0" angle="90"/>`,
   path: `<s3dx:path form="segments">
         <s3dx:line from="0 0 0" to="100 0 0"/>
-        <s3dx:arc form="ends" center="100 0 50" normal="0 -1 0" radius="50" from="100 0 0" to="150 0 50"/>
+        <s3dx:arc form="ends" radius="50" from="100 0 0" to="150 0 50"/>
         <s3dx:line from="150 0 50" to="150 0 100"/>
       </s3dx:path>`,
-  extrude: `<s3dx:extrude origin="0 0 0" normal="0 0 1" length="100">
+  extrude: `<s3dx:extrude length="100">
         <s3dx:section>
           <path d="M 0 0 L 100 0 L 100 100 L 0 100 Z"/>
         </s3dx:section>
@@ -44,10 +43,10 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
         </s3dx:section>
       </s3dx:revolve>`,
   loft: `<s3dx:loft solid="true" blend="linear">
-        <s3dx:section origin="0 0 0" normal="0 0 1">
+        <s3dx:section>
           <path d="M -50 -50 L 50 -50 L 50 50 L -50 50 Z"/>
         </s3dx:section>
-        <s3dx:section origin="0 0 100" normal="0 0 1">
+        <s3dx:section s3dx:transform="translate(0 0 100)">
           <circle cx="0" cy="0" r="40"/>
         </s3dx:section>
       </s3dx:loft>`,
@@ -62,6 +61,9 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
       </s3dx:pipe>`,
   gltf: `<s3dx:gltf href="assets/model.glb"/>`,
 };
+
+/** Empty pose socket (draft 0.2 role=locator). */
+export const LOCATOR_SNIPPET = `<g role="locator" s3dx:transform="translate(0 0 0)"/>`;
 
 const CONTAINER_SNIPPETS: Record<ContainerKind, string> = {
   "bool-union": `<s3dx:bool-union>
@@ -86,11 +88,12 @@ const ANIMATION_SNIPPETS: Record<AnimationKind, string> = {
   animateTransform: `<s3dx:animateTransform attributeName="transform" type="rotate" from="0 0 0" to="0 0 90" dur="2s" repeat="0"/>`,
 };
 
-const DEFAULT_SNIPPETS: Record<Exclude<AddChildKind, "group">, string> = {
-  ...GEOMETRY_SNIPPETS,
-  ...CONTAINER_SNIPPETS,
-  ...ANIMATION_SNIPPETS,
-};
+const DEFAULT_SNIPPETS: Record<Exclude<AddChildKind, "group" | "locator">, string> =
+  {
+    ...GEOMETRY_SNIPPETS,
+    ...CONTAINER_SNIPPETS,
+    ...ANIMATION_SNIPPETS,
+  };
 
 /** Exactly one section under revolve (XY→XOZ default orientation). */
 export const REVOLVE_SECTION_SNIPPET = `<s3dx:section s3dx:transform="matrix(1 0 0 0 0 1 0 -1 0 0 0 0)">
@@ -147,7 +150,8 @@ export function snippetForPathInsert(
     return SWEEP_PATH_SNIPPET;
   }
   if (kind in SECTION_SHAPE_SNIPPETS) return SECTION_SHAPE_SNIPPETS[kind]!;
-  const fromDefault = DEFAULT_SNIPPETS[kind as Exclude<AddChildKind, "group">];
+  const fromDefault =
+    DEFAULT_SNIPPETS[kind as Exclude<AddChildKind, "group" | "locator">];
   return fromDefault ?? null;
 }
 
@@ -338,6 +342,19 @@ export function insertEmptyGroup(content: string): { content: string; id: string
   return { content: svg, id };
 }
 
+/** Insert a pose-socket `<g role="locator">` into `<defs>`. */
+export function insertLocatorGroup(content: string): {
+  content: string;
+  id: string;
+} {
+  let svg = ensureSvgShell(content);
+  const id = nextGroupId(svg, "locator");
+  const nl = lineEnding(svg);
+  const group = `    <g id="${id}" role="locator" s3dx:transform="translate(0 0 0)">${nl}    </g>${nl}`;
+  svg = insertGroupIntoDefs(svg, group);
+  return { content: svg, id };
+}
+
 function nextModelId(content: string): string {
   const used = new Set<string>();
   const re = /<s3dx:model\b([^>]*)\/?>/gi;
@@ -426,6 +443,57 @@ export function insertEmptyMaterial(
 
   const block = `  <s3dx:materials>${nl}${mat}  </s3dx:materials>${nl}`;
   if (/<defs\b/i.test(svg)) {
+    svg = svg.replace(/<defs\b/i, `${block}<defs`);
+  } else if (/<\/svg>/i.test(svg)) {
+    svg = svg.replace(/<\/svg>/i, `${block}</svg>`);
+  } else {
+    svg = `${svg}${nl}${block}`;
+  }
+  return { content: svg, id };
+}
+
+function nextTextureId(svg: string): string {
+  const used = new Set<string>();
+  const re = /<s3dx:texture\b([^>]*)\/?>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(svg))) {
+    const id = attr(m[1] ?? "", "id");
+    if (id) used.add(id);
+  }
+  let i = 1;
+  while (used.has(`tex${i}`)) i += 1;
+  return `tex${i}`;
+}
+
+/** Insert an empty `<s3dx:texture>` into `<s3dx:textures>` (creates the block if needed). */
+export function insertEmptyTexture(
+  content: string
+): { content: string; id: string } {
+  let svg = ensureSvgShell(content);
+  const id = nextTextureId(svg);
+  const nl = lineEnding(svg);
+  const tex = `    <s3dx:texture id="${id}" fn="noise" scale="4" octaves="1" resolution="256"/>${nl}`;
+
+  if (/<\/s3dx:textures>/i.test(svg)) {
+    svg = svg.replace(/<\/s3dx:textures>/i, `${tex}  </s3dx:textures>`);
+    return { content: svg, id };
+  }
+
+  const selfClose = /<s3dx:textures\b([^>]*)\/>/i.exec(svg);
+  if (selfClose) {
+    const open = selfClose[0].replace(/\/\s*>$/, ">");
+    const replacement = `${open}${nl}${tex}  </s3dx:textures>`;
+    svg =
+      svg.slice(0, selfClose.index) +
+      replacement +
+      svg.slice(selfClose.index + selfClose[0].length);
+    return { content: svg, id };
+  }
+
+  const block = `  <s3dx:textures>${nl}${tex}  </s3dx:textures>${nl}`;
+  if (/<s3dx:materials\b/i.test(svg)) {
+    svg = svg.replace(/<s3dx:materials\b/i, `${block}<s3dx:materials`);
+  } else if (/<defs\b/i.test(svg)) {
     svg = svg.replace(/<defs\b/i, `${block}<defs`);
   } else if (/<\/svg>/i.test(svg)) {
     svg = svg.replace(/<\/svg>/i, `${block}</svg>`);
@@ -577,6 +645,16 @@ export function insertChildIntoGroup(
     };
   }
 
+  if (kind === "locator") {
+    const id = nextGroupId(svg, "locator");
+    const child = `      <g id="${id}" role="locator" s3dx:transform="translate(0 0 0)">${nl}      </g>${nl}`;
+    return {
+      content: insertXmlIntoGroup(svg, parentGroupId, child),
+      childId: id,
+      kind,
+    };
+  }
+
   let body = opts?.snippet ?? DEFAULT_SNIPPETS[kind];
   if (!body) {
     return { content: svg, kind };
@@ -659,11 +737,6 @@ export function removeGroupById(content: string, groupId: string): string {
   return svg;
 }
 
-/** Positioning points — draft 0.2 §3.2.2 (menu: 定位点). */
-export const POINT_MENU: AddChildMenuItem[] = [
-  { kind: "point", labelZh: "定位点", labelEn: "Point" },
-];
-
 /** Curves / wire — draft §3.2.3 (menu: 二维图元). */
 export const CURVE_MENU: AddChildMenuItem[] = [
   { kind: "line", labelZh: "直线", labelEn: "Line" },
@@ -729,9 +802,8 @@ export const ANIM_TRANSFORM_MENU: AddChildMenuItem[] = [
   { kind: "animateTransform", labelZh: "变换动画", labelEn: "Animate transform" },
 ];
 
-/** All insertable geometry kinds (points + curves + solids + modeling + assets). */
+/** All insertable geometry kinds (curves + solids + modeling + assets). */
 export const PRIMITIVE_MENU: AddChildMenuItem[] = [
-  ...POINT_MENU,
   ...CURVE_MENU,
   ...SOLID_MENU,
   ...MODELING_MENU,

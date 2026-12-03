@@ -110,7 +110,33 @@ export default defineConfig(({ command }) => ({
         });
         // Local loose `.svg3dx` + relative `assets/*.glb` during `vite dev`.
         server.middlewares.use("/svg3dx-samples", (req, res, next) => {
-          const rel = decodeURIComponent((req.url ?? "/").split("?")[0] ?? "/");
+          const url = new URL(req.url ?? "/", "http://local");
+          const rel = decodeURIComponent(url.pathname);
+          // Directory listing for local official-sample fetch (draft track).
+          if (url.searchParams.get("list") === "1") {
+            const draft = url.searchParams.get("draft") || "0.2";
+            const dir = path.join(samplesDir, `draft-${draft}`);
+            if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+              res.statusCode = 404;
+              res.end(JSON.stringify({ error: `missing ${dir}` }));
+              return;
+            }
+            const names = fs
+              .readdirSync(dir)
+              .filter((n) => /\.(svg3dx|svg|svg3dxz)$/i.test(n))
+              .sort();
+            res.setHeader("Content-Type", "application/json; charset=utf-8");
+            res.end(
+              JSON.stringify(
+                names.map((name) => ({
+                  name,
+                  type: "file",
+                  download_url: `/svg3dx-samples/draft-${draft}/${name}`,
+                }))
+              )
+            );
+            return;
+          }
           const filePath = path.normalize(path.join(samplesDir, rel));
           if (
             !filePath.startsWith(samplesDir) ||

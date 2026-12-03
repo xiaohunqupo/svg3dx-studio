@@ -2,7 +2,6 @@ import * as THREE from "three";
 import {
   PlaneHelper,
   parseSectionShapes2D,
-  sectionFrame,
   setPickData,
   REVOLVE_DEFAULT_SECTION_XF,
   type Value,
@@ -56,32 +55,6 @@ function mat4From12(m: ArrayLike<number>): THREE.Matrix4 {
     1
   );
   return mat;
-}
-
-function parseVec3Attr(
-  raw: string | undefined,
-  fallback: [number, number, number]
-): THREE.Vector3 {
-  if (!raw?.trim()) return new THREE.Vector3(...fallback);
-  const parts = raw.trim().split(/[\s,]+/).filter(Boolean);
-  if (parts.length < 3) return new THREE.Vector3(...fallback);
-  const x = Number(parts[0]);
-  const y = Number(parts[1]);
-  const z = Number(parts[2]);
-  if (![x, y, z].every(Number.isFinite)) return new THREE.Vector3(...fallback);
-  return new THREE.Vector3(x, y, z);
-}
-
-/** Section-local pose frame as a Matrix4 (default = XY identity). */
-function poseFrameMatrix(attrs: Record<string, string>): THREE.Matrix4 {
-  const origin = parseVec3Attr(attrs.origin, [0, 0, 0]);
-  const normal = parseVec3Attr(attrs.normal, [0, 0, 1]);
-  const xDir = parseVec3Attr(attrs.xDir, [1, 0, 0]);
-  const f = sectionFrame(origin, normal, xDir);
-  const m = new THREE.Matrix4();
-  m.makeBasis(f.x, f.y, f.n);
-  m.setPosition(f.origin);
-  return m;
 }
 
 function sectionTransformMatrix(
@@ -219,7 +192,7 @@ export class SectionProxy {
   private readonly profileByPath = new Map<string, THREE.Object3D>();
 
   /**
-   * XOY pose frame (origin / normal / xDir) in world space via parent construct.
+   * Section XY plane helper in the section's transform frame.
    * Used for viewer AxesHelper + PlaneHelper while inside the section.
    */
   get helperFrame(): THREE.Object3D {
@@ -313,12 +286,12 @@ export class SectionProxy {
         ? nodeKindAtPath(content, parentTreePath(this.path)!)?.kind ?? null
         : null;
     const T = sectionTransformMatrix(attrs, parentKind);
-    const F = poseFrameMatrix(attrs);
 
     // Must decompose: TransformControls / updateMatrix() read TRS, not raw .matrix.
+    // Pose is only s3dx:transform (frame-first); XY plane sits at section local identity.
     T.decompose(this.root.position, this.root.quaternion, this.root.scale);
     this.root.updateMatrix();
-    this.planeHost.matrix.copy(F);
+    this.planeHost.matrix.identity();
     this.syncProfiles(content, parent);
     this.planeHost.updateMatrixWorld(true);
     this.root.updateMatrixWorld(true);

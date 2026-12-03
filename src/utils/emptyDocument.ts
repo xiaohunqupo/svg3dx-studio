@@ -12,8 +12,7 @@ export const EMPTY_DOCUMENT_TEMPLATE = `<?xml version="1.0" encoding="UTF-8"?>
 
   <defs>
     <g id="main">
-      <s3dx:box length="var(--length)" width="var(--width)" height="var(--height)"
-                lengthVec="1 0 0" widthVec="0 1 0"/>
+      <s3dx:box length="var(--length)" width="var(--width)" height="var(--height)"/>
     </g>
   </defs>
 

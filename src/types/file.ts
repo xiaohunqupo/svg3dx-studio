@@ -3,7 +3,7 @@ import type { StudioDocument } from "@/repos/types";
 /** @deprecated Prefer StudioDocument — kept as alias for existing imports. */
 export type StudioFile = StudioDocument;
 
-/** Insertable geometry kinds (svg3dx draft 0.2). */
+/** Insertable geometry kinds (svg3dx draft 0.2, frame-first). */
 export type GeometryKind =
   | "box"
   | "cylinder"
@@ -14,7 +14,6 @@ export type GeometryKind =
   | "pyramid"
   | "prism"
   | "sector-cylinder"
-  | "point"
   | "line"
   | "arc"
   | "path"
@@ -40,6 +39,7 @@ export type AnimationKind = "animate" | "animateTransform";
 
 export type AddChildKind =
   | "group"
+  | "locator"
   | GeometryKind
   | ContainerKind
   | AnimationKind;

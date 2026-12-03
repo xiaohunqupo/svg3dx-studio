@@ -84,27 +84,10 @@ export function supersededLooseNames(samples: OfficialSample[]): string[] {
   return out;
 }
 
-/** List and download sample documents for this Studio’s draft track. */
-export async function fetchOfficialSamples(): Promise<OfficialSample[]> {
-  const listRes = await fetch(SAMPLES_API, {
-    headers: { Accept: "application/vnd.github+json" },
-  });
-  if (!listRes.ok) {
-    throw new Error(
-      `Official samples list failed (${listRes.status}) for ${SAMPLES_DIR}`
-    );
-  }
-
-  const entries = (await listRes.json()) as GithubContentEntry[];
-  if (!Array.isArray(entries)) {
-    throw new Error("Official samples directory response invalid");
-  }
-
-  const files = preferPackageOverLoose(entries.filter(isSampleFile));
-  if (!files.length) {
-    throw new Error(`Official samples directory empty (${SAMPLES_DIR})`);
-  }
-
+async function downloadSamples(
+  files: GithubContentEntry[],
+  documentBaseUrl: string
+): Promise<OfficialSample[]> {
   const samples = await Promise.all(
     files.map(async (file) => {
       const res = await fetch(file.download_url!);
@@ -126,12 +109,59 @@ export async function fetchOfficialSamples(): Promise<OfficialSample[]> {
       return {
         name: file.name,
         content: await res.text(),
-        documentBaseUrl: OFFICIAL_SAMPLES_BASE_URL,
+        documentBaseUrl,
       } satisfies OfficialSample;
     })
   );
-
   return samples.sort(sortSamples);
+}
+
+/** Prefer local `samples/draft-*` during vite dev (sibling svg3dx repo). */
+async function fetchLocalSamples(): Promise<OfficialSample[] | null> {
+  if (!import.meta.env.DEV) return null;
+  try {
+    const listRes = await fetch(
+      `/svg3dx-samples/?list=1&draft=${OFFICIAL_SAMPLES_DRAFT}`
+    );
+    if (!listRes.ok) return null;
+    const entries = (await listRes.json()) as GithubContentEntry[];
+    if (!Array.isArray(entries) || !entries.length) return null;
+    const files = preferPackageOverLoose(entries.filter(isSampleFile));
+    if (!files.length) return null;
+    return downloadSamples(
+      files,
+      `/svg3dx-samples/draft-${OFFICIAL_SAMPLES_DRAFT}/`
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** List and download sample documents for this Studio’s draft track. */
+export async function fetchOfficialSamples(): Promise<OfficialSample[]> {
+  const local = await fetchLocalSamples();
+  if (local?.length) return local;
+
+  const listRes = await fetch(SAMPLES_API, {
+    headers: { Accept: "application/vnd.github+json" },
+  });
+  if (!listRes.ok) {
+    throw new Error(
+      `Official samples list failed (${listRes.status}) for ${SAMPLES_DIR}`
+    );
+  }
+
+  const entries = (await listRes.json()) as GithubContentEntry[];
+  if (!Array.isArray(entries)) {
+    throw new Error("Official samples directory response invalid");
+  }
+
+  const files = preferPackageOverLoose(entries.filter(isSampleFile));
+  if (!files.length) {
+    throw new Error(`Official samples directory empty (${SAMPLES_DIR})`);
+  }
+
+  return downloadSamples(files, OFFICIAL_SAMPLES_BASE_URL);
 }
 
 export function preferredSampleName(samples: OfficialSample[]): string {
