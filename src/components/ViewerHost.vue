@@ -60,7 +60,7 @@ function syncBackground(): void {
 async function ensureViewer(): Promise<EmbedViewer | null> {
   if (embed) return embed;
   if (!host.value) return null;
-  embed = await createViewer(host.value, {
+  const created = await createViewer(host.value, {
     paramsEl: props.paramsEl ?? undefined,
     background: resolveBackground(),
     model: props.model,
@@ -68,6 +68,12 @@ async function ensureViewer(): Promise<EmbedViewer | null> {
     onResult: (r) => emit("result", r),
     onWarnings: (w) => w.forEach((m) => console.warn("[svg3dx]", m)),
   });
+  // File switch may unmount while createViewer is still awaiting.
+  if (!host.value) {
+    created.dispose();
+    return null;
+  }
+  embed = created;
   emit("ready", embed);
   emit("spaceReady");
   return embed;

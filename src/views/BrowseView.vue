@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { AddIcon, FolderOpenIcon } from "tdesign-icons-vue-next";
 import { MessagePlugin } from "tdesign-vue-next";
 import FileDropZone from "@/components/FileDropZone.vue";
@@ -10,7 +10,6 @@ import SettingsMenu from "@/components/SettingsMenu.vue";
 import BrowsePageSkeleton from "@/components/skeletons/BrowsePageSkeleton.vue";
 import ViewportSkeleton from "@/components/skeletons/ViewportSkeleton.vue";
 import ViewerHost from "@/components/ViewerHost.vue";
-import { useDocumentAssets } from "@/composables/useDocumentAssets";
 import { useStudioAiAssistantEnabled } from "@/composables/useStudioAiAssistant";
 import { useI18n } from "@/i18n";
 import { useChatStore } from "@/stores/chat";
@@ -25,6 +24,7 @@ import {
   type BrowserImportItem,
 } from "@/utils/browserFileImport";
 import {
+  buildDocumentAssetUrls,
   defaultAssetHref,
   ingestPackageAssets,
   normalizeAssetPath,
@@ -79,7 +79,6 @@ const chatStore = useChatStore();
 const showAiAssistant = useStudioAiAssistantEnabled(() => props.showAiAssistant);
 const { t } = useI18n();
 const dragOverMain = ref(false);
-const previewReady = ref(false);
 const loadingSamples = ref(false);
 const sidebarWidth = ref(
   readStoredWidth(SIDEBAR_W_KEY, SIDEBAR_W_DEFAULT, SIDEBAR_W_MIN, SIDEBAR_W_MAX)
@@ -89,22 +88,75 @@ const workspaceEl = ref<HTMLElement | null>(null);
 const browsePageEl = ref<HTMLElement | null>(null);
 const aiMountEl = ref<HTMLElement | null>(null);
 
+/** Deferred preview surface — selection updates immediately; mount waits for assets. */
+const previewReady = ref(false);
+const previewContent = ref("");
+const previewBaseUrl = ref<string | undefined>(undefined);
+const previewAssets = ref<Record<string, string>>({});
+const previewFileId = ref<string | null>(null);
+let previewSeq = 0;
+
 const showEmpty = computed(() => store.ready && store.isEmpty);
-const activeContent = computed(() => store.activeFile?.content ?? "");
-const activeDocumentBaseUrl = computed(
-  () => store.activeFile?.documentBaseUrl
-);
-const activeFileId = computed(() => store.activeId);
-const {
-  documentAssetUrls: previewAssetUrls,
-  refreshDocumentAssetUrls: refreshPreviewAssets,
-} = useDocumentAssets(activeFileId);
 const showPreviewSkeleton = computed(
-  () => !!activeContent.value && !previewReady.value
+  () => !!store.activeId && !previewReady.value
 );
 const workspaceStyle = computed(() => ({
   gridTemplateColumns: `${sidebarWidth.value}px 0px minmax(0, 1fr)`,
 }));
+
+function resetPreviewSurface(): void {
+  previewReady.value = false;
+  previewContent.value = "";
+  previewFileId.value = null;
+  previewAssets.value = {};
+  previewBaseUrl.value = undefined;
+}
+
+/**
+ * Async browse preview: bump seq to cancel in-flight work, show skeleton,
+ * pull sidecars, then mount ViewerHost the same way as before.
+ */
+async function schedulePreviewLoad(fileId: string | null): Promise<void> {
+  const seq = ++previewSeq;
+  resetPreviewSurface();
+  if (!fileId) return;
+
+  // Yield so tree selection + skeleton paint before IndexedDB / viewer work.
+  await nextTick();
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+  if (seq !== previewSeq || store.activeId !== fileId) return;
+
+  clearGltfCache();
+
+  const file = store.files.find((f) => f.id === fileId);
+  if (!file) return;
+
+  let assets: Record<string, string> = {};
+  try {
+    assets = await buildDocumentAssetUrls(fileId);
+  } catch (e) {
+    if (seq !== previewSeq) return;
+    MessagePlugin.error(e instanceof Error ? e.message : String(e));
+    return;
+  }
+  if (seq !== previewSeq || store.activeId !== fileId) return;
+
+  previewFileId.value = fileId;
+  previewBaseUrl.value = file.documentBaseUrl;
+  previewAssets.value = assets;
+  previewContent.value = file.content;
+}
+
+function onPreviewSpaceReady(): void {
+  if (previewFileId.value !== store.activeId || !previewContent.value) return;
+  previewReady.value = true;
+}
+
+async function refreshPreviewAssets(): Promise<void> {
+  await schedulePreviewLoad(store.activeId);
+}
 
 const aiDockOpen = computed(
   () => showAiAssistant.value && chatStore.open
@@ -178,10 +230,12 @@ onMounted(async () => {
   window.addEventListener("pointerup", stopResize);
   window.addEventListener("pointercancel", stopResize);
   if (!store.ready) await store.hydrate();
-  await refreshPreviewAssets();
+  // Hydrate may set activeId (watch already ran); always sync preview after files exist.
+  await schedulePreviewLoad(store.activeId);
 });
 
 onBeforeUnmount(() => {
+  previewSeq += 1;
   window.removeEventListener("pointermove", onResizeMove);
   window.removeEventListener("pointerup", stopResize);
   window.removeEventListener("pointercancel", stopResize);
@@ -192,10 +246,8 @@ onBeforeUnmount(() => {
 
 watch(
   () => store.activeId,
-  () => {
-    previewReady.value = false;
-    clearGltfCache();
-    // Sidecar map clear/refresh is handled by useDocumentAssets(fileId).
+  (id) => {
+    void schedulePreviewLoad(id);
   }
 );
 
@@ -436,15 +488,15 @@ async function onMainDrop(e: DragEvent): Promise<void> {
                 <div v-if="dragOverMain" class="drop-mask">{{ t("browse.dropToAdd") }}</div>
                 <ViewportSkeleton v-if="showPreviewSkeleton" />
                 <ViewerHost
-                  v-if="activeContent"
-                  :key="store.activeId ?? 'preview'"
-                  :content="activeContent"
-                  :document-base-url="activeDocumentBaseUrl"
-                  :document-asset-urls="previewAssetUrls"
+                  v-if="previewContent"
+                  :key="previewFileId ?? 'preview'"
+                  :content="previewContent"
+                  :document-base-url="previewBaseUrl"
+                  :document-asset-urls="previewAssets"
                   @error="(m) => MessagePlugin.error(m)"
-                  @space-ready="previewReady = true"
+                  @space-ready="onPreviewSpaceReady"
                 />
-                <div v-else class="viewport-empty">
+                <div v-else-if="!store.activeId" class="viewport-empty">
                   <t-empty :title="t('browse.selectToPreview')" />
                 </div>
               </slot>
