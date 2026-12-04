@@ -404,7 +404,8 @@ const addableCatalogTree = computed(() =>
   buildVendorCatalogTree(addableCatalogForDocument.value, locale.value)
 );
 
-const treeData = ref<TreeItem[]>([]);
+/** Full document tree; UI shows a tab-filtered slice via `displayTreeData`. */
+const allTreeData = ref<TreeItem[]>([]);
 const actived = ref<string[]>([]);
 const expanded = ref<string[]>([
   "standards",
@@ -418,6 +419,64 @@ const expanded = ref<string[]>([
   "resources:package",
   "resources:external",
 ]);
+
+type TreeTabId = "standards" | "graphics" | "appearance" | "resources";
+
+const TREE_TAB_SECTIONS: Record<TreeTabId, readonly string[]> = {
+  standards: ["standards"],
+  graphics: ["models", "defs", "style", "animations"],
+  appearance: ["textures", "materials"],
+  resources: ["resources"],
+};
+
+/** Edit sessions always land on Graphics; other tabs are on-demand. */
+const treeTab = ref<TreeTabId>("graphics");
+
+watch(
+  () => props.fileName,
+  (name, prev) => {
+    if (name && name !== prev) treeTab.value = "graphics";
+  }
+);
+
+const treeTabList = computed(() => [
+  { value: "standards" as const, label: t("app.treeTabStandards") },
+  { value: "graphics" as const, label: t("app.treeTabGraphics") },
+  { value: "appearance" as const, label: t("app.treeTabAppearance") },
+  { value: "resources" as const, label: t("app.treeTabResources") },
+]);
+
+const displayTreeData = computed(() => {
+  if (treeTab.value === "resources") {
+    // Tab label already says Resources — surface package/external groups directly.
+    const section = allTreeData.value.find((n) => n.value === "resources");
+    return section?.children ?? [];
+  }
+  const allow = new Set(TREE_TAB_SECTIONS[treeTab.value]);
+  return allTreeData.value.filter((n) => allow.has(n.value));
+});
+
+function tabForPath(path: string): TreeTabId {
+  const root = ancestorPaths(path)[0] ?? path.split(".")[0] ?? path;
+  if ((TREE_TAB_SECTIONS.standards as readonly string[]).includes(root)) {
+    return "standards";
+  }
+  if ((TREE_TAB_SECTIONS.appearance as readonly string[]).includes(root)) {
+    return "appearance";
+  }
+  if (
+    (TREE_TAB_SECTIONS.resources as readonly string[]).includes(root) ||
+    path.startsWith("resource:")
+  ) {
+    return "resources";
+  }
+  return "graphics";
+}
+
+function ensureTreeTab(path: string): void {
+  const next = tabForPath(path);
+  if (treeTab.value !== next) treeTab.value = next;
+}
 
 function resourceTreeValue(origin: AssetOrigin | null, path: string): string {
   return origin ? `resource:${origin}:${path}` : `resource:${path}`;
@@ -451,68 +510,57 @@ function pathsForOrigin(
     .map((e) => e.path);
 }
 
-/** Resources section: package / external groups (or flat tree for loose docs). */
-function buildResourcesSection(): TreeItem | null {
+/** Resources section: always expose external; package group only for packages. */
+function buildResourcesSection(): TreeItem {
   const entries = props.assetEntries ?? [];
   const isPackage = !!props.isPackage;
+  const children: TreeItem[] = [];
 
   if (isPackage) {
     const packagePaths = packageTreePaths(
       pathsForOrigin(entries, "package"),
       true
     );
-    const externalPaths = packageTreePaths(
-      pathsForOrigin(entries, "external"),
-      false
-    );
-    return {
-      value: "resources",
-      label: tagLabel("resources"),
-      meta: { kind: "section", icon: LayersIcon },
-      children: [
-        {
-          value: "resources:package",
-          label: tagLabel("resourcesPackage"),
-          meta: {
-            kind: "resource",
-            icon: CatalogIcon,
-            resourceKind: "group",
-            resourceOrigin: "package",
-          },
-          children: buildAssetPathTree(packagePaths).map((n) =>
-            mapAssetPathNode(n, "package")
-          ),
-        },
-        {
-          value: "resources:external",
-          label: tagLabel("resourcesExternal"),
-          meta: {
-            kind: "resource",
-            icon: Link1Icon,
-            resourceKind: "group",
-            resourceOrigin: "external",
-          },
-          children: buildAssetPathTree(externalPaths).map((n) =>
-            mapAssetPathNode(n, "external")
-          ),
-        },
-      ],
-    };
+    children.push({
+      value: "resources:package",
+      label: tagLabel("resourcesPackage"),
+      meta: {
+        kind: "resource",
+        icon: CatalogIcon,
+        resourceKind: "group",
+        resourceOrigin: "package",
+      },
+      children: buildAssetPathTree(packagePaths).map((n) =>
+        mapAssetPathNode(n, "package")
+      ),
+    });
   }
 
   const externalOnly = pathsForOrigin(entries, "external");
-  const externalPaths = packageTreePaths(
-    externalOnly.length ? externalOnly : entries.map((e) => e.path),
-    false
-  );
-  if (!externalPaths.length) return null;
+  const externalSource =
+    externalOnly.length || isPackage
+      ? externalOnly
+      : entries.map((e) => e.path);
+  const externalPaths = packageTreePaths(externalSource, false);
+  children.push({
+    value: "resources:external",
+    label: tagLabel("resourcesExternal"),
+    meta: {
+      kind: "resource",
+      icon: Link1Icon,
+      resourceKind: "group",
+      resourceOrigin: "external",
+    },
+    children: buildAssetPathTree(externalPaths).map((n) =>
+      mapAssetPathNode(n, "external")
+    ),
+  });
+
   return {
     value: "resources",
     label: tagLabel("resources"),
     meta: { kind: "section", icon: LayersIcon },
-    children: buildAssetPathTree(externalPaths).map((n) =>
-      mapAssetPathNode(n, null)
-    ),
+    children,
   };
 }
 
@@ -877,6 +925,8 @@ watch(
   () => props.drillMarks,
   (marks) => {
     if (!marks?.length) return;
+    const last = marks[marks.length - 1];
+    if (last) ensureTreeTab(last.path);
     ensureExpanded(marks.flatMap((m) => ancestorPaths(m.path)));
   }
 );
@@ -895,6 +945,7 @@ function selectPath(path: string | null | undefined): void {
     emit("select", null);
     return;
   }
+  ensureTreeTab(path);
   ensureExpanded(ancestorPaths(path));
   void nextTick(() => {
     onActive([path]);
@@ -906,23 +957,14 @@ function focusAfterEdit(
   parentPath: string,
   mode: "last-child" | "self" = "last-child"
 ): void {
-  ensureExpanded([
-    "standards",
-    "models",
-    "defs",
-    "textures",
-    "materials",
-    "style",
-    "animations",
-    ...ancestorPaths(parentPath),
-    parentPath,
-  ]);
+  ensureTreeTab(parentPath);
+  ensureExpanded([...ancestorPaths(parentPath), parentPath]);
   if (mode === "self") {
-    if (findItem(treeData.value, parentPath)) activatePath(parentPath);
+    if (findItem(allTreeData.value, parentPath)) activatePath(parentPath);
     else actived.value = [parentPath];
     return;
   }
-  const parent = findItem(treeData.value, parentPath);
+  const parent = findItem(allTreeData.value, parentPath);
   const last = parent?.children?.[parent.children.length - 1];
   if (last) activatePath(last.value);
   else if (parent?.meta.node) activatePath(parentPath);
@@ -2068,8 +2110,7 @@ function buildTree(
       };
     }),
   });
-  const resources = buildResourcesSection();
-  if (resources) sections.push(resources);
+  sections.push(buildResourcesSection());
   return sections;
 }
 
@@ -2106,10 +2147,10 @@ function rootAnimsStructureKey(content: string): string {
 /** Official TDesign pattern: replace `:data`; tree watches and rebuilds. */
 function rebuildTree(): void {
   if (!props.result) {
-    treeData.value = [];
+    allTreeData.value = [];
     return;
   }
-  treeData.value = buildTree(props.result, props.content ?? "");
+  allTreeData.value = buildTree(props.result, props.content ?? "");
 }
 
 /**
@@ -2171,12 +2212,12 @@ watch(
   () => props.result,
   (r, prev) => {
     if (!r) {
-      treeData.value = [];
+      allTreeData.value = [];
       return;
     }
     if (!prev) {
       rebuildTree();
-      const resourceKeys = (treeData.value.find((n) => n.value === "resources")
+      const resourceKeys = (allTreeData.value.find((n) => n.value === "resources")
         ?.children ?? []).flatMap(collectResourceExpandKeys);
       expanded.value = [
         "standards",
@@ -2194,7 +2235,10 @@ watch(
       ];
       return;
     }
-    if (resultStructureKey(prev) === resultStructureKey(r) && treeData.value.length) {
+    if (
+      resultStructureKey(prev) === resultStructureKey(r) &&
+      allTreeData.value.length
+    ) {
       return;
     }
     rebuildTree();
@@ -2287,7 +2331,7 @@ function onActive(values: Array<string | number>): void {
   ) {
     return;
   }
-  const item = findItem(treeData.value, path);
+  const item = findItem(allTreeData.value, path);
   if (!item) return;
   const { meta } = item;
   if (meta.kind === "geometry" && meta.node) {
@@ -2428,7 +2472,7 @@ function onUseMoreClick(
     const groupId = useItem.meta.hrefGroupId;
     if (!groupId) return;
     const target = `defs:${groupId}`;
-    if (!findItem(treeData.value, target)) {
+    if (!findItem(allTreeData.value, target)) {
       MessagePlugin.warning(t("app.jumpTargetMissing"));
       return;
     }
@@ -2736,7 +2780,8 @@ function onActiveSafe(
  */
 function resyncAfterHistory(path?: string | null): boolean {
   rebuildTree();
-  if (path && findItem(treeData.value, path)) {
+  if (path && findItem(allTreeData.value, path)) {
+    ensureTreeTab(path);
     ensureExpanded(ancestorPaths(path));
     activatePath(path);
     return true;
@@ -2784,10 +2829,22 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
         </t-button>
       </t-dropdown>
     </div>
-    <PanelSkeleton v-if="loading && !treeData.length" :rows="8" />
+    <t-tabs
+      v-model="treeTab"
+      class="tree-tabs"
+      :list="treeTabList"
+    />
+    <div class="tree-body">
+    <PanelSkeleton v-if="loading && !allTreeData.length" :rows="8" />
+    <div
+      v-else-if="!displayTreeData.length"
+      class="empty"
+    >
+      {{ t("app.treeTabEmpty") }}
+    </div>
     <t-tree
       v-else
-      :data="treeData"
+      :data="displayTreeData"
       hover
       activable
       line
@@ -3223,6 +3280,7 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
         <span v-else class="tree-action-spacer" aria-hidden="true" />
       </template>
     </t-tree>
+    </div>
 
     <t-dialog
       v-model:visible="addStandardDialogVisible"
@@ -3288,8 +3346,10 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
 .node-tree-panel {
   height: 100%;
   min-height: 0;
-  overflow: auto;
-  padding: 10px 8px 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 10px 8px 0;
   background: var(--td-bg-color-container);
   border-right: 1px solid var(--td-component-border);
 }
@@ -3299,9 +3359,38 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
   align-items: center;
   justify-content: space-between;
   gap: 4px;
+  flex-shrink: 0;
   font-size: 13px;
   font-weight: 600;
-  padding: 4px 0 10px 8px;
+  padding: 4px 0 8px 8px;
+}
+
+.tree-tabs {
+  flex-shrink: 0;
+  margin: 0 0 4px;
+}
+
+.tree-tabs :deep(.t-tabs__nav-container) {
+  padding-left: 4px;
+}
+
+.tree-tabs :deep(.t-tabs__nav-item) {
+  font-size: 12px;
+  padding: 0 8px !important;
+  height: 28px !important;
+  line-height: 28px !important;
+}
+
+.tree-tabs :deep(.t-tabs__content),
+.tree-tabs :deep(.t-tab-panel) {
+  display: none;
+}
+
+.tree-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding-bottom: 16px;
 }
 
 .file-name {

@@ -44,6 +44,11 @@ export const messages: Record<Locale, MessageTree> = {
   zh: {
     app: {
       nodes: "节点",
+      treeTabStandards: "标准",
+      treeTabGraphics: "图形",
+      treeTabAppearance: "外观",
+      treeTabResources: "资源",
+      treeTabEmpty: "此页暂无内容",
       notLoaded: "尚未加载文档",
       backBrowse: "返回",
       unsaved: "未保存",
@@ -451,6 +456,11 @@ export const messages: Record<Locale, MessageTree> = {
   en: {
     app: {
       nodes: "Nodes",
+      treeTabStandards: "Standards",
+      treeTabGraphics: "Graphics",
+      treeTabAppearance: "Appearance",
+      treeTabResources: "Resources",
+      treeTabEmpty: "Nothing on this page",
       notLoaded: "Document not loaded",
       backBrowse: "Back",
       unsaved: "Unsaved",
