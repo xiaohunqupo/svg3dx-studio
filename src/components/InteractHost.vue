@@ -449,15 +449,6 @@ defineExpose({
   display: none;
 }
 
-/* Same brand blue as .frame-toggle when active (theme primary). */
-.xform-toolbar :deep(.t-radio-group__bg-block) {
-  background-color: var(--td-brand-color);
-}
-
-.xform-toolbar :deep(.t-radio-button.t-is-checked) {
-  color: var(--td-text-color-anti);
-}
-
 /* Match viewer .svg3dx-settings-bar__btn (28×28, 16px icon). */
 .frame-toggle {
   position: absolute;

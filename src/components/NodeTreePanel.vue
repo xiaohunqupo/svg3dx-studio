@@ -3162,11 +3162,22 @@ defineExpose({
         </t-button>
       </t-dropdown>
     </div>
-    <t-tabs
-      v-model="treeTab"
-      class="tree-tabs"
-      :list="treeTabList"
-    />
+    <div class="tree-tabs">
+      <t-radio-group
+        v-model="treeTab"
+        class="tree-tabs-seg"
+        variant="default-filled"
+        size="small"
+      >
+        <t-radio-button
+          v-for="tab in treeTabList"
+          :key="tab.value"
+          :value="tab.value"
+        >
+          {{ tab.label }}
+        </t-radio-button>
+      </t-radio-group>
+    </div>
     <div class="tree-body">
     <PanelSkeleton v-if="loading && !allTreeData.length" :rows="8" />
     <div
@@ -3768,23 +3779,25 @@ defineExpose({
 
 .tree-tabs {
   flex-shrink: 0;
-  margin: 0 0 4px;
+  margin: 0 0 8px;
+  padding: 0 4px;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.tree-tabs :deep(.t-tabs__nav-container) {
-  padding-left: 4px;
+.tree-tabs-seg {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
 }
 
-.tree-tabs :deep(.t-tabs__nav-item) {
+.tree-tabs-seg :deep(.t-radio-button) {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 4px;
   font-size: 12px;
-  padding: 0 8px !important;
-  height: 28px !important;
-  line-height: 28px !important;
-}
-
-.tree-tabs :deep(.t-tabs__content),
-.tree-tabs :deep(.t-tab-panel) {
-  display: none;
+  text-align: center;
 }
 
 .tree-body {
