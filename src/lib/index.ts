@@ -18,6 +18,7 @@ export type { InstallStudioOptions } from "./installStudio";
 
 export type {
   AssetListItem,
+  AssetOrigin,
   AssetRepository,
   DocumentRepository,
   StudioDocument,
@@ -81,4 +82,5 @@ export {
   isGltfFileName,
   putDocumentAsset,
   normalizeAssetPath,
+  type DocumentAssetEntry,
 } from "@/utils/documentAssets";

@@ -28,9 +28,14 @@ export interface DocumentRepository {
   clearAll?(): Promise<void>;
 }
 
+/** Where a sidecar came from — package unpack vs attach / folder import. */
+export type AssetOrigin = "package" | "external";
+
 export type AssetListItem = {
   path: string;
   mime?: string;
+  /** Missing on legacy rows — treat as `"external"`. */
+  origin?: AssetOrigin;
 };
 
 export interface AssetRepository {
@@ -40,7 +45,8 @@ export interface AssetRepository {
     fileId: string,
     path: string,
     blob: Blob,
-    mime?: string
+    mime?: string,
+    origin?: AssetOrigin
   ): Promise<void>;
   removeAll(fileId: string): Promise<void>;
 }

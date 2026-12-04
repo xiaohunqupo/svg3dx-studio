@@ -3,8 +3,11 @@
  * IO goes through the configured AssetRepository; blob: URLs are cached in-memory.
  */
 
+import type { AssetOrigin } from "@/repos/types";
 import { getAssetRepository } from "@/repos/runtime";
 import { bytesToBlob } from "@/utils/svg3dxz";
+
+export type { AssetOrigin };
 
 export type DocumentAssetRecord = {
   /** `${fileId}::${path}` */
@@ -14,6 +17,13 @@ export type DocumentAssetRecord = {
   mime: string;
   blob: Blob;
   updatedAt: number;
+  origin: AssetOrigin;
+};
+
+/** Path + provenance for the Resources tree (no blob). */
+export type DocumentAssetEntry = {
+  path: string;
+  origin: AssetOrigin;
 };
 
 const objectUrlByKey = new Map<string, string>();
@@ -60,7 +70,8 @@ export async function putDocumentAsset(
   fileId: string,
   path: string,
   file: Blob,
-  mime?: string
+  mime?: string,
+  origin: AssetOrigin = "external"
 ): Promise<string> {
   const normalized = normalizeAssetPath(path);
   if (!normalized) {
@@ -69,7 +80,13 @@ export async function putDocumentAsset(
     );
   }
   const resolvedMime = mime || file.type || "model/gltf-binary";
-  await getAssetRepository().write(fileId, normalized, file, resolvedMime);
+  await getAssetRepository().write(
+    fileId,
+    normalized,
+    file,
+    resolvedMime,
+    origin
+  );
   revokeKey(assetKey(fileId, normalized));
   return normalized;
 }
@@ -91,9 +108,28 @@ export async function listDocumentAssets(
       mime: item.mime || blob.type || "application/octet-stream",
       blob,
       updatedAt: Date.now(),
+      origin: item.origin === "package" ? "package" : "external",
     });
   }
   return out;
+}
+
+/** Lightweight path + origin list for the Resources tree. */
+export async function listDocumentAssetEntries(
+  fileId: string
+): Promise<DocumentAssetEntry[]> {
+  const listed = await getAssetRepository().list(fileId);
+  return listed
+    .map((item) => {
+      const path = normalizeAssetPath(item.path);
+      if (!path) return null;
+      return {
+        path,
+        origin: (item.origin === "package" ? "package" : "external") as AssetOrigin,
+      };
+    })
+    .filter((e): e is DocumentAssetEntry => !!e)
+    .sort((a, b) => a.path.localeCompare(b.path));
 }
 
 export async function deleteDocumentAssets(fileId: string): Promise<void> {
@@ -266,6 +302,6 @@ export async function ingestPackageAssets(
     } else {
       blob = bytesToBlob(new Uint8Array(asset.bytes), mime);
     }
-    await putDocumentAsset(fileId, asset.path, blob, mime);
+    await putDocumentAsset(fileId, asset.path, blob, mime, "package");
   }
 }

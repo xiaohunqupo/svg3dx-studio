@@ -21,6 +21,10 @@ export const TAG_LABELS = {
   animations: { zh: "全局动画", en: "Global animations" },
   /** `.svg3dxz` package / local sidecar file tree. */
   resources: { zh: "资源", en: "Resources" },
+  /** Sidecars unpacked from `.svg3dxz` (only for package documents). */
+  resourcesPackage: { zh: "包内资源", en: "Package" },
+  /** Attached / folder-import sidecars (not from package unpack). */
+  resourcesExternal: { zh: "外部资源", en: "External" },
   /** Singular / element vocabulary. */
   model: { zh: "模型", en: "model" },
   material: { zh: "材质", en: "material" },

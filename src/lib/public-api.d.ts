@@ -17,7 +17,14 @@ export type StudioDocument = {
 /** @deprecated Prefer StudioDocument */
 export type StudioFile = StudioDocument;
 
-export type AssetListItem = { path: string; mime?: string };
+export type AssetOrigin = "package" | "external";
+
+export type AssetListItem = {
+  path: string;
+  mime?: string;
+  /** Missing on legacy rows — treat as `"external"`. */
+  origin?: AssetOrigin;
+};
 
 export interface DocumentRepository {
   list(): Promise<StudioDocument[]>;
@@ -36,7 +43,8 @@ export interface AssetRepository {
     fileId: string,
     path: string,
     blob: Blob,
-    mime?: string
+    mime?: string,
+    origin?: AssetOrigin
   ): Promise<void>;
   removeAll(fileId: string): Promise<void>;
 }
@@ -89,6 +97,7 @@ export declare function createIndexedDbAssetRepository(): AssetRepository;
 export declare function useStudioNavigation(): StudioNavigation;
 export declare function useDocumentAssets(fileId: Ref<string | null | undefined>): {
   documentAssetUrls: Ref<Record<string, string>>;
+  documentAssetEntries: Ref<Array<{ path: string; origin: AssetOrigin }>>;
   refreshDocumentAssetUrls: () => Promise<void>;
   clearDocumentAssetUrls: () => void;
   pickAndAttachGltf: () => Promise<string | null>;
@@ -100,6 +109,7 @@ export declare function useDocumentAssets(fileId: Ref<string | null | undefined>
       mime: string;
       blob: Blob;
       updatedAt: number;
+      origin: AssetOrigin;
     }>
   >;
 };
@@ -165,7 +175,8 @@ export declare function putDocumentAsset(
   fileId: string,
   path: string,
   file: Blob,
-  mime?: string
+  mime?: string,
+  origin?: AssetOrigin
 ): Promise<string>;
 export declare function ingestPackageAssets(
   fileId: string,

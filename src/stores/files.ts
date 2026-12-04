@@ -187,7 +187,13 @@ export const useFilesStore = defineStore("files", () => {
     });
     const assets = await listDocumentAssets(sourceId);
     for (const asset of assets) {
-      await putDocumentAsset(file.id, asset.path, asset.blob, asset.mime);
+      await putDocumentAsset(
+        file.id,
+        asset.path,
+        asset.blob,
+        asset.mime,
+        asset.origin
+      );
     }
     return file;
   }

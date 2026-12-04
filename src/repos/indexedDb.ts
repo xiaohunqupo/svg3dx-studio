@@ -1,6 +1,7 @@
 import { toRaw } from "vue";
 import type {
   AssetListItem,
+  AssetOrigin,
   AssetRepository,
   DocumentRepository,
   StudioDocument,
@@ -34,6 +35,8 @@ type DocumentAssetRecord = {
   mime: string;
   blob: Blob;
   updatedAt: number;
+  /** Missing on legacy rows — treat as `"external"`. */
+  origin?: AssetOrigin;
 };
 
 function assetKey(fileId: string, path: string): string {
@@ -159,7 +162,11 @@ export function createIndexedDbAssetRepository(): AssetRepository {
   return {
     async list(fileId: string): Promise<AssetListItem[]> {
       const records = await listRecords(fileId);
-      return records.map((r) => ({ path: r.path, mime: r.mime }));
+      return records.map((r) => ({
+        path: r.path,
+        mime: r.mime,
+        origin: r.origin === "package" ? "package" : "external",
+      }));
     },
 
     async read(fileId: string, path: string): Promise<Blob | null> {
@@ -180,7 +187,8 @@ export function createIndexedDbAssetRepository(): AssetRepository {
       fileId: string,
       path: string,
       blob: Blob,
-      mime?: string
+      mime?: string,
+      origin?: AssetOrigin
     ): Promise<void> {
       const normalized = normalizeAssetPath(path);
       const record: DocumentAssetRecord = {
@@ -190,6 +198,7 @@ export function createIndexedDbAssetRepository(): AssetRepository {
         mime: mime || blob.type || "model/gltf-binary",
         blob,
         updatedAt: Date.now(),
+        origin: origin === "package" ? "package" : "external",
       };
       const db = await openStudioDb();
       const tx = db.transaction(ASSETS_STORE, "readwrite");

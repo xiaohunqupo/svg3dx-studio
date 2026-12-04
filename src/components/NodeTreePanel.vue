@@ -38,7 +38,9 @@ import {
 import {
   buildAssetPathTree,
   packageTreePaths,
+  type AssetOrigin,
   type AssetPathTreeNode,
+  type DocumentAssetEntry,
 } from "@/utils/documentAssets";
 import {
   ArcIcon,
@@ -230,10 +232,10 @@ const props = defineProps<{
    */
   drillMarks?: { path: string; n: number }[];
   /**
-   * Local sidecar paths for this document (e.g. `assets/bunny.glb`).
+   * Local sidecars for this document with provenance (`package` / `external`).
    * Combined with `isPackage` to build the Resources file tree.
    */
-  assetPaths?: string[];
+  assetEntries?: DocumentAssetEntry[];
   /** True when the open document came from a `.svg3dxz` package. */
   isPackage?: boolean;
 }>();
@@ -316,8 +318,10 @@ type TreeItem = {
     textureFn?: string;
     /** Relative path inside the package / document asset tree. */
     resourcePath?: string;
-    /** Folder vs leaf file under Resources. */
-    resourceKind?: "folder" | "file";
+    /** Folder vs leaf file vs origin group under Resources. */
+    resourceKind?: "folder" | "file" | "group";
+    /** Package unpack vs attached / folder sidecar. */
+    resourceOrigin?: AssetOrigin;
     /** Introduced standard namespace URI. */
     standardNamespace?: string;
     standardSource?: "official" | "vendor";
@@ -411,45 +415,113 @@ const expanded = ref<string[]>([
   "style",
   "animations",
   "resources",
+  "resources:package",
+  "resources:external",
 ]);
 
-function resourceTreeValue(path: string): string {
-  return `resource:${path}`;
+function resourceTreeValue(origin: AssetOrigin | null, path: string): string {
+  return origin ? `resource:${origin}:${path}` : `resource:${path}`;
 }
 
-function mapAssetPathNode(node: AssetPathTreeNode): TreeItem {
+function mapAssetPathNode(
+  node: AssetPathTreeNode,
+  origin: AssetOrigin | null
+): TreeItem {
   const isFolder = !!node.children?.length;
   return {
-    value: resourceTreeValue(node.path),
+    value: resourceTreeValue(origin, node.path),
     label: node.name,
     meta: {
       kind: "resource",
       icon: isFolder ? FolderOpenIcon : FileIcon,
       resourcePath: node.path,
       resourceKind: isFolder ? "folder" : "file",
+      resourceOrigin: origin ?? undefined,
     },
-    children: node.children?.map(mapAssetPathNode),
+    children: node.children?.map((c) => mapAssetPathNode(c, origin)),
   };
 }
 
-/** Resources section: package entry + sidecar file tree (when applicable). */
+function pathsForOrigin(
+  entries: DocumentAssetEntry[],
+  origin: AssetOrigin
+): string[] {
+  return entries
+    .filter((e) => e.origin === origin)
+    .map((e) => e.path);
+}
+
+/** Resources section: package / external groups (or flat tree for loose docs). */
 function buildResourcesSection(): TreeItem | null {
-  const paths = packageTreePaths(
-    props.assetPaths ?? [],
-    !!props.isPackage
+  const entries = props.assetEntries ?? [];
+  const isPackage = !!props.isPackage;
+
+  if (isPackage) {
+    const packagePaths = packageTreePaths(
+      pathsForOrigin(entries, "package"),
+      true
+    );
+    const externalPaths = packageTreePaths(
+      pathsForOrigin(entries, "external"),
+      false
+    );
+    return {
+      value: "resources",
+      label: tagLabel("resources"),
+      meta: { kind: "section", icon: LayersIcon },
+      children: [
+        {
+          value: "resources:package",
+          label: tagLabel("resourcesPackage"),
+          meta: {
+            kind: "resource",
+            icon: CatalogIcon,
+            resourceKind: "group",
+            resourceOrigin: "package",
+          },
+          children: buildAssetPathTree(packagePaths).map((n) =>
+            mapAssetPathNode(n, "package")
+          ),
+        },
+        {
+          value: "resources:external",
+          label: tagLabel("resourcesExternal"),
+          meta: {
+            kind: "resource",
+            icon: Link1Icon,
+            resourceKind: "group",
+            resourceOrigin: "external",
+          },
+          children: buildAssetPathTree(externalPaths).map((n) =>
+            mapAssetPathNode(n, "external")
+          ),
+        },
+      ],
+    };
+  }
+
+  const externalOnly = pathsForOrigin(entries, "external");
+  const externalPaths = packageTreePaths(
+    externalOnly.length ? externalOnly : entries.map((e) => e.path),
+    false
   );
-  if (!paths.length) return null;
+  if (!externalPaths.length) return null;
   return {
     value: "resources",
     label: tagLabel("resources"),
     meta: { kind: "section", icon: LayersIcon },
-    children: buildAssetPathTree(paths).map(mapAssetPathNode),
+    children: buildAssetPathTree(externalPaths).map((n) =>
+      mapAssetPathNode(n, null)
+    ),
   };
 }
 
 function collectResourceExpandKeys(item: TreeItem): string[] {
   const keys: string[] = [];
-  if (item.meta.kind === "resource" && item.meta.resourceKind === "folder") {
+  if (
+    item.meta.kind === "resource" &&
+    (item.meta.resourceKind === "folder" || item.meta.resourceKind === "group")
+  ) {
     keys.push(item.value);
   }
   for (const child of item.children ?? []) {
@@ -744,15 +816,35 @@ function ancestorPaths(path: string): string[] {
   if (path.startsWith("material:")) return ["materials"];
   if (path.startsWith("texture:")) return ["textures"];
   if (path.startsWith("anim:")) return ["animations"];
-  if (path === "resources" || path.startsWith("resource:")) {
+  if (
+    path === "resources" ||
+    path.startsWith("resources:") ||
+    path.startsWith("resource:")
+  ) {
     const parts: string[] = ["resources"];
+    if (path === "resources") return parts;
+    if (path === "resources:package" || path === "resources:external") {
+      parts.push(path);
+      return parts;
+    }
     if (!path.startsWith("resource:")) return parts;
-    const rel = path.slice("resource:".length);
+    const body = path.slice("resource:".length);
+    let origin: AssetOrigin | null = null;
+    let rel = body;
+    if (body.startsWith("package:")) {
+      origin = "package";
+      rel = body.slice("package:".length);
+      parts.push("resources:package");
+    } else if (body.startsWith("external:")) {
+      origin = "external";
+      rel = body.slice("external:".length);
+      parts.push("resources:external");
+    }
     const segs = rel.split("/").filter(Boolean);
     let cur = "";
     for (let i = 0; i < segs.length - 1; i++) {
       cur = cur ? `${cur}/${segs[i]}` : segs[i]!;
-      parts.push(resourceTreeValue(cur));
+      parts.push(resourceTreeValue(origin, cur));
     }
     return parts;
   }
@@ -2095,6 +2187,8 @@ watch(
         "style",
         "animations",
         "resources",
+        "resources:package",
+        "resources:external",
         ...resourceKeys,
         ...r.models.map((m) => `model:${m.id}`),
       ];
@@ -2139,18 +2233,23 @@ watch(
   { deep: true }
 );
 
-function assetPathsKey(paths: string[] | undefined): string {
-  return (paths ?? []).slice().sort().join("\n");
+function assetEntriesKey(entries: DocumentAssetEntry[] | undefined): string {
+  return (entries ?? [])
+    .map((e) => `${e.origin}:${e.path}`)
+    .sort()
+    .join("\n");
 }
 
 watch(
-  () => [props.isPackage, assetPathsKey(props.assetPaths)] as const,
+  () => [props.isPackage, assetEntriesKey(props.assetEntries)] as const,
   (next, prev) => {
     if (!props.result) return;
     if (prev && next[0] === prev[0] && next[1] === prev[1]) return;
     rebuildTree();
-    if (next[1] && !expanded.value.includes("resources")) {
-      expanded.value = [...expanded.value, "resources"];
+    const extra = ["resources", "resources:package", "resources:external"];
+    const missing = extra.filter((k) => !expanded.value.includes(k));
+    if ((next[0] || next[1]) && missing.length) {
+      expanded.value = [...expanded.value, ...missing];
     }
   }
 );
@@ -2182,6 +2281,7 @@ function onActive(values: Array<string | number>): void {
     path === "textures" ||
     path === "style" ||
     path === "resources" ||
+    path.startsWith("resources:") ||
     path.startsWith("resource:") ||
     path.startsWith("standard:")
   ) {

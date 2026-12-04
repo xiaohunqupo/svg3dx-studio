@@ -33,8 +33,8 @@ import {
 import {
   fetchOfficialSamples,
   preferredSampleName,
-  supersededLooseNames,
 } from "@/utils/officialSamples";
+import { isSvg3dxzFileName } from "@/utils/svg3dxz";
 import { clearGltfCache } from "svg3dx-viewer";
 
 const props = withDefaults(
@@ -287,9 +287,11 @@ async function importItems(items: BrowserImportItem[]): Promise<void> {
       let href = asset.assetHref;
 
       // Folder re-drop / asset-only drop: match documents already in the library.
+      // Skip `.svg3dxz` — packages already embed sidecars via ingest.
       if (!ids.length && asset.relativePath.includes("/")) {
         const assetDir = dirnamePath(asset.relativePath);
         const candidates = store.files.filter((f) => {
+          if (isSvg3dxzFileName(f.name)) return false;
           const folder = getBrowseFolder(f);
           if (!folder) return false;
           return assetDir === folder || assetDir.startsWith(`${folder}/`);
@@ -312,12 +314,19 @@ async function importItems(items: BrowserImportItem[]): Promise<void> {
         }
       }
 
-      if (!ids.length && store.activeId) ids = [store.activeId];
+      if (!ids.length && store.activeId) {
+        const active = store.files.find((f) => f.id === store.activeId);
+        if (active && !isSvg3dxzFileName(active.name)) {
+          ids = [store.activeId];
+        }
+      }
       if (!ids.length) {
         MessagePlugin.warning(t("browse.gltfNeedsDocument"));
         continue;
       }
       for (const id of ids) {
+        const doc = store.files.find((f) => f.id === id);
+        if (doc && isSvg3dxzFileName(doc.name)) continue;
         await putDocumentAsset(id, href, asset.file);
         attached += 1;
       }
@@ -369,11 +378,6 @@ async function loadSample(): Promise<void> {
           bytes: a.blob,
         }))
       );
-    }
-    // Drop loose siblings superseded by a fetched `.svg3dxz` package.
-    for (const looseName of supersededLooseNames(samples)) {
-      const old = store.files.find((f) => f.name === looseName);
-      if (old) await store.remove(old.id);
     }
     const preferred = preferredSampleName(samples);
     const active = store.files.find((f) => f.name === preferred);

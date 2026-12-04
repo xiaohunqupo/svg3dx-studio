@@ -3,9 +3,11 @@ import {
   buildDocumentAssetUrls,
   defaultAssetHref,
   filterAssetsReferencedInContent,
+  listDocumentAssetEntries,
   listDocumentAssets,
   pickGltfFile,
   putDocumentAsset,
+  type DocumentAssetEntry,
   type DocumentAssetRecord,
 } from "@/utils/documentAssets";
 
@@ -16,6 +18,7 @@ import {
  */
 export function useDocumentAssets(fileId: Ref<string | null | undefined>) {
   const documentAssetUrls = ref<Record<string, string>>({});
+  const documentAssetEntries = ref<DocumentAssetEntry[]>([]);
   let refreshSeq = 0;
 
   async function refreshDocumentAssetUrls(): Promise<void> {
@@ -23,17 +26,23 @@ export function useDocumentAssets(fileId: Ref<string | null | undefined>) {
     const seq = ++refreshSeq;
     if (!id) {
       documentAssetUrls.value = {};
+      documentAssetEntries.value = [];
       return;
     }
-    const next = await buildDocumentAssetUrls(id);
+    const [next, entries] = await Promise.all([
+      buildDocumentAssetUrls(id),
+      listDocumentAssetEntries(id),
+    ]);
     // Ignore stale refreshes after a fast file switch.
     if (seq !== refreshSeq || fileId.value !== id) return;
     documentAssetUrls.value = next;
+    documentAssetEntries.value = entries;
   }
 
   function clearDocumentAssetUrls(): void {
     refreshSeq++;
     documentAssetUrls.value = {};
+    documentAssetEntries.value = [];
   }
 
   watch(
@@ -69,6 +78,7 @@ export function useDocumentAssets(fileId: Ref<string | null | undefined>) {
 
   return {
     documentAssetUrls,
+    documentAssetEntries,
     refreshDocumentAssetUrls,
     clearDocumentAssetUrls,
     pickAndAttachGltf,

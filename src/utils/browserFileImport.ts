@@ -199,6 +199,10 @@ function matchingDocsForAsset(
 ): PlannedDocImport[] {
   const assetDir = dirnamePath(assetRelativePath);
   const candidates = docs.filter((doc) => {
+    // Packages already carry embedded sidecars — do not attach folder siblings.
+    if (isSvg3dxzFileName(doc.displayName) || isSvg3dxzFileName(doc.file.name)) {
+      return false;
+    }
     const folder = doc.browseFolder;
     if (!folder) {
       // Root-level documents own assets that are also under the import root.

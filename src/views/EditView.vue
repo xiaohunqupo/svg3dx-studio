@@ -640,13 +640,11 @@ const draftHint = computed(() => {
 const activeFileId = computed(() => file.value?.id ?? null);
 const {
   documentAssetUrls,
+  documentAssetEntries,
   refreshDocumentAssetUrls,
   pickAndAttachGltf,
   listReferencedAssets,
 } = useDocumentAssets(activeFileId);
-const documentAssetPaths = computed(() =>
-  Object.keys(documentAssetUrls.value).sort((a, b) => a.localeCompare(b))
-);
 const isPackageDocument = computed(() =>
   /\.svg3dxz$/i.test(file.value?.name ?? "")
 );
@@ -2616,7 +2614,7 @@ onBeforeUnmount(() => {
               :file-name="file.name"
               :dirty="dirty"
               :drill-marks="drillMarks"
-              :asset-paths="documentAssetPaths"
+              :asset-entries="documentAssetEntries"
               :is-package="isPackageDocument"
               @select="onSelect"
               @add-group="onAddGroup"

@@ -52,36 +52,10 @@ function isSampleFile(entry: GithubContentEntry): boolean {
   );
 }
 
-/** Prefer `.svg3dxz` when both the loose doc and the package exist. */
-function preferPackageOverLoose(
-  entries: GithubContentEntry[]
-): GithubContentEntry[] {
-  const names = new Set(entries.map((e) => e.name));
-  return entries.filter((e) => {
-    if (!/\.(svg3dx|svg)$/i.test(e.name)) return true;
-    const pkg = e.name.replace(/\.(svg3dx|svg)$/i, ".svg3dxz");
-    return !names.has(pkg);
-  });
-}
-
 function sortSamples(a: OfficialSample, b: OfficialSample): number {
   if (a.name === PREFERRED_SAMPLE) return -1;
   if (b.name === PREFERRED_SAMPLE) return 1;
   return a.name.localeCompare(b.name);
-}
-
-/**
- * Loose `.svg3dx` / `.svg` names superseded by a fetched `.svg3dxz` package
- * (same stem) — remove from the studio list after sample refresh.
- */
-export function supersededLooseNames(samples: OfficialSample[]): string[] {
-  const out: string[] = [];
-  for (const s of samples) {
-    if (!/\.svg3dxz$/i.test(s.name)) continue;
-    const stem = s.name.replace(/\.svg3dxz$/i, "");
-    out.push(`${stem}.svg3dx`, `${stem}.svg`);
-  }
-  return out;
 }
 
 async function downloadSamples(
@@ -126,7 +100,7 @@ async function fetchLocalSamples(): Promise<OfficialSample[] | null> {
     if (!listRes.ok) return null;
     const entries = (await listRes.json()) as GithubContentEntry[];
     if (!Array.isArray(entries) || !entries.length) return null;
-    const files = preferPackageOverLoose(entries.filter(isSampleFile));
+    const files = entries.filter(isSampleFile);
     if (!files.length) return null;
     return downloadSamples(
       files,
@@ -156,7 +130,7 @@ export async function fetchOfficialSamples(): Promise<OfficialSample[]> {
     throw new Error("Official samples directory response invalid");
   }
 
-  const files = preferPackageOverLoose(entries.filter(isSampleFile));
+  const files = entries.filter(isSampleFile);
   if (!files.length) {
     throw new Error(`Official samples directory empty (${SAMPLES_DIR})`);
   }
