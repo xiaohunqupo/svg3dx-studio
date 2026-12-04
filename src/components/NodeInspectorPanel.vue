@@ -2863,6 +2863,15 @@ defineExpose({ applyTransformPreview });
                       row.field.name === 'blend' || row.field.name === 'calcMode'
                     "
                     :model-value="draft[row.field.name]"
+                    :schematic="
+                      row.field.name === 'calcMode' ? 'curve' : 'loft'
+                    "
+                    :attr-name="
+                      row.field.name === 'calcMode' ? 'calcMode' : 'blend'
+                    "
+                    :ease="
+                      row.field.name === 'calcMode' ? draft.ease : undefined
+                    "
                     clearable
                     :placeholder="
                       row.field.placeholder

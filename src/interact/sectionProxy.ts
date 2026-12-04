@@ -7,7 +7,7 @@ import {
   type Value,
 } from "svg3dx-viewer";
 import {
-  parseTransform12,
+  evaluateTransformToMatrix12,
   matrix4ToMat4x3,
   matrix12ToTransformAttr,
   type TransformForm,
@@ -57,13 +57,24 @@ function mat4From12(m: ArrayLike<number>): THREE.Matrix4 {
   return mat;
 }
 
+/** Resolve one transform component (`0`, `var(--H)`, `calc(...)`, …). */
+export type SectionTransformEvalToken = (tok: string) => number | null;
+
 function sectionTransformMatrix(
   attrs: Record<string, string>,
-  parentKind: string | null
+  parentKind: string | null,
+  evalToken?: SectionTransformEvalToken
 ): THREE.Matrix4 {
   const raw = (attrs["s3dx:transform"] ?? attrs.transform ?? "").trim();
   if (raw) {
-    const nums = parseTransform12(raw);
+    // Must evaluate TRS / matrix expressions (e.g. translate(0 0 var(--H))).
+    // Plain parseTransform12 only accepts bare numeric 12-vectors and silently
+    // dropped offsets — overlays then sat on the parent origin.
+    const token = evalToken ?? ((tok: string) => {
+      const n = Number(tok.trim());
+      return Number.isFinite(n) ? n : null;
+    });
+    const nums = evaluateTransformToMatrix12(raw, token);
     if (nums) return mat4From12(nums);
   }
   // Unset transform under revolve → XY→XOZ default orientation.
@@ -151,7 +162,8 @@ export function listSectionChildPaths(content: string, parentPath: string): stri
 
 function shapeValueFromOpen(
   local: string,
-  attrs: Record<string, string>
+  attrs: Record<string, string>,
+  evalToken?: SectionTransformEvalToken
 ): Record<string, Value> {
   const out: Record<string, Value> = { tag: local };
   for (const [k, v] of Object.entries(attrs)) {
@@ -160,7 +172,20 @@ function shapeValueFromOpen(
       continue;
     }
     const n = Number(v);
-    out[k] = Number.isFinite(n) ? n : v;
+    if (Number.isFinite(n)) {
+      out[k] = n;
+      continue;
+    }
+    // Resolve `r="var(--topR)"` etc. — otherwise parseSectionShapes2D falls
+    // back to r=1 and the editor wire is tiny vs the evaluated solid.
+    if (evalToken) {
+      const resolved = evalToken(v.trim());
+      if (resolved != null && Number.isFinite(resolved)) {
+        out[k] = resolved;
+        continue;
+      }
+    }
+    out[k] = v;
   }
   return out;
 }
@@ -190,6 +215,8 @@ export class SectionProxy {
   private plane: PlaneHelper;
   private readonly profiles = new THREE.Group();
   private readonly profileByPath = new Map<string, THREE.Object3D>();
+  /** Live attr resolver for transform + profile numbers (`var` / `calc`). */
+  private evalToken: SectionTransformEvalToken | undefined;
 
   /**
    * Section XY plane helper in the section's transform frame.
@@ -279,13 +306,18 @@ export class SectionProxy {
   }
 
   /** Place under `parent` using section attrs from the document. */
-  syncFromDocument(content: string, parent: THREE.Object3D): void {
+  syncFromDocument(
+    content: string,
+    parent: THREE.Object3D,
+    evalToken?: SectionTransformEvalToken
+  ): void {
+    this.evalToken = evalToken;
     const attrs = readAttrsAtPath(content, this.path) ?? {};
     const parentKind =
       parentTreePath(this.path) != null
         ? nodeKindAtPath(content, parentTreePath(this.path)!)?.kind ?? null
         : null;
-    const T = sectionTransformMatrix(attrs, parentKind);
+    const T = sectionTransformMatrix(attrs, parentKind, evalToken);
 
     // Must decompose: TransformControls / updateMatrix() read TRS, not raw .matrix.
     // Pose is only s3dx:transform (frame-first); XY plane sits at section local identity.
@@ -316,7 +348,7 @@ export class SectionProxy {
       const shapePath = `${this.path}.${i}`;
       const shapeAttrs = readAttrsAtPath(content, shapePath) ?? {};
       const parsed = parseSectionShapes2D(
-        { shapes: [shapeValueFromOpen(open.local, shapeAttrs)] },
+        { shapes: [shapeValueFromOpen(open.local, shapeAttrs, this.evalToken)] },
         48
       )[0];
       if (!parsed || parsed.ring.length < 2) continue;
@@ -372,9 +404,10 @@ export class SectionProxy {
 export function createSectionProxy(
   content: string,
   path: string,
-  parent: THREE.Object3D
+  parent: THREE.Object3D,
+  evalToken?: SectionTransformEvalToken
 ): SectionProxy {
   const proxy = new SectionProxy(path, planeSizeFor(parent));
-  proxy.syncFromDocument(content, parent);
+  proxy.syncFromDocument(content, parent, evalToken);
   return proxy;
 }

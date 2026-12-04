@@ -4,17 +4,33 @@ import type { SelectOption } from "tdesign-vue-next";
 import { useI18n } from "@/i18n";
 import {
   BLEND_VALUES,
+  blendCurveSchematicGeom,
   blendSchematicGeom,
   isBlendValue,
   type BlendValue,
 } from "@/utils/blendSchematic";
 
-const props = defineProps<{
-  modelValue?: string;
-  clearable?: boolean;
-  placeholder?: string;
-  size?: "small" | "medium" | "large";
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue?: string;
+    clearable?: boolean;
+    placeholder?: string;
+    size?: "small" | "medium" | "large";
+    /**
+     * `loft` — wide→narrow silhouette (loft `blend`).
+     * `curve` — s(t) approach-law plot (animation `calcMode`).
+     */
+    schematic?: "loft" | "curve";
+    /** Attr used for localized value labels (`blend` | `calcMode`). */
+    attrName?: "blend" | "calcMode";
+    /** Animation `ease` — only affects curve schematics. */
+    ease?: string;
+  }>(),
+  {
+    schematic: "loft",
+    attrName: "blend",
+  }
+);
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
@@ -27,12 +43,56 @@ const { attrValueLabel } = useI18n();
 const SCH_W = 72;
 const SCH_H = 40;
 
-function schematicVNode(kind: BlendValue, className = "blend-schematic") {
+function labelFor(value: BlendValue): string {
+  return attrValueLabel(props.attrName, value);
+}
+
+function loftNodes(kind: BlendValue) {
   const g = blendSchematicGeom(kind, SCH_W, SCH_H);
+  return [
+    h("path", {
+      class: "blend-schematic__body",
+      d: g.outline,
+    }),
+    h("path", {
+      class: "blend-schematic__section",
+      d: g.startEdge,
+      fill: "none",
+    }),
+    h("path", {
+      class: "blend-schematic__section",
+      d: g.endEdge,
+      fill: "none",
+    }),
+  ];
+}
+
+function curveNodes(kind: BlendValue) {
+  const g = blendCurveSchematicGeom(
+    kind,
+    SCH_W,
+    SCH_H,
+    6,
+    5,
+    40,
+    props.ease
+  );
+  return [
+    h("path", {
+      class: "blend-schematic__curve",
+      d: g.curve,
+      fill: "none",
+    }),
+  ];
+}
+
+function schematicVNode(kind: BlendValue, className = "blend-schematic") {
+  const kids =
+    props.schematic === "curve" ? curveNodes(kind) : loftNodes(kind);
   return h(
     "svg",
     {
-      class: className,
+      class: [className, `blend-schematic--${props.schematic}`],
       viewBox: `0 0 ${SCH_W} ${SCH_H}`,
       width: SCH_W,
       height: SCH_H,
@@ -47,20 +107,7 @@ function schematicVNode(kind: BlendValue, className = "blend-schematic") {
         height: SCH_H - 1,
         rx: 2,
       }),
-      h("path", {
-        class: "blend-schematic__body",
-        d: g.outline,
-      }),
-      h("path", {
-        class: "blend-schematic__section",
-        d: g.startEdge,
-        fill: "none",
-      }),
-      h("path", {
-        class: "blend-schematic__section",
-        d: g.endEdge,
-        fill: "none",
-      }),
+      ...kids,
     ]
   );
 }
@@ -68,15 +115,11 @@ function schematicVNode(kind: BlendValue, className = "blend-schematic") {
 const options = computed<SelectOption[]>(() =>
   BLEND_VALUES.map((value) => ({
     value,
-    label: attrValueLabel("blend", value),
+    label: labelFor(value),
     content: () =>
       h("div", { class: "blend-option" }, [
         schematicVNode(value),
-        h(
-          "span",
-          { class: "blend-option__label" },
-          attrValueLabel("blend", value)
-        ),
+        h("span", { class: "blend-option__label" }, labelFor(value)),
       ]),
   }))
 );
@@ -97,8 +140,20 @@ const effective = computed((): BlendValue => {
   return "linear";
 });
 
-const currentGeom = computed(() =>
+const currentLoft = computed(() =>
   blendSchematicGeom(effective.value, SCH_W, SCH_H)
+);
+
+const currentCurve = computed(() =>
+  blendCurveSchematicGeom(
+    effective.value,
+    SCH_W,
+    SCH_H,
+    6,
+    5,
+    40,
+    props.ease
+  )
 );
 
 function onChange(v: unknown): void {
@@ -136,6 +191,7 @@ function onClear(): void {
       <div class="blend-value" :class="{ 'is-unset': isUnset }">
         <svg
           class="blend-schematic blend-schematic--inline"
+          :class="`blend-schematic--${schematic}`"
           :viewBox="`0 0 ${SCH_W} ${SCH_H}`"
           :width="SCH_W"
           :height="SCH_H"
@@ -149,21 +205,27 @@ function onClear(): void {
             :height="SCH_H - 1"
             rx="2"
           />
-          <path class="blend-schematic__body" :d="currentGeom.outline" />
           <path
-            class="blend-schematic__section"
-            :d="currentGeom.startEdge"
+            v-if="schematic === 'curve'"
+            class="blend-schematic__curve"
+            :d="currentCurve.curve"
             fill="none"
           />
-          <path
-            class="blend-schematic__section"
-            :d="currentGeom.endEdge"
-            fill="none"
-          />
+          <template v-else>
+            <path class="blend-schematic__body" :d="currentLoft.outline" />
+            <path
+              class="blend-schematic__section"
+              :d="currentLoft.startEdge"
+              fill="none"
+            />
+            <path
+              class="blend-schematic__section"
+              :d="currentLoft.endEdge"
+              fill="none"
+            />
+          </template>
         </svg>
-        <span class="blend-value__label">{{
-          attrValueLabel("blend", effective)
-        }}</span>
+        <span class="blend-value__label">{{ labelFor(effective) }}</span>
       </div>
     </template>
   </t-select>
@@ -237,6 +299,13 @@ function onClear(): void {
   stroke-linecap: square;
 }
 
+.blend-schematic__curve {
+  stroke: var(--td-brand-color, #0052d9);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .blend-value.is-unset .blend-schematic__body {
   fill: color-mix(
     in srgb,
@@ -246,7 +315,8 @@ function onClear(): void {
   stroke: var(--td-text-color-placeholder, #999);
 }
 
-.blend-value.is-unset .blend-schematic__section {
+.blend-value.is-unset .blend-schematic__section,
+.blend-value.is-unset .blend-schematic__curve {
   stroke: var(--td-text-color-placeholder, #999);
 }
 
@@ -301,5 +371,12 @@ function onClear(): void {
   stroke: var(--td-brand-color, #0052d9);
   stroke-width: 1.8;
   stroke-linecap: square;
+}
+
+.blend-option .blend-schematic__curve {
+  stroke: var(--td-brand-color, #0052d9);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 </style>

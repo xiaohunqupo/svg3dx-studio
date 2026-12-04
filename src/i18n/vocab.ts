@@ -232,6 +232,15 @@ export const BLEND_VALUE_LABELS = {
 
 export type BlendValueKey = keyof typeof BLEND_VALUE_LABELS;
 
+/** Animation `ease` direction (§10.1) — not texture `ease`. */
+export const ANIM_EASE_VALUE_LABELS = {
+  in: { zh: "缓入", en: "In" },
+  out: { zh: "缓出", en: "Out" },
+  inOut: { zh: "缓入缓出", en: "In-Out" },
+} as const satisfies Record<string, LocalePair>;
+
+export type AnimEaseValueKey = keyof typeof ANIM_EASE_VALUE_LABELS;
+
 /** Animation-element `fill` values (§10.1) — not drawable fill. */
 export const ANIM_FILL_VALUE_LABELS = {
   remove: { zh: "恢复", en: "Remove" },

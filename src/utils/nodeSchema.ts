@@ -5,7 +5,7 @@
 
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { attrFields as nsdefAttrFields } from "@/nsdef/index";
-import { BLEND_VALUES } from "@/utils/blendSchematic";
+import { BLEND_VALUES, EASE_VALUES } from "@/utils/blendSchematic";
 import { DEFAULT_FILL_HEX8 } from "@/utils/fillColor";
 import { containsExprCall } from "@/utils/exprKeywords";
 
@@ -1172,6 +1172,11 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
       placeholder: "linear",
       enumValues: BLEND_VALUES,
     },
+    {
+      name: "ease",
+      placeholder: "in",
+      enumValues: EASE_VALUES,
+    },
   ],
   animateTransform: [
     {
@@ -1199,6 +1204,11 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
       name: "calcMode",
       placeholder: "linear",
       enumValues: BLEND_VALUES,
+    },
+    {
+      name: "ease",
+      placeholder: "in",
+      enumValues: EASE_VALUES,
     },
   ],
 };

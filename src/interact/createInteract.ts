@@ -1200,6 +1200,23 @@ export class InteractViewport {
   }
 
   /**
+   * Resolve one `s3dx:transform` component for section overlays
+   * (`0`, `var(--H)`, `calc(...)`). Uses the live eval session when present.
+   */
+  private evalSectionTransformToken = (tok: string): number | null => {
+    const t = tok.trim();
+    if (!t) return null;
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t)) {
+      const n = Number(t);
+      return Number.isFinite(n) ? n : null;
+    }
+    const r = this.resolveAttr(t);
+    if (!r?.ok) return null;
+    const n = typeof r.value === "number" ? r.value : Number(r.value);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  /**
    * @param refresh when true (default), rebuild pose/profiles from the document.
    *   Pass false after highlight — rebuilding would dispose the highlighted lines.
    */
@@ -1214,7 +1231,11 @@ export class InteractViewport {
       if (refresh) {
         // Profiles are rebuilt — drop ghost backups first or restore hits disposed lines.
         this.restoreGhostsUnder(proxy.root);
-        proxy.syncFromDocument(this.document, parent);
+        proxy.syncFromDocument(
+          this.document,
+          parent,
+          this.evalSectionTransformToken
+        );
       }
     } else {
       if (proxy) {
@@ -1222,7 +1243,12 @@ export class InteractViewport {
         proxy.setDrillDim(false);
         proxy.dispose();
       }
-      proxy = createSectionProxy(this.document, path, parent);
+      proxy = createSectionProxy(
+        this.document,
+        path,
+        parent,
+        this.evalSectionTransformToken
+      );
       this.sectionProxies.set(path, proxy);
     }
     return proxy.root;
@@ -2200,7 +2226,8 @@ export class InteractViewport {
    */
   private ancestorGhostOpacity(depth: number): number {
     const d = Math.max(1, depth);
-    return Math.max(0.1, 0.36 * Math.pow(0.62, d - 1));
+    // Slightly higher than the old PBR fade — MeshBasic ghosts read softer.
+    return Math.max(0.12, 0.4 * Math.pow(0.62, d - 1));
   }
 
   /**
@@ -2282,26 +2309,56 @@ export class InteractViewport {
     if (obj.userData.drillGhost) return;
     const source = drawable.material;
     const list = Array.isArray(source) ? source : [source];
-    const clones = list.map((mat) => {
-      const clone = mat.clone();
-      const faded = clone as THREE.Material & {
-        opacity?: number;
-        transparent?: boolean;
-        depthWrite?: boolean;
-      };
-      const base =
-        typeof faded.opacity === "number" && Number.isFinite(faded.opacity)
-          ? faded.opacity
-          : 1;
-      faded.transparent = true;
-      faded.opacity = Math.min(base, opacity);
-      faded.depthWrite = false;
-      faded.needsUpdate = true;
-      return clone;
-    });
+    const clones = list.map((mat) => this.makeGhostMaterial(mat, opacity, !!drawable.isMesh));
     this.ghostBackups.push({ object: drawable, material: source, clones });
     drawable.material = Array.isArray(source) ? clones : clones[0]!;
     obj.userData.drillGhost = true;
+  }
+
+  /**
+   * Build a readable drill-ghost material.
+   * Opacity-only clones of MeshPhysicalMaterial + RoomEnvironment read as nearly
+   * solid (or vanish) after the PBR switch — use an unlit basic fade for meshes.
+   */
+  private makeGhostMaterial(
+    source: THREE.Material,
+    opacity: number,
+    asMesh: boolean
+  ): THREE.Material {
+    const src = source as THREE.Material & {
+      color?: THREE.Color;
+      opacity?: number;
+    };
+    const base =
+      typeof src.opacity === "number" && Number.isFinite(src.opacity)
+        ? src.opacity
+        : 1;
+    const alpha = Math.min(base, opacity);
+    if (asMesh) {
+      const color = src.color?.clone?.() ?? new THREE.Color(0x87abcc);
+      // Unlit + no tone map: PBR/IBL opacity fades were nearly invisible or
+      // looked solid. DoubleSide keeps thin/partial solids readable; alpha is
+      // scaled down so stacked faces do not turn opaque again.
+      return new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: alpha * 0.72,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+    }
+    const clone = source.clone();
+    const faded = clone as THREE.Material & {
+      opacity?: number;
+      transparent?: boolean;
+      depthWrite?: boolean;
+    };
+    faded.transparent = true;
+    faded.opacity = alpha;
+    faded.depthWrite = false;
+    faded.needsUpdate = true;
+    return clone;
   }
 
   private restoreGhosts(): void {

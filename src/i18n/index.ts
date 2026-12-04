@@ -7,6 +7,7 @@ import {
   type TagKey,
 } from "./messages";
 import {
+  ANIM_EASE_VALUE_LABELS,
   ANIM_FILL_VALUE_LABELS,
   ATTR_LABELS,
   BLEND_VALUE_LABELS,
@@ -21,6 +22,7 @@ import {
   TEXTURE_EASE_VALUE_LABELS,
   TEXTURE_FN_VALUE_LABELS,
   TEXTURE_WRAP_VALUE_LABELS,
+  type AnimEaseValueKey,
   type AnimFillValueKey,
   type AttrKey,
   type BlendValueKey,
@@ -188,8 +190,10 @@ export function attrValueLabel(attr: string, value: string): string {
     return hit ? hit[locale.value] : v;
   }
   if (attr === "ease") {
-    const hit = TEXTURE_EASE_VALUE_LABELS[v as TextureEaseValueKey];
-    return hit ? hit[locale.value] : v;
+    const anim = ANIM_EASE_VALUE_LABELS[v as AnimEaseValueKey];
+    if (anim) return anim[locale.value];
+    const tex = TEXTURE_EASE_VALUE_LABELS[v as TextureEaseValueKey];
+    return tex ? tex[locale.value] : v;
   }
   if (attr === "role") {
     const hit = ROLE_VALUE_LABELS[v as RoleValueKey];

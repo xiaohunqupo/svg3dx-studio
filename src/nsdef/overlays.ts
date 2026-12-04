@@ -98,6 +98,7 @@ const PLACEHOLDERS: Record<string, Record<string, string>> = {
     repeat: "1",
     fill: "remove",
     calcMode: "linear",
+    ease: "in",
   },
   animateTransform: {
     attributeName: "transform",
@@ -109,6 +110,7 @@ const PLACEHOLDERS: Record<string, Record<string, string>> = {
     repeat: "1",
     fill: "remove",
     calcMode: "linear",
+    ease: "in",
   },
   model: { mode: "solid" },
   material: { color: "#808080", metalness: "0", roughness: "0.5" },
