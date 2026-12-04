@@ -83,6 +83,9 @@ function ensureScene(el: HTMLDivElement): void {
   scene.add(key);
 
   textureRuntime = new TextureRuntime();
+  // Preview is small / low-power — keep AF modest from GPU caps.
+  const maxAf = renderer.capabilities.getMaxAnisotropy();
+  textureRuntime.setAnisotropy(Math.min(8, maxAf));
   textureRuntime.setOnUpdated(() => {
     if (!disposed) renderOnce();
   });
