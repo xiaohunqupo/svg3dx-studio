@@ -622,16 +622,19 @@ export async function runStudioChatTool(
         | "model"
         | "source"
         | "animTools"
+        | "smartToolbar"
         | "nodeParams";
       if (
         panel !== "model" &&
         panel !== "source" &&
         panel !== "animTools" &&
+        panel !== "smartToolbar" &&
         panel !== "nodeParams"
       ) {
         return {
           ok: false,
-          message: "panel must be model|source|animTools|nodeParams",
+          message:
+            "panel must be model|source|animTools|smartToolbar|nodeParams",
         };
       }
       if (args.visible === undefined) {

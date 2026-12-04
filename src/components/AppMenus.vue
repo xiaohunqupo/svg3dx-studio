@@ -23,6 +23,7 @@ const props = withDefaults(
     showModel?: boolean;
     showSource?: boolean;
     showAnimTools?: boolean;
+    showSmartToolbar?: boolean;
     showNodeParams?: boolean;
     canUndo?: boolean;
     canRedo?: boolean;
@@ -31,6 +32,7 @@ const props = withDefaults(
     showModel: true,
     showSource: false,
     showAnimTools: true,
+    showSmartToolbar: true,
     showNodeParams: true,
     canUndo: false,
     canRedo: false,
@@ -49,6 +51,7 @@ const emit = defineEmits<{
   "toggle-model": [];
   "toggle-source": [];
   "toggle-anim-tools": [];
+  "toggle-smart-toolbar": [];
   "toggle-node-params": [];
 }>();
 
@@ -66,6 +69,7 @@ const viewNodeParamsShortcut = `${modKey}1`;
 const viewModelShortcut = `${modKey}2`;
 const viewSourceShortcut = `${modKey}3`;
 const viewAnimToolsShortcut = `${modKey}4`;
+const viewSmartToolbarShortcut = `${modKey}5`;
 
 /**
  * Submenu already owns hover open/close on the <li>. Popup defaults to
@@ -90,6 +94,7 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
   else if (key === "view-model") emit("toggle-model");
   else if (key === "view-source") emit("toggle-source");
   else if (key === "view-anim-tools") emit("toggle-anim-tools");
+  else if (key === "view-smart-toolbar") emit("toggle-smart-toolbar");
   else if (key === "view-node-params") emit("toggle-node-params");
 };
 </script>
@@ -212,6 +217,18 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
             {{ t("app.viewAnimTools") }}
           </span>
           <span class="menu-shortcut">{{ viewAnimToolsShortcut }}</span>
+        </span>
+      </t-menu-item>
+      <li class="app-menu-divider" role="separator" />
+      <t-menu-item value="view-smart-toolbar">
+        <template #icon><EditIcon /></template>
+        <span class="menu-item-row">
+          <span class="menu-check-row">
+            <CheckIcon v-if="showSmartToolbar" class="menu-check" size="16px" />
+            <span v-else class="menu-check-slot" />
+            {{ t("app.viewSmartToolbar") }}
+          </span>
+          <span class="menu-shortcut">{{ viewSmartToolbarShortcut }}</span>
         </span>
       </t-menu-item>
     </t-submenu>

@@ -34,6 +34,7 @@ declare module 'vue' {
     SectionProfileEditorDialog: typeof import('./components/SectionProfileEditorDialog.vue')['default']
     SettingsMenu: typeof import('./components/SettingsMenu.vue')['default']
     ShapeSvgEditorDialog: typeof import('./components/ShapeSvgEditorDialog.vue')['default']
+    SmartNodeToolbar: typeof import('./components/SmartNodeToolbar.vue')['default']
     SourceEditorPanel: typeof import('./components/SourceEditorPanel.vue')['default']
     SourceSkeleton: typeof import('./components/skeletons/SourceSkeleton.vue')['default']
     StudioCopilotInner: typeof import('./components/StudioCopilotInner.vue')['default']

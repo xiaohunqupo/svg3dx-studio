@@ -22,6 +22,7 @@ export type StudioEditSnapshot = {
     model: boolean;
     source: boolean;
     animTools: boolean;
+    smartToolbar: boolean;
     nodeParams: boolean;
   };
   /** Stable reminders for the assistant. Handles are tree paths, not xml ids. */
@@ -103,7 +104,7 @@ export type StudioEditBridge = {
   ) => Promise<StudioEditToolResult>;
   deleteAtPath: (path: string) => Promise<StudioEditToolResult>;
   setPanel: (
-    panel: "model" | "source" | "animTools" | "nodeParams",
+    panel: "model" | "source" | "animTools" | "smartToolbar" | "nodeParams",
     visible: boolean
   ) => StudioEditToolResult;
 };

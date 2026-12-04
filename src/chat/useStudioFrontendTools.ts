@@ -470,9 +470,15 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "set_panel",
     description:
-      "Show/hide editor panels (View menu): model, source, animTools, nodeParams",
+      "Show/hide editor panels (View menu): model, source, animTools, smartToolbar, nodeParams",
     parameters: z.object({
-      panel: z.enum(["model", "source", "animTools", "nodeParams"]),
+      panel: z.enum([
+        "model",
+        "source",
+        "animTools",
+        "smartToolbar",
+        "nodeParams",
+      ]),
       visible: z.boolean(),
     }),
     handler: async (args) => run("set_panel", args),

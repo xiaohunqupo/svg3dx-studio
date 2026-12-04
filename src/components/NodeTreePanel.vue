@@ -2660,6 +2660,167 @@ function onMaterialMoreClick(
   }
 }
 
+const textureMoreOptions = computed<DropdownOption[]>(() => [
+  {
+    content: t("app.deleteNode"),
+    value: "delete",
+    theme: "error",
+    prefixIcon: menuPrefixIcon(DeleteIcon),
+  },
+]);
+
+function onTextureMoreClick(
+  texture: TreeItem,
+  item: { value?: string | number | object }
+): void {
+  if (item?.value === "delete") {
+    emit("deleteElement", { path: texture.value });
+  }
+}
+
+export type SmartToolbarSpec =
+  | { mode: "none" }
+  | { mode: "add"; title: string; run: () => void }
+  | {
+      mode: "menu";
+      options: DropdownOption[];
+      onClick: (item: { value?: string | number | object }) => void;
+    };
+
+/** Same add / more actions as the tree row for `path` (selection-driven toolbar). */
+function smartToolbarForPath(path: string | null | undefined): SmartToolbarSpec {
+  if (!path) return { mode: "none" };
+  const item = findItem(allTreeData.value, path);
+  if (!item?.meta.action) return { mode: "none" };
+  const action = item.meta.action;
+  switch (action) {
+    case "add-group":
+      return {
+        mode: "add",
+        title: t("app.addGroup"),
+        run: () => emit("addGroup"),
+      };
+    case "add-model":
+      return {
+        mode: "add",
+        title: t("app.addModel"),
+        run: () => emit("addModel"),
+      };
+    case "add-texture":
+      return {
+        mode: "add",
+        title: t("app.addTexture"),
+        run: () => emit("addTexture"),
+      };
+    case "add-material":
+      return {
+        mode: "add",
+        title: t("app.addMaterial"),
+        run: () => emit("addMaterial"),
+      };
+    case "add-animate":
+      return {
+        mode: "add",
+        title: t("app.addRootAnimate"),
+        run: () => emit("addRootAnimate"),
+      };
+    case "add-style":
+      return {
+        mode: "add",
+        title: t("app.addStyleCategory"),
+        run: () => emit("addStyleCategory"),
+      };
+    case "add-standard":
+      return {
+        mode: "add",
+        title: t("app.standardsAdd"),
+        run: () => {
+          void openAddStandards();
+        },
+      };
+    case "model-more":
+      return {
+        mode: "menu",
+        options: modelMoreOptions.value,
+        onClick: (opt) => onModelMoreClick(item, opt),
+      };
+    case "use-more":
+      return {
+        mode: "menu",
+        options: useMoreOptions(item),
+        onClick: (opt) => onUseMoreClick(item, opt),
+      };
+    case "add-child":
+      return {
+        mode: "menu",
+        options: groupMoreOptions.value,
+        onClick: (opt) => onGroupMoreClick(item, opt),
+      };
+    case "revolve-more":
+      return {
+        mode: "menu",
+        options: revolveMoreOptions.value,
+        onClick: (opt) => onRevolveMoreClick(item, opt),
+      };
+    case "sweep-more":
+      return {
+        mode: "menu",
+        options: sweepMoreOptions.value,
+        onClick: (opt) => onSweepMoreClick(item, opt),
+      };
+    case "section-more":
+      return {
+        mode: "menu",
+        options: sectionMoreOptions.value,
+        onClick: (opt) => onSectionMoreClick(item, opt),
+      };
+    case "path-more":
+      return {
+        mode: "menu",
+        options: pathMoreOptionsFor(item),
+        onClick: (opt) => onPathMoreClick(item, opt),
+      };
+    case "container-more":
+      return {
+        mode: "menu",
+        options: containerMoreOptionsFor(item),
+        onClick: (opt) => onContainerMoreClick(item, opt),
+      };
+    case "geom-more":
+      return {
+        mode: "menu",
+        options: geomMoreOptionsFor(item),
+        onClick: (opt) => onGeomMoreClick(item, opt),
+      };
+    case "material-more":
+      return {
+        mode: "menu",
+        options: materialMoreOptions.value,
+        onClick: (opt) => onMaterialMoreClick(item, opt),
+      };
+    case "texture-more":
+      return {
+        mode: "menu",
+        options: textureMoreOptions.value,
+        onClick: (opt) => onTextureMoreClick(item, opt),
+      };
+    case "style-more":
+      return {
+        mode: "menu",
+        options: styleMoreOptions.value,
+        onClick: (opt) => onStyleMoreClick(item, opt),
+      };
+    case "standard-more":
+      return {
+        mode: "menu",
+        options: standardMoreOptions.value,
+        onClick: (opt) => onStandardMoreClick(item, opt),
+      };
+    default:
+      return { mode: "none" };
+  }
+}
+
 function onStyleMoreClick(
   styleItem: TreeItem,
   item: { value?: string | number | object }
@@ -2790,7 +2951,12 @@ function resyncAfterHistory(path?: string | null): boolean {
   return false;
 }
 
-defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
+defineExpose({
+  syncAfterEdit,
+  selectPath,
+  resyncAfterHistory,
+  smartToolbarForPath,
+});
 </script>
 
 <template>
@@ -3216,6 +3382,29 @@ defineExpose({ syncAfterEdit, selectPath, resyncAfterHistory });
           trigger="click"
           placement="bottom-right"
           @click="(item) => onMaterialMoreClick(node.data as TreeItem, item)"
+        >
+          <t-button
+            class="tree-action"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+            @mousedown.stop
+            @click.stop
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
+        <t-dropdown
+          v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'texture-more'"
+          :options="textureMoreOptions"
+          :max-column-width="160"
+          :min-column-width="120"
+          trigger="click"
+          placement="bottom-right"
+          @click="(item) => onTextureMoreClick(node.data as TreeItem, item)"
         >
           <t-button
             class="tree-action"

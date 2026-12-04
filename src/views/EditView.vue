@@ -24,8 +24,10 @@ import ReposMenu from "@/components/ReposMenu.vue";
 import SettingsMenu from "@/components/SettingsMenu.vue";
 import NodeInspectorPanel from "@/components/NodeInspectorPanel.vue";
 import NodeTreePanel, {
+  type SmartToolbarSpec,
   type TreeSelectPayload,
 } from "@/components/NodeTreePanel.vue";
+import SmartNodeToolbar from "@/components/SmartNodeToolbar.vue";
 import OptimizeDialog from "@/components/OptimizeDialog.vue";
 import SectionProfileEditorDialog from "@/components/SectionProfileEditorDialog.vue";
 import SourceEditorPanel from "@/components/SourceEditorPanel.vue";
@@ -169,6 +171,7 @@ const SOURCE_DOCK_KEY = "svg3dx.studio.sourceDock";
 /** Legacy key — migrated into SOURCE_DOCK_KEY. */
 const SOURCE_SIDE_KEY_LEGACY = "svg3dx.studio.sourceSide";
 const SHOW_ANIM_TOOLS_KEY = "svg3dx.studio.showAnimTools";
+const SHOW_SMART_TOOLBAR_KEY = "svg3dx.studio.showSmartToolbar";
 const SHOW_NODE_PARAMS_KEY = "svg3dx.studio.showNodeParams";
 const NODE_PARAMS_DOCK_KEY = "svg3dx.studio.nodeParamsDock";
 /** Legacy key — migrated into NODE_PARAMS_DOCK_KEY. */
@@ -258,6 +261,7 @@ const sourceDock = ref<DockEdge>(
   readStoredDockWithLegacy(SOURCE_DOCK_KEY, SOURCE_SIDE_KEY_LEGACY, "left")
 );
 const showAnimTools = ref(readStoredBool(SHOW_ANIM_TOOLS_KEY, true));
+const showSmartToolbar = ref(readStoredBool(SHOW_SMART_TOOLBAR_KEY, true));
 const showNodeParams = ref(readStoredBool(SHOW_NODE_PARAMS_KEY, true));
 const nodeParamsDock = ref<DockEdge>(
   readStoredDockWithLegacy(
@@ -379,7 +383,18 @@ const treePanel = ref<{
   ) => void;
   selectPath: (path: string | null | undefined) => void;
   resyncAfterHistory: (path?: string | null) => boolean;
+  smartToolbarForPath: (path: string | null | undefined) => SmartToolbarSpec;
 } | null>(null);
+
+/** Refresh smart toolbar menus when selection or document structure changes. */
+const smartToolbarRevision = computed(
+  () =>
+    `${selected.value?.path ?? ""}|${draftContent.value.length}|${result.value ? 1 : 0}`
+);
+
+function resolveSmartToolbar(path: string | null): SmartToolbarSpec {
+  return treePanel.value?.smartToolbarForPath(path) ?? { mode: "none" };
+}
 const drillMarks = ref<{ path: string; n: number }[]>([]);
 const sectionEditorOpen = ref(false);
 const sectionEditorPath = ref("");
@@ -538,6 +553,10 @@ function persistViewFlags(): void {
     localStorage.setItem(SHOW_SOURCE_KEY, showSource.value ? "1" : "0");
     localStorage.setItem(SOURCE_DOCK_KEY, sourceDock.value);
     localStorage.setItem(SHOW_ANIM_TOOLS_KEY, showAnimTools.value ? "1" : "0");
+    localStorage.setItem(
+      SHOW_SMART_TOOLBAR_KEY,
+      showSmartToolbar.value ? "1" : "0"
+    );
     localStorage.setItem(SHOW_NODE_PARAMS_KEY, showNodeParams.value ? "1" : "0");
     localStorage.setItem(NODE_PARAMS_DOCK_KEY, nodeParamsDock.value);
   } catch {
@@ -565,6 +584,11 @@ function setSourceDock(dock: DockEdge): void {
 
 function setShowAnimTools(next: boolean): void {
   showAnimTools.value = next;
+  persistViewFlags();
+}
+
+function setShowSmartToolbar(next: boolean): void {
+  showSmartToolbar.value = next;
   persistViewFlags();
 }
 
@@ -699,6 +723,7 @@ function getEditSnapshot() {
       model: showModel.value,
       source: showSource.value,
       animTools: showAnimTools.value,
+      smartToolbar: showSmartToolbar.value,
       nodeParams: showNodeParams.value,
     },
     toolHints: AI_TOOL_HINTS,
@@ -1288,6 +1313,7 @@ onMounted(async () => {
       if (panel === "model") setShowModel(visible);
       else if (panel === "source") setShowSource(visible);
       else if (panel === "animTools") setShowAnimTools(visible);
+      else if (panel === "smartToolbar") setShowSmartToolbar(visible);
       else setShowNodeParams(visible);
       const snap = getEditSnapshot();
       if (panel === "model" && snap.panels.model !== visible && !visible) {
@@ -1430,14 +1456,18 @@ function onEditKeydown(e: KeyboardEvent): void {
     e.preventDefault();
     e.stopImmediatePropagation();
     void onRedo();
-  } else if (!e.shiftKey && (key === "1" || key === "2" || key === "3" || key === "4")) {
-    // View toggles: 1 node params / 2 model / 3 source / 4 anim tools.
+  } else if (
+    !e.shiftKey &&
+    (key === "1" || key === "2" || key === "3" || key === "4" || key === "5")
+  ) {
+    // View toggles: 1 node params / 2 model / 3 source / 4 anim / 5 smart toolbar.
     e.preventDefault();
     e.stopImmediatePropagation();
     if (key === "1") setShowNodeParams(!showNodeParams.value);
     else if (key === "2") setShowModel(!showModel.value);
     else if (key === "3") setShowSource(!showSource.value);
-    else setShowAnimTools(!showAnimTools.value);
+    else if (key === "4") setShowAnimTools(!showAnimTools.value);
+    else setShowSmartToolbar(!showSmartToolbar.value);
   }
 }
 
@@ -1934,11 +1964,14 @@ async function onDeleteUse(payload: { path: string }): Promise<void> {
   if (!content || content === draftContent.value) return;
   const selectPath = payload.path.startsWith("material:")
     ? "materials"
-    : treeParentPath(payload.path);
+    : payload.path.startsWith("texture:")
+      ? "textures"
+      : treeParentPath(payload.path);
   draftContent.value = content;
   if (
     (selected.value?.kind === "geometry" ||
-      selected.value?.kind === "material") &&
+      selected.value?.kind === "material" ||
+      selected.value?.kind === "texture") &&
     selected.value.path === payload.path
   ) {
     selected.value = null;
@@ -2557,6 +2590,7 @@ onBeforeUnmount(() => {
           :show-model="showModel"
           :show-source="showSource"
           :show-anim-tools="showAnimTools"
+          :show-smart-toolbar="showSmartToolbar"
           :show-node-params="showNodeParams"
           :can-undo="canUndo"
           :can-redo="canRedo"
@@ -2571,8 +2605,20 @@ onBeforeUnmount(() => {
           @toggle-model="setShowModel(!showModel)"
           @toggle-source="setShowSource(!showSource)"
           @toggle-anim-tools="setShowAnimTools(!showAnimTools)"
+          @toggle-smart-toolbar="setShowSmartToolbar(!showSmartToolbar)"
           @toggle-node-params="setShowNodeParams(!showNodeParams)"
         />
+        <div
+          v-if="pageReady && file && showSmartToolbar"
+          class="smart-toolbar-host"
+        >
+          <SmartNodeToolbar
+            :path="selected?.path ?? null"
+            :revision="smartToolbarRevision"
+            :resolve="resolveSmartToolbar"
+            @hide="setShowSmartToolbar(false)"
+          />
+        </div>
         <slot name="toolbar-extra" />
         <div class="right">
           <slot name="topbar-end">
@@ -2915,6 +2961,15 @@ onBeforeUnmount(() => {
 .product {
   font-weight: 600;
   font-size: 13px;
+}
+
+.smart-toolbar-host {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 8px;
 }
 
 .right {
