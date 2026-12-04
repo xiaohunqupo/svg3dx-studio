@@ -8,6 +8,7 @@ import {
   CutIcon,
   DeleteIcon,
   EditIcon,
+  FileAddIcon,
   FileCopyIcon,
   FileIcon,
   FilePasteIcon,
@@ -140,7 +141,7 @@ import {
   markLastDivider,
   menuPrefixIcon,
 } from "@/utils/menuIcon";
-import { slotFromPath } from "@/utils/nodeClipboard";
+import { canDuplicateAt, slotFromPath } from "@/utils/nodeClipboard";
 
 /**
  * Constructed solids that expose structural children in the editor tree
@@ -270,6 +271,7 @@ const emit = defineEmits<{
   /** Delete any geometry element by tree path (primitive / bool / nested, etc.). */
   deleteElement: [payload: { path: string }];
   deleteStyleCategory: [payload: { path: string; name: string }];
+  duplicateNode: [path: string];
   copyNode: [path: string];
   cutNode: [path: string];
   pasteNode: [path: string];
@@ -1185,7 +1187,7 @@ function pasteDisabledAt(path: string): boolean {
   return !(props.canPasteAtPath?.(path) ?? false);
 }
 
-/** Copy / cut / paste rows for a tree path (paste always listed; may be disabled). */
+/** Duplicate / copy / cut / paste rows (paste always listed; may be disabled). */
 function clipboardActionOptions(
   path: string,
   opts?: { copyCut?: boolean }
@@ -1193,6 +1195,16 @@ function clipboardActionOptions(
   void props.clipboardEpoch;
   const includeCopyCut = opts?.copyCut !== false && !!slotFromPath(path);
   const rows: DropdownOption[] = [];
+  const content = props.content ?? "";
+  // Duplicate only when the parent can host another of this kind (nsdef mount).
+  if (includeCopyCut && content && canDuplicateAt(path, content)) {
+    rows.push({
+      content: t("app.duplicate"),
+      value: "duplicate",
+      prefixIcon: menuPrefixIcon(FileAddIcon),
+      divider: true,
+    });
+  }
   if (includeCopyCut) {
     rows.push(
       {
@@ -1243,6 +1255,10 @@ function handleClipboardMenuValue(
   path: string,
   value: unknown
 ): boolean {
+  if (value === "duplicate") {
+    emit("duplicateNode", path);
+    return true;
+  }
   if (value === "copy") {
     emit("copyNode", path);
     return true;

@@ -5,11 +5,20 @@
  */
 
 import {
+  canMount,
+  canMountAnimation,
+  effectiveChildren,
+  elementOf,
+} from "@/nsdef/index";
+import {
   findRangeForTreePath,
+  insertXmlAfterPath,
   insertXmlAtPath,
+  isSyntheticTreePath,
   listChildOpensAtPath,
   nodeKindAtPath,
   parseTreePath,
+  readAttrsAtPath,
 } from "@/utils/nodeXmlEdit";
 import {
   allocateElementId,
@@ -41,26 +50,46 @@ const SECTION_ROOTS = new Set([
   "animations",
 ]);
 
-/** Parents under defs that may receive structural / geometry children. */
-const DEFS_CONTAINER_KINDS = new Set([
-  "group",
-  "bool-union",
-  "bool-subtract",
-  "bool-intersect",
-  "if",
-  "if-not",
-  "loop",
-  "revolve",
-  "sweep",
-  "extrude",
-  "loft",
-  "path",
-  "pipe",
-  "section",
-]);
-
 let clipboard: NodeClipboardPayload | null = null;
 let clipboardEpoch = 0;
+
+/** Normalize tree / clipboard kinds to nsdef mount tokens. */
+function pasteKindToken(kind: string): string {
+  const k = kind.trim();
+  if (!k) return k;
+  if (k === "group" || k === "g") return "svg:g";
+  if (k.toLowerCase() === "animatetransform") return "animateTransform";
+  return k;
+}
+
+/**
+ * Whether `childKind` may be inserted under `parentKind`, matching Add Child
+ * (nsdef `canMount` / `canMountAnimation`). Unknown vendor locals stay allowed
+ * on open hosts (`svg:g` or `children="*"`) so copy/paste of extension nodes
+ * is not blocked when only the core nsdef is loaded.
+ */
+function canPasteChildOnto(
+  childKind: string,
+  parentKind: string,
+  parentAttrs: Record<string, string> = {}
+): boolean {
+  const child = pasteKindToken(childKind);
+  const parent = pasteKindToken(parentKind);
+  if (!child || !parent) return false;
+
+  if (child === "animate" || child === "animateTransform") {
+    return canMountAnimation(child, parent);
+  }
+
+  if (canMount(child, parent, parentAttrs)) return true;
+
+  // Known core element rejected by canMount → deny (e.g. section under g).
+  if (child === "svg:g" || elementOf(child)) return false;
+
+  // Unknown / vendor: only onto open structural hosts.
+  const kids = effectiveChildren(parent, parentAttrs);
+  return parent === "svg:g" || kids.includes("*");
+}
 
 export function getClipboard(): NodeClipboardPayload | null {
   return clipboard;
@@ -120,13 +149,120 @@ export function sectionPasteSlot(section: string): NodeClipboardSlot | null {
   }
 }
 
-function isDefsContainerKind(kind: string): boolean {
-  return DEFS_CONTAINER_KINDS.has(kind.toLowerCase());
+/**
+ * Parent path that would receive a sibling duplicate of `path`, or a section
+ * root (`defs` / `models` / …). Null when the path cannot be duplicated in place.
+ */
+export function clipboardParentPath(path: string): string | null {
+  if (!path || SECTION_ROOTS.has(path)) return null;
+  if (isSyntheticTreePath(path)) return null;
+  if (path.startsWith("defs:")) {
+    const loc = parseTreePath(path);
+    if (!loc || loc.kind !== "group") return null;
+    if (loc.indices.length === 0) return "defs";
+    const parentIdx = loc.indices.slice(0, -1);
+    if (!parentIdx.length) return `defs:${loc.groupId}`;
+    return `defs:${loc.groupId}.${parentIdx.join(".")}`;
+  }
+  if (path.startsWith("model:")) {
+    const loc = parseTreePath(path);
+    if (!loc || loc.kind !== "model") return null;
+    if (loc.useIndex !== undefined) return `model:${loc.modelId}`;
+    return "models";
+  }
+  if (path.startsWith("material:")) return "materials";
+  if (path.startsWith("texture:")) return "textures";
+  if (path.startsWith("anim:")) return "animations";
+  return null;
+}
+
+/**
+ * True when `path` can be duplicated as the next sibling under its parent.
+ * Nested children are gated by the same nsdef mount rules as Add Child — so
+ * leaves / closed hosts that cannot accept another of this kind stay off.
+ */
+export function canDuplicateAt(path: string, content: string): boolean {
+  const slot = slotFromPath(path);
+  if (!slot || !content) return false;
+  const parent = clipboardParentPath(path);
+  if (!parent) return false;
+
+  if (SECTION_ROOTS.has(parent)) {
+    if (parent === "defs") return slot === "defs-group";
+    return sectionPasteSlot(parent) === slot;
+  }
+
+  const parentLoc = parseTreePath(parent);
+  if (parentLoc?.kind === "model" && parentLoc.useIndex === undefined) {
+    return slot === "use";
+  }
+
+  if (parentLoc?.kind === "group" || parent.startsWith("defs:")) {
+    if (slot !== "defs-group" && slot !== "defs-child") return false;
+    const xml = extractNodeXml(content, path);
+    if (!xml) return false;
+    const info = nodeKindAtPath(content, parent);
+    if (!info) return false;
+    // Top-level `<g>` parent — treat as svg:g.
+    const parentKind =
+      parentLoc?.kind === "group" && parentLoc.indices.length === 0
+        ? "svg:g"
+        : info.kind;
+    const attrs = readAttrsAtPath(content, parent) ?? {};
+    return canPasteChildOnto(rootTagKind(xml), parentKind, attrs);
+  }
+
+  return false;
+}
+
+/**
+ * Insert a remapped clone of `path` immediately after it. Does not touch the
+ * in-memory clipboard.
+ */
+export function duplicateNodeAt(
+  content: string,
+  path: string
+): PasteResult | null {
+  if (!canDuplicateAt(path, content)) return null;
+  const slot = slotFromPath(path);
+  const xmlRaw = extractNodeXml(content, path);
+  if (!slot || !xmlRaw) return null;
+  const remapped = remapSnippetIds(xmlRaw, content);
+  const xml = ensureTrailingNl(
+    remapped.xml,
+    content.includes("\r\n") ? "\r\n" : "\n"
+  );
+  const next = insertXmlAfterPath(content, path, xml);
+  if (!next) return null;
+  return {
+    content: next,
+    selectPath: selectPathAfterDuplicate(path, remapped.rootId, slot),
+  };
+}
+
+function selectPathAfterDuplicate(
+  path: string,
+  rootId: string,
+  slot: NodeClipboardSlot
+): string {
+  if (rootId) {
+    if (slot === "defs-group") return `defs:${rootId}`;
+    if (slot === "model") return `model:${rootId}`;
+    if (slot === "material") return `material:${rootId}`;
+    if (slot === "texture") return `texture:${rootId}`;
+  }
+  const dotted = /^(.*)\.(\d+)$/.exec(path);
+  if (dotted) return `${dotted[1]}.${Number(dotted[2]) + 1}`;
+  if (path.startsWith("anim:")) {
+    const n = Number(path.slice("anim:".length));
+    if (Number.isFinite(n)) return `anim:${n + 1}`;
+  }
+  return path;
 }
 
 /**
  * True when `anchorPath` can host `payload` as a **child** (last child insert).
- * Pass `content` so nested defs containers can be distinguished from leaves.
+ * Pass `content` so nested hosts can be checked with nsdef mount rules.
  */
 export function canPasteAt(
   anchorPath: string,
@@ -147,12 +283,15 @@ export function canPasteAt(
     if (payload.slot !== "defs-group" && payload.slot !== "defs-child") {
       return false;
     }
-    // Top-level `<g>` under defs always accepts nested groups / children.
-    if (loc.indices.length === 0) return true;
+    // Top-level `<g>` under defs — same mount rules as Add Child on svg:g.
+    if (loc.indices.length === 0) {
+      return canPasteChildOnto(payload.kind, "svg:g");
+    }
     if (!content) return false;
     const info = nodeKindAtPath(content, anchorPath);
     if (!info) return false;
-    return isDefsContainerKind(info.kind);
+    const attrs = readAttrsAtPath(content, anchorPath) ?? {};
+    return canPasteChildOnto(payload.kind, info.kind, attrs);
   }
 
   return false;

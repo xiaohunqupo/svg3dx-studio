@@ -116,8 +116,10 @@ import {
   replaceChildrenAtPath,
 } from "@/utils/nodeXmlEdit";
 import {
+  canDuplicateAt,
   canPasteAt,
   copyNodeFromPath,
+  duplicateNodeAt,
   getClipboardEpoch,
   pasteClipboardAt,
   slotFromPath,
@@ -262,6 +264,10 @@ const clipboardEpoch = ref(0);
 const canCopySelection = computed(() => {
   const path = selected.value?.path;
   return !!path && !!slotFromPath(path);
+});
+const canDuplicateSelection = computed(() => {
+  const path = selected.value?.path;
+  return !!path && canDuplicateAt(path, draftContent.value);
 });
 const canPasteSelection = computed(() => {
   void clipboardEpoch.value;
@@ -1479,6 +1485,11 @@ function onEditKeydown(e: KeyboardEvent): void {
     e.preventDefault();
     e.stopImmediatePropagation();
     void onRedo();
+  } else if (!e.shiftKey && key === "d") {
+    if (target?.closest?.(".cm-editor")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    void onDuplicateNode();
   } else if (!e.shiftKey && (key === "c" || key === "x" || key === "v")) {
     // Source editor keeps native text clipboard; node clipboard is for the tree.
     if (target?.closest?.(".cm-editor")) return;
@@ -1946,6 +1957,19 @@ function treeParentPath(path: string): string {
 
 function bumpClipboardEpoch(): void {
   clipboardEpoch.value = getClipboardEpoch();
+}
+
+/** Duplicate the node at `path` (or selection) as the next sibling. */
+async function onDuplicateNode(path?: string): Promise<void> {
+  const target = path ?? selected.value?.path;
+  if (!target || !file.value) return;
+  const result = duplicateNodeAt(draftContent.value, target);
+  if (!result) return;
+  draftContent.value = result.content;
+  await store.updateContent(file.value.id, result.content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit(result.selectPath, { select: "self" });
+  MessagePlugin.success(t("app.duplicatedNode"));
 }
 
 /** Copy the node at `path`, or the current selection when omitted. */
@@ -2735,6 +2759,7 @@ onBeforeUnmount(() => {
           :show-node-params="showNodeParams"
           :can-undo="canUndo"
           :can-redo="canRedo"
+          :can-duplicate="canDuplicateSelection"
           :can-copy="canCopySelection"
           :can-cut="canCopySelection"
           :can-paste="canPasteSelection"
@@ -2745,6 +2770,7 @@ onBeforeUnmount(() => {
           @back="goBrowse"
           @undo="() => onUndo({ focusSource: true })"
           @redo="() => onRedo({ focusSource: true })"
+          @duplicate="() => onDuplicateNode()"
           @copy="() => onCopyNode()"
           @cut="() => onCutNode()"
           @paste="() => onPasteNode()"
@@ -2831,6 +2857,7 @@ onBeforeUnmount(() => {
               @introduce-standards="onIntroduceStandards"
               @remove-standard="onRemoveStandard"
               @add-vendor-child="onAddVendorChild"
+              @duplicate-node="(p) => onDuplicateNode(p)"
               @copy-node="onCopyNode"
               @cut-node="(p) => onCutNode(p)"
               @paste-node="(p) => onPasteNode(p)"

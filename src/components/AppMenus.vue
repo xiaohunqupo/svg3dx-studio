@@ -6,6 +6,7 @@ import {
   CutIcon,
   DownloadIcon,
   EditIcon,
+  FileAddIcon,
   FileCopyIcon,
   FileIcon,
   FilePasteIcon,
@@ -29,6 +30,7 @@ const props = withDefaults(
     showNodeParams?: boolean;
     canUndo?: boolean;
     canRedo?: boolean;
+    canDuplicate?: boolean;
     canCopy?: boolean;
     canCut?: boolean;
     canPaste?: boolean;
@@ -41,6 +43,7 @@ const props = withDefaults(
     showNodeParams: true,
     canUndo: false,
     canRedo: false,
+    canDuplicate: false,
     canCopy: false,
     canCut: false,
     canPaste: false,
@@ -55,6 +58,7 @@ const emit = defineEmits<{
   back: [];
   undo: [];
   redo: [];
+  duplicate: [];
   copy: [];
   cut: [];
   paste: [];
@@ -74,6 +78,7 @@ const isMac =
 const modKey = isMac ? "⌘" : "Ctrl+";
 const undoShortcut = `${modKey}Z`;
 const redoShortcut = `${modKey}Y`;
+const duplicateShortcut = `${modKey}D`;
 const copyShortcut = `${modKey}C`;
 const cutShortcut = `${modKey}X`;
 const pasteShortcut = `${modKey}V`;
@@ -104,6 +109,8 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
     if (props.canUndo) emit("undo");
   } else if (key === "redo") {
     if (props.canRedo) emit("redo");
+  } else if (key === "duplicate") {
+    if (props.canDuplicate) emit("duplicate");
   } else if (key === "copy") {
     if (props.canCopy) emit("copy");
   } else if (key === "cut") {
@@ -182,6 +189,14 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
         <span class="menu-item-row">
           <span>{{ t("app.redo") }}</span>
           <span class="menu-shortcut">{{ redoShortcut }}</span>
+        </span>
+      </t-menu-item>
+      <li class="app-menu-divider" role="separator" />
+      <t-menu-item value="duplicate" :disabled="!canDuplicate">
+        <template #icon><FileAddIcon /></template>
+        <span class="menu-item-row">
+          <span>{{ t("app.duplicate") }}</span>
+          <span class="menu-shortcut">{{ duplicateShortcut }}</span>
         </span>
       </t-menu-item>
       <li class="app-menu-divider" role="separator" />
