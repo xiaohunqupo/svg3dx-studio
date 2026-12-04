@@ -15,7 +15,10 @@ import {
   replaceSelectionWithParam,
   simplifyExprDisplay,
 } from "@/utils/exprAttr";
-import { blankIfEqualsDefault } from "@/utils/attrDefault";
+import {
+  blankIfEqualsDefault,
+  normalizeAttrCommit,
+} from "@/utils/attrDefault";
 import { previewExprResult } from "@/utils/exprEval";
 import {
   EXPR_CONSTANT_ITEMS,
@@ -41,6 +44,8 @@ const props = withDefaults(
   defineProps<{
     modelValue?: string;
     placeholder?: string;
+    /** nsdef required — keep value even when it matches placeholder. */
+    required?: boolean;
     paramGroups?: ParamSourceGroup[];
     effectiveNames?: ReadonlySet<string> | Set<string>;
     /** Param bare-name → value, for the numeric preview under the field. */
@@ -54,6 +59,7 @@ const props = withDefaults(
   {
     modelValue: "",
     placeholder: "",
+    required: false,
     paramGroups: () => [],
     showResult: true,
     clearable: false,
@@ -234,7 +240,17 @@ function onDocPointerDown(e: PointerEvent): void {
 }
 
 function normalizeStored(stored: string): string {
-  // Studio rule: equal to placeholder/default → unset.
+  // Required: empty/default → commit default string (XML must keep it).
+  // Optional: empty/default → unset ("").
+  // Display blanking of required defaults is done by the inspector draft sync.
+  if (props.required) {
+    return normalizeAttrCommit(
+      stored,
+      props.placeholder,
+      undefined,
+      true
+    );
+  }
   return blankIfEqualsDefault(stored, props.placeholder);
 }
 

@@ -2760,6 +2760,7 @@ onBeforeUnmount(() => {
           class="smart-toolbar-host"
         >
           <SmartNodeToolbar
+            :key="selected?.path ?? 'none'"
             :path="selected?.path ?? null"
             :revision="smartToolbarRevision"
             :resolve="resolveSmartToolbar"

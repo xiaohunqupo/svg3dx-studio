@@ -4,6 +4,7 @@ import type {
   ContainerKind,
   GeometryKind,
 } from "@/types/file";
+import { buildCoreLeafSnippet } from "@/nsdef/index";
 import { extractRootProps } from "@/utils/styleClasses";
 
 /** New documents default to draft 0.2 (frame-first). Opening 0.1 files stays supported. */
@@ -15,34 +16,64 @@ export type AddChildMenuItem = {
   labelEn: string;
 };
 
+/** Leaf insert attrs come from nsdef required `default=` (optional defaults omitted). */
+function leafSnippet(kind: GeometryKind, fallback: string): string {
+  const fromNsdef = buildCoreLeafSnippet(kind);
+  if (!fromNsdef) return fallback;
+  // Useful non-default optional: quarter sector instead of full 360.
+  if (kind === "sector-cylinder") {
+    return fromNsdef.replace(/\/>$/, ` angle="90"/>`);
+  }
+  return fromNsdef;
+}
+
 const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
-  box: `<s3dx:box length="100" width="100" height="100"/>`,
-  cylinder: `<s3dx:cylinder diameter="100" height="100"/>`,
-  sphere: `<s3dx:sphere radius="50"/>`,
-  cone: `<s3dx:cone bottomDiameter="100" topDiameter="40" height="100"/>`,
-  torus: `<s3dx:torus diameter1="100" diameter2="25" angle="360"/>`,
-  wedge: `<s3dx:wedge length="100" width="100" height="100"/>`,
-  pyramid: `<s3dx:pyramid length="100" width="100" height="100"/>`,
-  prism: `<s3dx:prism points="0 0 0  100 0 0  100 100 0  0 100 0" height="100"/>`,
-  "sector-cylinder": `<s3dx:sector-cylinder diameter="100" height="100" angle="90"/>`,
-  line: `<s3dx:line from="0 0 0" to="100 0 0"/>`,
+  box: leafSnippet("box", `<s3dx:box length="100" width="100" height="100"/>`),
+  cylinder: leafSnippet(
+    "cylinder",
+    `<s3dx:cylinder diameter="100" height="100"/>`
+  ),
+  sphere: leafSnippet("sphere", `<s3dx:sphere radius="50"/>`),
+  cone: leafSnippet(
+    "cone",
+    `<s3dx:cone bottomDiameter="100" topDiameter="40" height="100"/>`
+  ),
+  torus: leafSnippet("torus", `<s3dx:torus diameter1="100" diameter2="25"/>`),
+  wedge: leafSnippet(
+    "wedge",
+    `<s3dx:wedge length="100" width="100" height="100"/>`
+  ),
+  pyramid: leafSnippet(
+    "pyramid",
+    `<s3dx:pyramid length="100" width="100" height="100"/>`
+  ),
+  prism: leafSnippet(
+    "prism",
+    `<s3dx:prism points="0 0 0  100 0 0  100 100 0  0 100 0" height="100"/>`
+  ),
+  "sector-cylinder": leafSnippet(
+    "sector-cylinder",
+    `<s3dx:sector-cylinder diameter="100" height="100" angle="90"/>`
+  ),
+  line: leafSnippet("line", `<s3dx:line from="0 0 0" to="100 0 0"/>`),
   arc: `<s3dx:arc form="angles" radius="100" startAngle="0" angle="90"/>`,
   path: `<s3dx:path form="segments">
         <s3dx:line from="0 0 0" to="100 0 0"/>
         <s3dx:arc form="ends" radius="50" from="100 0 0" to="150 0 50"/>
         <s3dx:line from="150 0 50" to="150 0 100"/>
       </s3dx:path>`,
+  // Constructs: required attrs written; optionals equal to nsdef default omitted.
   extrude: `<s3dx:extrude length="100">
         <s3dx:section>
           <path d="M 0 0 L 100 0 L 100 100 L 0 100 Z"/>
         </s3dx:section>
       </s3dx:extrude>`,
-  revolve: `<s3dx:revolve solid="true" angle="360">
+  revolve: `<s3dx:revolve>
         <s3dx:section s3dx:transform="matrix(1 0 0 0 0 1 0 -1 0 0 0 0)">
           <path d="M 40 0 L 100 0 L 100 100 L 40 60 Z"/>
         </s3dx:section>
       </s3dx:revolve>`,
-  loft: `<s3dx:loft solid="true" blend="linear">
+  loft: `<s3dx:loft>
         <s3dx:section>
           <path d="M -50 -50 L 50 -50 L 50 50 L -50 50 Z"/>
         </s3dx:section>
@@ -50,13 +81,13 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
           <circle cx="0" cy="0" r="40"/>
         </s3dx:section>
       </s3dx:loft>`,
-  sweep: `<s3dx:sweep orient="frenet" solid="true" outerCorner="round" innerCorner="round" outerCornerRadius="50" innerCornerRadius="50">
+  sweep: `<s3dx:sweep>
       <s3dx:section>
         <path d="M -20 -10 L 20 -10 L 20 10 L -20 10 Z"/>
       </s3dx:section>
       <s3dx:path form="polyline" points="0 0 0  100 0 0  100 0 100"/>
       </s3dx:sweep>`,
-  pipe: `<s3dx:pipe form="child" radius="20" innerRadius="16" outerCorner="round" innerCorner="round" outerCornerRadius="50" innerCornerRadius="50">
+  pipe: `<s3dx:pipe form="child" radius="20" innerRadius="16">
         <s3dx:path form="polyline" points="0 0 0  100 0 0  100 0 100"/>
       </s3dx:pipe>`,
   gltf: `<s3dx:gltf href="assets/model.glb"/>`,
@@ -78,14 +109,15 @@ const CONTAINER_SNIPPETS: Record<ContainerKind, string> = {
       </s3dx:if-not>`,
   "loop-points": `<s3dx:loop-points points="0 0 0  100 0 0  100 100 0  0 100 0">
       </s3dx:loop-points>`,
-  "loop-range": `<s3dx:loop-range start="0" end="3" step="1">
+  // step optional default 1 → omit; start/end required → write.
+  "loop-range": `<s3dx:loop-range start="0" end="3">
       </s3dx:loop-range>`,
 };
 
-/** Animation snippets (draft §10) — `repeat="0"` = indefinite loop. */
+/** Animation snippets (draft §10) — `repeat="0"` = indefinite (non-default). */
 const ANIMATION_SNIPPETS: Record<AnimationKind, string> = {
   animate: `<s3dx:animate attributeName="--H" from="0" to="100" dur="2s" repeat="0"/>`,
-  animateTransform: `<s3dx:animateTransform attributeName="transform" type="rotate" from="0 0 0" to="0 0 90" dur="2s" repeat="0"/>`,
+  animateTransform: `<s3dx:animateTransform type="rotate" from="0 0 0" to="0 0 90" dur="2s" repeat="0"/>`,
 };
 
 const DEFAULT_SNIPPETS: Record<Exclude<AddChildKind, "group" | "locator">, string> =

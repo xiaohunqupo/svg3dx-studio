@@ -103,7 +103,10 @@ import {
   isValidStyleCategoryName,
   listStyleCategories,
 } from "@/utils/styleClasses";
-import { blankIfEqualsDefault } from "@/utils/attrDefault";
+import {
+  blankIfEqualsDefault,
+  normalizeAttrCommit,
+} from "@/utils/attrDefault";
 import {
   inactiveFormAttrNames,
   inferPrimitiveForm,
@@ -356,8 +359,13 @@ function seedDraft(fields: FieldRow[], path: string): void {
       draft[f.name] = f.value;
       fillHexUi.value = fillToHex8(f.value);
     } else {
-      // Studio rule: value === placeholder/default → show as unset.
-      draft[f.name] = blankIfEqualsDefault(f.value, f.placeholder, f.name);
+      // Display: value === placeholder/default → unset (incl. required).
+      draft[f.name] = blankIfEqualsDefault(
+        f.value,
+        f.placeholder,
+        f.name,
+        f.required
+      );
     }
   }
 }
@@ -1452,16 +1460,24 @@ function commitField(_name: string): void {
     if (f.name === "s3dx:transform") {
       if (isIdentityTransformDisplay(raw)) raw = "";
     } else {
-      raw = blankIfEqualsDefault(raw, f.placeholder, f.name);
+      // Commit: required empty/default → write default; optional → omit.
+      raw = normalizeAttrCommit(raw, f.placeholder, f.name, f.required);
     }
-    // Keep draft aligned with the unset-default rule.
-    if (draft[f.name] !== raw) draft[f.name] = raw;
+    // Draft stays display-shaped (blank when equals default).
+    const display = blankIfEqualsDefault(
+      raw,
+      f.placeholder,
+      f.name,
+      f.required
+    );
+    if (draft[f.name] !== display) draft[f.name] = display;
     const next =
       f.name === "s3dx:transform" ? transformToAttr(raw) : raw;
+    // Compare against what is actually stored in XML (not re-normalized).
     const prev =
       f.name === "s3dx:transform"
         ? transformToAttr(f.value ?? "")
-        : blankIfEqualsDefault(f.value ?? "", f.placeholder, f.name);
+        : (f.value ?? "").trim();
     updates[f.name] = next;
     if (next !== prev) changed = true;
   }
@@ -3084,6 +3100,7 @@ defineExpose({ applyTransformPreview });
                       :placeholder="
                         row.field.placeholder || t('app.unsetHint')
                       "
+                      :required="!!row.field.required"
                       :param-groups="paramSourceGroups"
                       :effective-names="effectiveParamNames"
                       :param-values="effectiveParamValues"

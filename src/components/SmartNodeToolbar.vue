@@ -64,8 +64,11 @@ function optionLabel(opt: DropdownOption): string {
 
 function optionKey(opt: DropdownOption, index: number): string {
   const v = opt.value;
-  if (typeof v === "string" || typeof v === "number") return String(v);
-  return `opt-${index}`;
+  const base =
+    typeof v === "string" || typeof v === "number" ? String(v) : `opt-${index}`;
+  // Qualify with path so selection changes remount entries instead of reusing
+  // same option values (e.g. __add-anim) across unrelated nodes.
+  return `${props.path ?? ""}::${base}`;
 }
 
 function optionIcon(opt: DropdownOption): VNode | null {
@@ -140,11 +143,11 @@ function onMenuClick(item: DropdownOption): void {
     role="toolbar"
     :aria-label="t('app.smartToolbar')"
   >
-    <t-space
-      class="smart-tools"
-      align="center"
-      :size="2"
-    >
+    <!--
+      Plain flex row (not t-space): Space flattens Fragments and drops
+      Fragment keys, so multi-root v-for entries accumulate across selection.
+    -->
+    <div class="smart-tools">
       <template v-if="spec.mode === 'add'">
         <t-button
           class="smart-tool"
@@ -160,7 +163,11 @@ function onMenuClick(item: DropdownOption): void {
         </t-button>
       </template>
       <template v-else-if="spec.mode === 'menu'">
-        <template v-for="entry in entries" :key="entry.key">
+        <div
+          v-for="entry in entries"
+          :key="entry.key"
+          class="smart-tool-slot"
+        >
           <t-dropdown
             v-if="entry.kind === 'menu'"
             :options="entry.options"
@@ -210,9 +217,9 @@ function onMenuClick(item: DropdownOption): void {
             role="separator"
             aria-orientation="vertical"
           />
-        </template>
+        </div>
       </template>
-    </t-space>
+    </div>
 
     <t-button
       class="smart-hide"
@@ -242,6 +249,9 @@ function onMenuClick(item: DropdownOption): void {
 }
 
 .smart-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   min-width: 0;
   max-width: 100%;
   padding: 0 2px;
@@ -249,8 +259,11 @@ function onMenuClick(item: DropdownOption): void {
   scrollbar-width: thin;
 }
 
-.smart-tools :deep(.t-space-item) {
+.smart-tool-slot {
   display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .smart-tool-divider {

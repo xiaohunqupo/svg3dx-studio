@@ -128,6 +128,8 @@ export type NsdefAttrField = {
   labelKey?: string;
   /** Often seeded from nsdef `default`. */
   placeholder?: string;
+  /** From nsdef `use="required"`. */
+  required?: boolean;
   description?: string;
   descriptionZh?: string;
   enumValues?: readonly string[];

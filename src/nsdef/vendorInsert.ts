@@ -172,11 +172,11 @@ export function buildVendorElementSnippet(
 
   const attrs = resolvedAttrs(nsdef, el);
   const parts: string[] = [];
+  // Write required attrs only (default or stub). Optional equals-default → omit.
   for (const a of attrs) {
-    let value: string | undefined;
-    if (a.defaultValue != null && a.defaultValue !== "") {
-      value = a.defaultValue;
-    } else if (a.use === "required") {
+    if (a.use !== "required") continue;
+    let value: string | undefined = a.defaultValue;
+    if (value == null || value === "") {
       if (a.type === "enum" && a.enumValues?.length) {
         value = a.enumValues[0]!;
       } else if (a.type === "boolean") {
@@ -186,8 +186,6 @@ export function buildVendorElementSnippet(
       } else {
         value = "";
       }
-    } else {
-      continue;
     }
     const escaped = value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
     parts.push(`${a.name}="${escaped}"`);

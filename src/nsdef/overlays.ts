@@ -1,118 +1,23 @@
 /**
- * Studio-only AttrField overlays (placeholders + visibleWhen).
- * nsdef remains the authority for names / types / enums; these do not invent kinds.
+ * Studio-only AttrField overlays (placeholders + visibleWhen + label keys).
+ * nsdef remains the authority for names / types / enums / default=;
+ * overlays only fill gaps (no nsdef default) and UI visibility rules.
  */
 
 import type { NsdefAttrField } from "@/nsdef/types";
 
+/**
+ * Placeholder fallbacks when nsdef has no `default=`.
+ * Prefer putting recommended / when-omitted values on the nsdef attr itself.
+ */
 const PLACEHOLDERS: Record<string, Record<string, string>> = {
-  box: {
-    length: "100",
-    width: "100",
-    height: "100",
-  },
-  cylinder: {
-    diameter: "100",
-    height: "100",
-  },
-  sphere: { radius: "50" },
-  cone: {
-    bottomDiameter: "100",
-    topDiameter: "40",
-    height: "100",
-  },
-  torus: {
-    diameter1: "100",
-    diameter2: "25",
-    angle: "360",
-  },
-  wedge: {
-    length: "100",
-    width: "100",
-    height: "100",
-    topLength: "0",
-  },
-  pyramid: {
-    length: "100",
-    width: "100",
-    height: "100",
-    topLength: "0",
-  },
-  prism: {
-    points: "0 0 0  100 0 0  100 100 0  0 100 0",
-    height: "100",
-  },
-  "sector-cylinder": {
-    diameter: "100",
-    height: "100",
-    angle: "90",
-  },
-  line: { from: "0 0 0", to: "100 0 0" },
-  arc: {
-    form: "angles",
-    radius: "100",
-    startAngle: "0",
-    angle: "90",
-    from: "0 0 0",
-    to: "100 0 0",
-  },
-  path: {
-    form: "segments",
-    points: "0 0 0  100 0 0  100 0 100",
-  },
-  extrude: { length: "100" },
-  revolve: { angle: "360", solid: "true" },
-  loft: { solid: "true", blend: "linear" },
-  sweep: {
-    orient: "frenet",
-    refDir: "0 0 1",
-    solid: "true",
-    outerCorner: "round",
-    outerCornerRadius: "50",
-    innerCorner: "round",
-    innerCornerRadius: "50",
-    miterLimit: "4",
-  },
+  // Optional with no evaluator default (omit = solid pipe); UI example only.
   pipe: {
-    form: "child",
-    radius: "20",
     innerRadius: "16",
-    outerCorner: "round",
-    outerCornerRadius: "50",
-    innerCorner: "round",
-    innerCornerRadius: "50",
-    miterLimit: "4",
     path: "0 0 0  100 0 0  100 0 100",
   },
+  path: { form: "segments" },
   gltf: { href: "assets/model.glb" },
-  if: { test: "true" },
-  "if-not": { test: "true" },
-  "loop-points": { points: "0 0 0  100 0 0  100 100 0  0 100 0" },
-  "loop-range": { start: "0", end: "3", step: "1" },
-  animate: {
-    attributeName: "--H",
-    from: "0",
-    to: "100",
-    begin: "0s",
-    dur: "2s",
-    repeat: "1",
-    fill: "remove",
-    calcMode: "linear",
-    ease: "in",
-  },
-  animateTransform: {
-    attributeName: "transform",
-    type: "rotate",
-    from: "0 0 0",
-    to: "0 0 90",
-    begin: "0s",
-    dur: "2s",
-    repeat: "1",
-    fill: "remove",
-    calcMode: "linear",
-    ease: "in",
-  },
-  model: { mode: "solid" },
   material: { color: "#808080", metalness: "0", roughness: "0.5" },
 };
 

@@ -1,6 +1,10 @@
 /**
- * Studio rule: a value equal to the field default / placeholder is treated
- * as unset (empty), so clear sticks and the attr is omitted from XML.
+ * Studio attr default / placeholder normalization.
+ *
+ * Aligns with nsdef / spec §3.2:
+ * - optional + `default` → omit from XML when empty or equal to default
+ * - required + `default` → always write the default when empty or equal;
+ *   UI may still *display* as unset (placeholder) when equal to default
  */
 
 import {
@@ -53,14 +57,32 @@ function tokensEqualDefault(value: string, identity: string): boolean {
   return true;
 }
 
+function equalsDefaultHint(value: string, defaultHint: string): boolean {
+  const v = value.trim();
+  const d = defaultHint.trim();
+  if (!v || !d) return false;
+  if (
+    splitVecTokens(d).length === 12 &&
+    splitVecTokens(v).length === 12 &&
+    isIdentityTransformDisplay(v) &&
+    isIdentityTransformDisplay(d)
+  ) {
+    return true;
+  }
+  if (bothNumericEqual(v, d) || v === d) return true;
+  if (tokensEqualDefault(v, d)) return true;
+  return false;
+}
+
 /**
- * If `value` matches `defaultHint` (placeholder / schema default), return "".
- * Otherwise return the trimmed value.
+ * Editor display: value equal to placeholder/default → "" (show as unset).
+ * Applies to both required and optional so recommended defaults look unused.
  */
 export function blankIfEqualsDefault(
   value: string,
   defaultHint: string | undefined | null,
-  attrName?: string
+  attrName?: string,
+  _required?: boolean
 ): string {
   const v = (value ?? "").trim();
   if (!v) return "";
@@ -68,19 +90,32 @@ export function blankIfEqualsDefault(
 
   const d = (defaultHint ?? "").trim();
   if (!d) return v;
+  if (equalsDefaultHint(v, d)) return "";
+  return v;
+}
 
-  if (
-    attrName === "s3dx:transform" ||
-    (splitVecTokens(d).length === 12 && splitVecTokens(v).length === 12)
-  ) {
-    if (isIdentityTransformDisplay(v) && isIdentityTransformDisplay(d)) {
-      return "";
-    }
+/**
+ * Commit / store: what to write into XML.
+ * - optional: empty or equals default → omit ("")
+ * - required: empty or equals default → write the default string (must stay in XML)
+ */
+export function normalizeAttrCommit(
+  value: string,
+  defaultHint: string | undefined | null,
+  attrName?: string,
+  required?: boolean
+): string {
+  const v = (value ?? "").trim();
+  const d = (defaultHint ?? "").trim();
+
+  if (required) {
+    if (attrName && SKIP_DEFAULT_BLANK.has(attrName)) return v;
+    if (!v) return d;
+    if (d && equalsDefaultHint(v, d)) return d;
+    return v;
   }
 
-  if (bothNumericEqual(v, d) || v === d) return "";
-  if (tokensEqualDefault(v, d)) return "";
-  return v;
+  return blankIfEqualsDefault(v, d, attrName, false);
 }
 
 export function shouldBlankDefault(attrName: string): boolean {

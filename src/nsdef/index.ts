@@ -31,6 +31,33 @@ export function getCoreNsdef(): ParsedNsdef {
   return cached;
 }
 
+/**
+ * Self-closing `<s3dx:…/>` for a core leaf: writes every **required** attr
+ * using nsdef `default` (or a type stub). Optional attrs are omitted so
+ * hosts apply their when-omitted defaults.
+ */
+export function buildCoreLeafSnippet(localName: string): string | null {
+  const nsdef = getCoreNsdef();
+  const el = nsdef.elements[localName];
+  if (!el) return null;
+  const parts: string[] = [];
+  for (const a of resolvedAttrs(nsdef, el)) {
+    if (a.use !== "required") continue;
+    let value = a.defaultValue;
+    if (value == null || value === "") {
+      if (a.type === "enum" && a.enumValues?.length) value = a.enumValues[0]!;
+      else if (a.type === "boolean") value = "false";
+      else if (a.type === "number") value = "0";
+      else if (a.type === "href") value = "";
+      else value = "";
+    }
+    const escaped = value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    parts.push(`${a.name}="${escaped}"`);
+  }
+  const attrText = parts.length ? ` ${parts.join(" ")}` : "";
+  return `<s3dx:${localName}${attrText}/>`;
+}
+
 /** True when document xmlns:s3dx is the exploration driver URI. */
 export function isDraft02Namespace(uri: string | null | undefined): boolean {
   return !!uri && (uri === S3DX_DRAFT_02 || uri === OFFICIAL_STANDARD_NAMESPACE);
@@ -246,6 +273,7 @@ export function attrFields(
       boolean: a.type === "boolean",
       pointAttr: a.type === "point",
       placeholder: a.defaultValue,
+      required: a.use === "required",
       title: a.title,
       titleZh: a.titleZh,
       description: a.description,

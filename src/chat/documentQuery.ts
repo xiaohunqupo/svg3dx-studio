@@ -8,6 +8,8 @@
 
 import { extractDocumentMaterials } from "@/utils/documentMaterials";
 import { extractDocumentTextures } from "@/utils/documentTextures";
+import { getCoreNsdef } from "@/nsdef/index";
+import { resolvedAttrs } from "@/nsdef/parse";
 import {
   applyAttrsAtPath,
   listChildOpensAtPath,
@@ -1306,6 +1308,20 @@ const NUMBER_NAMES = new Set([
   "y",
 ]);
 
+function nsdefAttrMeta(
+  kind: string,
+  name: string
+): { required: boolean; defaultValue?: string } | null {
+  const el = getCoreNsdef().elements[kind];
+  if (!el) return null;
+  const a = resolvedAttrs(getCoreNsdef(), el).find((x) => x.name === name);
+  if (!a) return null;
+  return {
+    required: a.use === "required",
+    defaultValue: a.defaultValue,
+  };
+}
+
 function schemaParam(
   kind: string,
   name: string,
@@ -1314,6 +1330,7 @@ function schemaParam(
 ): SchemaParam {
   const values = ENUM_VALUES[`${kind}.${name}`];
   const anim = kind === "animate" || kind === "animateTransform";
+  const meta = nsdefAttrMeta(kind, name);
   let type = "string";
   if (values) type = name === "solid" || name === "active" ? "boolean" : "enum";
   else if (name === "material") type = "material";
@@ -1356,7 +1373,7 @@ function schemaParam(
       "Fewer than 3 XYZ triplets produces no mesh. Extrusion follows the polygon normal (XY base → +Z).";
   } else if (kind === "prism" && name === "height") {
     onInvalid =
-      "Omitted height evaluates as 1. A non-positive height is clamped to a tiny extrusion.";
+      "height is required (recommended insert 100). Missing height → no mesh. A non-positive height is clamped to a tiny extrusion.";
   } else if (type === "enum" || type === "boolean") {
     onInvalid = `Use one of: ${values!.join(", ")}.`;
   } else if (type === "xyz") {
@@ -1379,17 +1396,21 @@ function schemaParam(
   const param: SchemaParam = {
     name,
     type,
-    required: (REQUIRED_PARAMS[kind] ?? []).includes(name),
-    insertDefault: fallback,
+    required:
+      meta?.required ?? (REQUIRED_PARAMS[kind] ?? []).includes(name),
+    insertDefault: fallback ?? meta?.defaultValue ?? null,
     note,
     onInvalid,
   };
   if (kind === "prism" && name === "points") param.minCount = 3;
-  if (kind === "prism" && name === "height") param.whenOmitted = "1";
+  // Optional nsdef default = when-omitted evaluator value.
+  if (meta && !meta.required && meta.defaultValue) {
+    param.whenOmitted = meta.defaultValue;
+  }
   if (name === "repeat" && anim) {
     param.type = "number";
     param.min = 0;
-    param.whenOmitted = "1";
+    if (!param.whenOmitted) param.whenOmitted = "1";
   }
   if (name === "metalness" || name === "roughness" || name === "opacity") {
     param.min = 0;

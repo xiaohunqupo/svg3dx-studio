@@ -18,6 +18,8 @@ export type AttrField = {
   labelKey?: string;
   /** Placeholder / default hint when unset. */
   placeholder?: string;
+  /** From nsdef `use="required"` — must stay in XML; do not blank as default. */
+  required?: boolean;
   /** Short help under the input (enum meaning, units, etc.). */
   description?: string;
   /** Fixed enum choices — inspector shows a select; values are XML identifiers. */

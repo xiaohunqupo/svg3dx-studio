@@ -205,7 +205,7 @@ function expandParamsInExpr(
   return out;
 }
 
-/** Spaces around binary + - * /; keep `var(--x)` and math calls intact. */
+/** Spaces around binary + - * /; keep `var(--x)`, math calls, and dashed idents intact. */
 function beautifyCalcBody(expr: string): string {
   const parts: string[] = [];
   const protect = (m: string) => {
@@ -218,6 +218,13 @@ function beautifyCalcBody(expr: string): string {
     (m) => protect(m)
   );
   protectedExpr = mapMathCalls(protectedExpr, (call) => protect(call));
+  // Dashed bare / `--name` params (`loop-value`) must stay one token. Without
+  // this, stripping spaces then spacing `-` turns them into subtraction
+  // (`loop - value`), and expand writes `calc(loop - value * …)`.
+  protectedExpr = protectedExpr.replace(
+    /--[A-Za-z_][\w-]*|[A-Za-z_][\w-]*-[\w-]*/g,
+    (m) => protect(m)
+  );
 
   let t = protectedExpr.replace(/\s+/g, "");
   t = t.replace(/([+*/])/g, " $1 ");
