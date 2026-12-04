@@ -19,16 +19,22 @@ const SAMPLES_DIR = `samples/draft-${OFFICIAL_SAMPLES_DRAFT}`;
 const SAMPLES_API =
   `https://api.github.com/repos/xiaohunqupo/svg3dx/contents/${SAMPLES_DIR}?ref=main`;
 
-/** Document base for relative `s3dx:gltf` hrefs in official samples. */
+const ASSETS_API =
+  `https://api.github.com/repos/xiaohunqupo/svg3dx/contents/${SAMPLES_DIR}/assets?ref=main`;
+
+/** Document base for relative `s3dx:gltf` / image hrefs in official samples. */
 export const OFFICIAL_SAMPLES_BASE_URL =
   `https://raw.githubusercontent.com/xiaohunqupo/svg3dx/main/${SAMPLES_DIR}/`;
 
 const PREFERRED_SAMPLE = "draft-0.2-example.svg3dx";
 
+const SHARED_ASSET_RE = /\.(glb|gltf|png|jpe?g|webp)$/i;
+
 type GithubContentEntry = {
   name: string;
   type: string;
   download_url: string | null;
+  path?: string;
 };
 
 export type OfficialSampleAsset = {
@@ -40,7 +46,11 @@ export type OfficialSample = {
   name: string;
   content: string;
   documentBaseUrl?: string;
-  /** Sidecars unpacked from `.svg3dxz` (no base URL needed). */
+  /**
+   * Sidecars for the document. Packages: unzipped entries.
+   * Loose samples: shared `assets/*` referenced by the XML (so preview works
+   * without depending on a live documentBaseUrl fetch).
+   */
   packageAssets?: OfficialSampleAsset[];
 };
 
@@ -52,15 +62,56 @@ function isSampleFile(entry: GithubContentEntry): boolean {
   );
 }
 
+function isSharedAssetFile(entry: GithubContentEntry): boolean {
+  return (
+    entry.type === "file" &&
+    !!entry.download_url &&
+    SHARED_ASSET_RE.test(entry.name)
+  );
+}
+
 function sortSamples(a: OfficialSample, b: OfficialSample): number {
   if (a.name === PREFERRED_SAMPLE) return -1;
   if (b.name === PREFERRED_SAMPLE) return 1;
   return a.name.localeCompare(b.name);
 }
 
+function assetsReferencedByContent(
+  content: string,
+  shared: OfficialSampleAsset[]
+): OfficialSampleAsset[] {
+  return shared.filter((asset) => {
+    if (content.includes(asset.path)) return true;
+    const base = asset.path.split("/").pop();
+    return !!base && content.includes(base);
+  });
+}
+
+async function downloadSharedAssets(
+  entries: GithubContentEntry[]
+): Promise<OfficialSampleAsset[]> {
+  const files = entries.filter(isSharedAssetFile);
+  if (!files.length) return [];
+  return Promise.all(
+    files.map(async (file) => {
+      const res = await fetch(file.download_url!);
+      if (!res.ok) {
+        throw new Error(`Download asset ${file.name} failed (${res.status})`);
+      }
+      const path = `assets/${file.name}`;
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      return {
+        path,
+        blob: bytesToBlob(bytes, mimeForAssetPath(path)),
+      } satisfies OfficialSampleAsset;
+    })
+  );
+}
+
 async function downloadSamples(
   files: GithubContentEntry[],
-  documentBaseUrl: string
+  documentBaseUrl: string,
+  sharedAssets: OfficialSampleAsset[]
 ): Promise<OfficialSample[]> {
   const samples = await Promise.all(
     files.map(async (file) => {
@@ -73,17 +124,20 @@ async function downloadSamples(
         return {
           name: packageDisplayName(file.name),
           content: opened.mainXml,
-          // No documentBaseUrl — assets are embedded in the package (may be empty).
+          // Empty base — assets are embedded in the package (may be empty).
+          documentBaseUrl: "",
           packageAssets: opened.assets.map((a) => ({
             path: a.path,
             blob: bytesToBlob(a.bytes, mimeForAssetPath(a.path)),
           })),
         } satisfies OfficialSample;
       }
+      const content = await res.text();
       return {
         name: file.name,
-        content: await res.text(),
+        content,
         documentBaseUrl,
+        packageAssets: assetsReferencedByContent(content, sharedAssets),
       } satisfies OfficialSample;
     })
   );
@@ -94,17 +148,33 @@ async function downloadSamples(
 async function fetchLocalSamples(): Promise<OfficialSample[] | null> {
   if (!import.meta.env.DEV) return null;
   try {
-    const listRes = await fetch(
-      `/svg3dx-samples/?list=1&draft=${OFFICIAL_SAMPLES_DRAFT}`
-    );
+    const draft = OFFICIAL_SAMPLES_DRAFT;
+    const listRes = await fetch(`/svg3dx-samples/?list=1&draft=${draft}`);
     if (!listRes.ok) return null;
     const entries = (await listRes.json()) as GithubContentEntry[];
     if (!Array.isArray(entries) || !entries.length) return null;
     const files = entries.filter(isSampleFile);
     if (!files.length) return null;
+
+    let sharedAssets: OfficialSampleAsset[] = [];
+    try {
+      const assetsRes = await fetch(
+        `/svg3dx-samples/?list=assets&draft=${draft}`
+      );
+      if (assetsRes.ok) {
+        const assetEntries = (await assetsRes.json()) as GithubContentEntry[];
+        if (Array.isArray(assetEntries)) {
+          sharedAssets = await downloadSharedAssets(assetEntries);
+        }
+      }
+    } catch {
+      /* Loose samples can still try documentBaseUrl. */
+    }
+
     return downloadSamples(
       files,
-      `/svg3dx-samples/draft-${OFFICIAL_SAMPLES_DRAFT}/`
+      `/svg3dx-samples/draft-${draft}/`,
+      sharedAssets
     );
   } catch {
     return null;
@@ -135,7 +205,22 @@ export async function fetchOfficialSamples(): Promise<OfficialSample[]> {
     throw new Error(`Official samples directory empty (${SAMPLES_DIR})`);
   }
 
-  return downloadSamples(files, OFFICIAL_SAMPLES_BASE_URL);
+  let sharedAssets: OfficialSampleAsset[] = [];
+  try {
+    const assetsRes = await fetch(ASSETS_API, {
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (assetsRes.ok) {
+      const assetEntries = (await assetsRes.json()) as GithubContentEntry[];
+      if (Array.isArray(assetEntries)) {
+        sharedAssets = await downloadSharedAssets(assetEntries);
+      }
+    }
+  } catch {
+    /* optional */
+  }
+
+  return downloadSamples(files, OFFICIAL_SAMPLES_BASE_URL, sharedAssets);
 }
 
 export function preferredSampleName(samples: OfficialSample[]): string {

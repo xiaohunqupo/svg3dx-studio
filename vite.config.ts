@@ -113,9 +113,12 @@ export default defineConfig(({ command }) => ({
           const url = new URL(req.url ?? "/", "http://local");
           const rel = decodeURIComponent(url.pathname);
           // Directory listing for local official-sample fetch (draft track).
-          if (url.searchParams.get("list") === "1") {
+          const listMode = url.searchParams.get("list");
+          if (listMode === "1" || listMode === "assets") {
             const draft = url.searchParams.get("draft") || "0.2";
-            const dir = path.join(samplesDir, `draft-${draft}`);
+            const draftDir = path.join(samplesDir, `draft-${draft}`);
+            const dir =
+              listMode === "assets" ? path.join(draftDir, "assets") : draftDir;
             if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
               res.statusCode = 404;
               res.end(JSON.stringify({ error: `missing ${dir}` }));
@@ -123,15 +126,23 @@ export default defineConfig(({ command }) => ({
             }
             const names = fs
               .readdirSync(dir)
-              .filter((n) => /\.(svg3dx|svg|svg3dxz)$/i.test(n))
+              .filter((n) =>
+                listMode === "assets"
+                  ? /\.(glb|gltf|png|jpe?g|webp)$/i.test(n)
+                  : /\.(svg3dx|svg|svg3dxz)$/i.test(n)
+              )
               .sort();
+            const urlPrefix =
+              listMode === "assets"
+                ? `/svg3dx-samples/draft-${draft}/assets`
+                : `/svg3dx-samples/draft-${draft}`;
             res.setHeader("Content-Type", "application/json; charset=utf-8");
             res.end(
               JSON.stringify(
                 names.map((name) => ({
                   name,
                   type: "file",
-                  download_url: `/svg3dx-samples/draft-${draft}/${name}`,
+                  download_url: `${urlPrefix}/${name}`,
                 }))
               )
             );
@@ -155,7 +166,13 @@ export default defineConfig(({ command }) => ({
                 ? "model/gltf+json"
                 : ext === ".svg" || ext === ".svg3dx"
                   ? "image/svg+xml; charset=utf-8"
-                  : "application/octet-stream";
+                  : ext === ".png"
+                    ? "image/png"
+                    : ext === ".jpg" || ext === ".jpeg"
+                      ? "image/jpeg"
+                      : ext === ".webp"
+                        ? "image/webp"
+                        : "application/octet-stream";
           res.setHeader("Content-Type", type);
           fs.createReadStream(filePath).pipe(res);
         });

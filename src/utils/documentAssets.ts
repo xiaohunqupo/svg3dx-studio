@@ -286,10 +286,11 @@ export function packageTreePaths(
   ];
 }
 
-/** Replace all sidecars for a document with the given package assets. */
+/** Replace all sidecars for a document with the given package / sample assets. */
 export async function ingestPackageAssets(
   fileId: string,
-  assets: PackageAssetInput[]
+  assets: PackageAssetInput[],
+  origin: AssetOrigin = "package"
 ): Promise<void> {
   await deleteDocumentAssets(fileId);
   for (const asset of assets) {
@@ -302,6 +303,6 @@ export async function ingestPackageAssets(
     } else {
       blob = bytesToBlob(new Uint8Array(asset.bytes), mime);
     }
-    await putDocumentAsset(fileId, asset.path, blob, mime, "package");
+    await putDocumentAsset(fileId, asset.path, blob, mime, origin);
   }
 }

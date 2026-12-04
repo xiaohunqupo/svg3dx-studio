@@ -371,12 +371,15 @@ async function loadSample(): Promise<void> {
         // Explicit empty clears a previous HTTP base when replacing with a package.
         documentBaseUrl: sample.documentBaseUrl ?? "",
       });
+      const sidecars = (sample.packageAssets ?? []).map((a) => ({
+        path: a.path,
+        bytes: a.blob,
+      }));
+      // Packages → origin package; loose samples with shared assets/ → external.
       await ingestPackageAssets(
         file.id,
-        (sample.packageAssets ?? []).map((a) => ({
-          path: a.path,
-          bytes: a.blob,
-        }))
+        sidecars,
+        isSvg3dxzFileName(sample.name) ? "package" : "external"
       );
     }
     const preferred = preferredSampleName(samples);
