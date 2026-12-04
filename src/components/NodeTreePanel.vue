@@ -5,9 +5,12 @@ import {
   BrushIcon,
   CatalogIcon,
   ChartBubbleIcon,
+  CutIcon,
   DeleteIcon,
   EditIcon,
+  FileCopyIcon,
   FileIcon,
+  FilePasteIcon,
   FilterClearIcon,
   FolderOpenIcon,
   JumpIcon,
@@ -137,6 +140,7 @@ import {
   markLastDivider,
   menuPrefixIcon,
 } from "@/utils/menuIcon";
+import { slotFromPath } from "@/utils/nodeClipboard";
 
 /**
  * Constructed solids that expose structural children in the editor tree
@@ -238,6 +242,10 @@ const props = defineProps<{
   assetEntries?: DocumentAssetEntry[];
   /** True when the open document came from a `.svg3dxz` package. */
   isPackage?: boolean;
+  /** Bumps when the in-memory node clipboard changes. */
+  clipboardEpoch?: number;
+  /** Whether paste is valid with the current clipboard at this tree path. */
+  canPasteAtPath?: (path: string) => boolean;
 }>();
 
 const emit = defineEmits<{
@@ -262,6 +270,9 @@ const emit = defineEmits<{
   /** Delete any geometry element by tree path (primitive / bool / nested, etc.). */
   deleteElement: [payload: { path: string }];
   deleteStyleCategory: [payload: { path: string; name: string }];
+  copyNode: [path: string];
+  cutNode: [path: string];
+  pasteNode: [path: string];
   optimize: [];
   /** Patch document xmlns / metadata for newly introduced vendor standards. */
   introduceStandards: [entries: RegistryEntry[]];
@@ -1169,6 +1180,121 @@ function emitVendorInsert(
   return true;
 }
 
+function pasteDisabledAt(path: string): boolean {
+  void props.clipboardEpoch;
+  return !(props.canPasteAtPath?.(path) ?? false);
+}
+
+/** Copy / cut / paste rows for a tree path (paste always listed; may be disabled). */
+function clipboardActionOptions(
+  path: string,
+  opts?: { copyCut?: boolean }
+): DropdownOption[] {
+  void props.clipboardEpoch;
+  const includeCopyCut = opts?.copyCut !== false && !!slotFromPath(path);
+  const rows: DropdownOption[] = [];
+  if (includeCopyCut) {
+    rows.push(
+      {
+        content: t("app.copy"),
+        value: "copy",
+        prefixIcon: menuPrefixIcon(FileCopyIcon),
+      },
+      {
+        content: t("app.cut"),
+        value: "cut",
+        prefixIcon: menuPrefixIcon(CutIcon),
+      }
+    );
+  }
+  rows.push({
+    content: t("app.paste"),
+    value: "paste",
+    disabled: pasteDisabledAt(path),
+    prefixIcon: menuPrefixIcon(FilePasteIcon),
+  });
+  return rows;
+}
+
+/**
+ * Insert clipboard actions before delete (or at end).
+ * Dividers: preceding actions | clipboard | delete (when those blocks exist).
+ */
+function withClipboardActions(
+  path: string,
+  opts: DropdownOption[],
+  options?: { copyCut?: boolean }
+): DropdownOption[] {
+  const clip = clipboardActionOptions(path, options);
+  const deleteIdx = opts.findIndex(
+    (o) => o.value === "delete" || o.value === "standards-remove"
+  );
+  if (deleteIdx < 0) {
+    if (opts.length) markLastDivider(opts);
+    return [...opts, ...clip];
+  }
+  const before = opts.slice(0, deleteIdx);
+  if (before.length) markLastDivider(before);
+  markLastDivider(clip);
+  return [...before, ...clip, ...opts.slice(deleteIdx)];
+}
+
+function handleClipboardMenuValue(
+  path: string,
+  value: unknown
+): boolean {
+  if (value === "copy") {
+    emit("copyNode", path);
+    return true;
+  }
+  if (value === "cut") {
+    emit("cutNode", path);
+    return true;
+  }
+  if (value === "paste") {
+    if (pasteDisabledAt(path)) return true;
+    emit("pasteNode", path);
+    return true;
+  }
+  return false;
+}
+
+/** Section root (former Add button) → More: add | paste. */
+function sectionRootMoreOptions(
+  section: string,
+  addLabelKey: string,
+  addValue = "add"
+): DropdownOption[] {
+  void props.clipboardEpoch;
+  return [
+    {
+      content: t(addLabelKey),
+      value: addValue,
+      prefixIcon: menuPrefixIcon(AddIcon),
+      divider: true,
+    },
+    {
+      content: t("app.paste"),
+      value: "paste",
+      disabled: pasteDisabledAt(section),
+      prefixIcon: menuPrefixIcon(FilePasteIcon),
+    },
+  ];
+}
+
+function onSectionRootMoreClick(
+  section: string,
+  item: { value?: string | number | object },
+  onAdd: () => void
+): void {
+  const value = item?.value;
+  if (value === "add") {
+    onAdd();
+    return;
+  }
+  handleClipboardMenuValue(section, value);
+}
+
 /** Panel header “more” menu (document-level actions). */
 const panelMoreOptions = computed<DropdownOption[]>(() => {
   const opts: DropdownOption[] = [];
@@ -1266,8 +1392,8 @@ function assemblyChildCategories(parent: string): DropdownOption[] {
   ];
 }
 
-/** Group row “more” menu: nested group / categorized children / delete. */
-const groupMoreOptions = computed<DropdownOption[]>(() => {
+/** Group row “more” menu: nested group / categorized children / clipboard / delete. */
+function groupMoreOptionsFor(path: string): DropdownOption[] {
   const parent = "svg:g";
   const opts: DropdownOption[] = [
     {
@@ -1283,23 +1409,20 @@ const groupMoreOptions = computed<DropdownOption[]>(() => {
     ...assemblyChildCategories(parent),
   ];
   markLastDivider(opts);
-  opts.push(
-    {
-      content: t("app.addUseTo"),
-      value: "__use-in-model",
-      prefixIcon: menuPrefixIcon(Link1Icon),
-      children: modelUseTargetOptions(),
-      divider: true,
-    },
-    {
-      content: t("app.deleteNode"),
-      value: "delete",
-      theme: "error",
-      prefixIcon: menuPrefixIcon(DeleteIcon),
-    }
-  );
-  return opts;
-});
+  opts.push({
+    content: t("app.addUseTo"),
+    value: "__use-in-model",
+    prefixIcon: menuPrefixIcon(Link1Icon),
+    children: modelUseTargetOptions(),
+  });
+  opts.push({
+    content: t("app.deleteNode"),
+    value: "delete",
+    theme: "error",
+    prefixIcon: menuPrefixIcon(DeleteIcon),
+  });
+  return withClipboardActions(path, opts);
+}
 
 /**
  * Bool / if / loop “more” menu: same structural inserts as `<g>` (nsdef
@@ -1309,34 +1432,35 @@ function containerMoreOptionsFor(item: TreeItem): DropdownOption[] {
   const parent = containerKindOf(item);
   if (!parent) return geomMoreOptionsFor(item);
   const opts = assemblyChildCategories(parent);
-  markLastDivider(opts);
   opts.push({
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
     prefixIcon: menuPrefixIcon(DeleteIcon),
   });
-  return opts;
+  return withClipboardActions(item.value, opts);
 }
 
-/** Model row “more” menu: add use / delete. */
-const modelMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.addUse"),
-    value: "add-use",
-    prefixIcon: menuPrefixIcon(AddIcon),
-  },
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  },
-]);
+/** Model row “more” menu: add use / clipboard / delete. */
+function modelMoreOptionsFor(path: string): DropdownOption[] {
+  return withClipboardActions(path, [
+    {
+      content: t("app.addUse"),
+      value: "add-use",
+      prefixIcon: menuPrefixIcon(AddIcon),
+    },
+    {
+      content: t("app.deleteNode"),
+      value: "delete",
+      theme: "error",
+      prefixIcon: menuPrefixIcon(DeleteIcon),
+    },
+  ]);
+}
 
-/** Use / reference row “more” menu: jump (when href set) / delete. */
+/** Use / reference row “more” menu: jump (when href set) / clipboard / delete. */
 function useMoreOptions(item: TreeItem): DropdownOption[] {
-  return [
+  return withClipboardActions(item.value, [
     {
       content: t("app.jumpToHref"),
       value: "jump",
@@ -1349,18 +1473,20 @@ function useMoreOptions(item: TreeItem): DropdownOption[] {
       theme: "error",
       prefixIcon: menuPrefixIcon(DeleteIcon),
     },
-  ];
+  ]);
 }
 
-/** Delete-only menu for animation leaves (no nested children). */
-const animLeafMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  },
-]);
+/** Delete + clipboard menu for animation leaves (no nested children). */
+function animLeafMoreOptionsFor(path: string): DropdownOption[] {
+  return withClipboardActions(path, [
+    {
+      content: t("app.deleteNode"),
+      value: "delete",
+      theme: "error",
+      prefixIcon: menuPrefixIcon(DeleteIcon),
+    },
+  ]);
+}
 
 /**
  * Primitive / bool / other geometry “more” menu.
@@ -1371,7 +1497,7 @@ function geomMoreOptionsFor(item: TreeItem): DropdownOption[] {
   const kind =
     item.meta.node?.type === "primitive" ? item.meta.node.kind : "";
   if (kind === "animate" || kind === "animateTransform") {
-    return animLeafMoreOptions.value;
+    return animLeafMoreOptionsFor(item.value);
   }
   const animItems = animTransformMenuOn(kind || "svg:g");
   const opts: DropdownOption[] = [];
@@ -1380,14 +1506,13 @@ function geomMoreOptionsFor(item: TreeItem): DropdownOption[] {
       categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
     );
   }
-  markLastDivider(opts);
   opts.push({
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
     prefixIcon: menuPrefixIcon(DeleteIcon),
   });
-  return opts;
+  return withClipboardActions(item.value, opts);
 }
 
 function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
@@ -1399,7 +1524,10 @@ function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
 }
 
 /** Structural children from nsdef (revolve → section; sweep → section + path). */
-function constructMoreOptions(parentKind: string): DropdownOption[] {
+function constructMoreOptions(
+  parentKind: string,
+  path: string
+): DropdownOption[] {
   const kids = insertableChildren(parentKind);
   const opts: DropdownOption[] = [];
   for (const k of kids) {
@@ -1423,27 +1551,29 @@ function constructMoreOptions(parentKind: string): DropdownOption[] {
       });
     }
   }
-  markLastDivider(opts);
   opts.push({
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
     prefixIcon: menuPrefixIcon(DeleteIcon),
   });
-  return opts;
+  return withClipboardActions(path, opts);
 }
 
-const revolveMoreOptions = computed(() => constructMoreOptions("revolve"));
-const sweepMoreOptions = computed(() => constructMoreOptions("sweep"));
+function revolveMoreOptionsFor(path: string): DropdownOption[] {
+  return constructMoreOptions("revolve", path);
+}
+function sweepMoreOptionsFor(path: string): DropdownOption[] {
+  return constructMoreOptions("sweep", path);
+}
 
-/** Section leaf: edit profile in dialog / delete. */
-const sectionMoreOptions = computed<DropdownOption[]>(() => {
-  return [
+/** Section leaf: edit profile in dialog / clipboard / delete. */
+function sectionMoreOptionsFor(path: string): DropdownOption[] {
+  return withClipboardActions(path, [
     {
       content: t("app.editSectionProfile"),
       value: "edit-profile",
       prefixIcon: menuPrefixIcon(EditIcon),
-      divider: true,
     },
     {
       content: t("app.deleteNode"),
@@ -1451,18 +1581,20 @@ const sectionMoreOptions = computed<DropdownOption[]>(() => {
       theme: "error",
       prefixIcon: menuPrefixIcon(DeleteIcon),
     },
-  ];
-});
+  ]);
+}
 
-/** Material row “more” menu: delete. */
-const materialMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  },
-]);
+/** Material row “more” menu: clipboard / delete. */
+function materialMoreOptionsFor(path: string): DropdownOption[] {
+  return withClipboardActions(path, [
+    {
+      content: t("app.deleteNode"),
+      value: "delete",
+      theme: "error",
+      prefixIcon: menuPrefixIcon(DeleteIcon),
+    },
+  ]);
+}
 
 const standardMoreOptions = computed<DropdownOption[]>(() => [
   {
@@ -2411,39 +2543,39 @@ function labelHint(item: TreeItem | undefined): string {
   return "";
 }
 
-function onAddGroup(ev: Event): void {
-  ev.preventDefault();
-  ev.stopPropagation();
+function onAddGroup(ev?: Event): void {
+  ev?.preventDefault();
+  ev?.stopPropagation();
   emit("addGroup");
 }
 
-function onAddModel(ev: Event): void {
-  ev.preventDefault();
-  ev.stopPropagation();
+function onAddModel(ev?: Event): void {
+  ev?.preventDefault();
+  ev?.stopPropagation();
   emit("addModel");
 }
 
-function onAddMaterial(ev: Event): void {
-  ev.preventDefault();
-  ev.stopPropagation();
+function onAddMaterial(ev?: Event): void {
+  ev?.preventDefault();
+  ev?.stopPropagation();
   emit("addMaterial");
 }
 
-function onAddTexture(ev: Event): void {
-  ev.preventDefault();
-  ev.stopPropagation();
+function onAddTexture(ev?: Event): void {
+  ev?.preventDefault();
+  ev?.stopPropagation();
   emit("addTexture");
 }
 
-function onAddRootAnimate(ev: Event): void {
-  ev.preventDefault();
-  ev.stopPropagation();
+function onAddRootAnimate(ev?: Event): void {
+  ev?.preventDefault();
+  ev?.stopPropagation();
   emit("addRootAnimate");
 }
 
-function onAddStyleCategory(ev: Event): void {
-  ev.preventDefault();
-  ev.stopPropagation();
+function onAddStyleCategory(ev?: Event): void {
+  ev?.preventDefault();
+  ev?.stopPropagation();
   emit("addStyleCategory");
 }
 
@@ -2452,6 +2584,7 @@ function onModelMoreClick(
   item: { value?: string | number | object }
 ): void {
   const value = item?.value;
+  if (handleClipboardMenuValue(model.value, value)) return;
   const modelId = model.meta.modelId;
   if (!modelId) return;
   if (value === "add-use") {
@@ -2468,6 +2601,7 @@ function onUseMoreClick(
   item: { value?: string | number | object }
 ): void {
   const value = item?.value;
+  if (handleClipboardMenuValue(useItem.value, value)) return;
   if (value === "jump") {
     const groupId = useItem.meta.hrefGroupId;
     if (!groupId) return;
@@ -2490,6 +2624,7 @@ function onGeomMoreClick(
 ): void {
   const value = item?.value;
   if (isMenuCategoryValue(value)) return;
+  if (handleClipboardMenuValue(geom.value, value)) return;
   if (emitVendorInsert(geom.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: geom.value });
@@ -2510,6 +2645,7 @@ function onContainerMoreClick(
 ): void {
   const value = item?.value;
   if (isMenuCategoryValue(value)) return;
+  if (handleClipboardMenuValue(container.value, value)) return;
   if (emitVendorInsert(container.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: container.value });
@@ -2528,6 +2664,7 @@ function onRevolveMoreClick(
 ): void {
   const value = item?.value;
   if (isMenuCategoryValue(value)) return;
+  if (handleClipboardMenuValue(revolve.value, value)) return;
   if (emitVendorInsert(revolve.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: revolve.value });
@@ -2551,6 +2688,7 @@ function onSweepMoreClick(
 ): void {
   const value = item?.value;
   if (isMenuCategoryValue(value)) return;
+  if (handleClipboardMenuValue(sweep.value, value)) return;
   if (emitVendorInsert(sweep.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: sweep.value });
@@ -2609,14 +2747,13 @@ function pathMoreOptionsFor(item: TreeItem): DropdownOption[] {
       categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
     );
   }
-  markLastDivider(opts);
   opts.push({
     content: t("app.deleteNode"),
     value: "delete",
     theme: "error",
     prefixIcon: menuPrefixIcon(DeleteIcon),
   });
-  return opts;
+  return withClipboardActions(item.value, opts);
 }
 
 function onPathMoreClick(
@@ -2625,6 +2762,7 @@ function onPathMoreClick(
 ): void {
   const value = item?.value;
   if (isMenuCategoryValue(value)) return;
+  if (handleClipboardMenuValue(pathItem.value, value)) return;
   if (emitVendorInsert(pathItem.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: pathItem.value });
@@ -2641,6 +2779,7 @@ function onSectionMoreClick(
 ): void {
   const value = item?.value;
   if (isMenuCategoryValue(value)) return;
+  if (handleClipboardMenuValue(section.value, value)) return;
   if (emitVendorInsert(section.value, value)) return;
   if (value === "delete") {
     emit("deleteElement", { path: section.value });
@@ -2655,24 +2794,28 @@ function onMaterialMoreClick(
   material: TreeItem,
   item: { value?: string | number | object }
 ): void {
+  if (handleClipboardMenuValue(material.value, item?.value)) return;
   if (item?.value === "delete") {
     emit("deleteElement", { path: material.value });
   }
 }
 
-const textureMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  },
-]);
+function textureMoreOptionsFor(path: string): DropdownOption[] {
+  return withClipboardActions(path, [
+    {
+      content: t("app.deleteNode"),
+      value: "delete",
+      theme: "error",
+      prefixIcon: menuPrefixIcon(DeleteIcon),
+    },
+  ]);
+}
 
 function onTextureMoreClick(
   texture: TreeItem,
   item: { value?: string | number | object }
 ): void {
+  if (handleClipboardMenuValue(texture.value, item?.value)) return;
   if (item?.value === "delete") {
     emit("deleteElement", { path: texture.value });
   }
@@ -2696,33 +2839,40 @@ function smartToolbarForPath(path: string | null | undefined): SmartToolbarSpec 
   switch (action) {
     case "add-group":
       return {
-        mode: "add",
-        title: t("app.addGroup"),
-        run: () => emit("addGroup"),
+        mode: "menu",
+        options: sectionRootMoreOptions("defs", "app.addGroup"),
+        onClick: (opt) =>
+          onSectionRootMoreClick("defs", opt, () => emit("addGroup")),
       };
     case "add-model":
       return {
-        mode: "add",
-        title: t("app.addModel"),
-        run: () => emit("addModel"),
+        mode: "menu",
+        options: sectionRootMoreOptions("models", "app.addModel"),
+        onClick: (opt) =>
+          onSectionRootMoreClick("models", opt, () => emit("addModel")),
       };
     case "add-texture":
       return {
-        mode: "add",
-        title: t("app.addTexture"),
-        run: () => emit("addTexture"),
+        mode: "menu",
+        options: sectionRootMoreOptions("textures", "app.addTexture"),
+        onClick: (opt) =>
+          onSectionRootMoreClick("textures", opt, () => emit("addTexture")),
       };
     case "add-material":
       return {
-        mode: "add",
-        title: t("app.addMaterial"),
-        run: () => emit("addMaterial"),
+        mode: "menu",
+        options: sectionRootMoreOptions("materials", "app.addMaterial"),
+        onClick: (opt) =>
+          onSectionRootMoreClick("materials", opt, () => emit("addMaterial")),
       };
     case "add-animate":
       return {
-        mode: "add",
-        title: t("app.addRootAnimate"),
-        run: () => emit("addRootAnimate"),
+        mode: "menu",
+        options: sectionRootMoreOptions("animations", "app.addRootAnimate"),
+        onClick: (opt) =>
+          onSectionRootMoreClick("animations", opt, () =>
+            emit("addRootAnimate")
+          ),
       };
     case "add-style":
       return {
@@ -2741,7 +2891,7 @@ function smartToolbarForPath(path: string | null | undefined): SmartToolbarSpec 
     case "model-more":
       return {
         mode: "menu",
-        options: modelMoreOptions.value,
+        options: modelMoreOptionsFor(item.value),
         onClick: (opt) => onModelMoreClick(item, opt),
       };
     case "use-more":
@@ -2753,25 +2903,25 @@ function smartToolbarForPath(path: string | null | undefined): SmartToolbarSpec 
     case "add-child":
       return {
         mode: "menu",
-        options: groupMoreOptions.value,
+        options: groupMoreOptionsFor(item.value),
         onClick: (opt) => onGroupMoreClick(item, opt),
       };
     case "revolve-more":
       return {
         mode: "menu",
-        options: revolveMoreOptions.value,
+        options: revolveMoreOptionsFor(item.value),
         onClick: (opt) => onRevolveMoreClick(item, opt),
       };
     case "sweep-more":
       return {
         mode: "menu",
-        options: sweepMoreOptions.value,
+        options: sweepMoreOptionsFor(item.value),
         onClick: (opt) => onSweepMoreClick(item, opt),
       };
     case "section-more":
       return {
         mode: "menu",
-        options: sectionMoreOptions.value,
+        options: sectionMoreOptionsFor(item.value),
         onClick: (opt) => onSectionMoreClick(item, opt),
       };
     case "path-more":
@@ -2795,13 +2945,13 @@ function smartToolbarForPath(path: string | null | undefined): SmartToolbarSpec 
     case "material-more":
       return {
         mode: "menu",
-        options: materialMoreOptions.value,
+        options: materialMoreOptionsFor(item.value),
         onClick: (opt) => onMaterialMoreClick(item, opt),
       };
     case "texture-more":
       return {
         mode: "menu",
-        options: textureMoreOptions.value,
+        options: textureMoreOptionsFor(item.value),
         onClick: (opt) => onTextureMoreClick(item, opt),
       };
     case "style-more":
@@ -2872,6 +3022,7 @@ function onGroupMoreClick(
 ): void {
   const value = item?.value;
   if (isMenuCategoryValue(value)) return;
+  if (handleClipboardMenuValue(parent.value, value)) return;
 
   if (emitVendorInsert(parent.value, value)) return;
 
@@ -3054,84 +3205,129 @@ defineExpose({
           v-if="drillMark(node.data as TreeItem | undefined)"
           class="tree-drill-index"
         >{{ drillMark(node.data as TreeItem | undefined) }}</span>
-        <t-button
+        <t-dropdown
           v-if="(node.data as TreeItem | undefined)?.meta?.action === 'add-group'"
-          class="tree-action"
-          theme="default"
-          shape="square"
-          variant="text"
-          size="small"
-          :title="t('app.addGroup')"
-          :aria-label="t('app.addGroup')"
-          @click="onAddGroup"
-          @mousedown.stop
+          :options="sectionRootMoreOptions('defs', 'app.addGroup')"
+          :max-column-width="160"
+          :min-column-width="120"
+          trigger="click"
+          placement="bottom-right"
+          @click="(item) => onSectionRootMoreClick('defs', item, onAddGroup)"
         >
-          <template #icon><AddIcon /></template>
-        </t-button>
-        <t-button
+          <t-button
+            class="tree-action"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+            @mousedown.stop
+            @click.stop
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
+        <t-dropdown
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-model'
           "
-          class="tree-action"
-          theme="default"
-          shape="square"
-          variant="text"
-          size="small"
-          :title="t('app.addModel')"
-          :aria-label="t('app.addModel')"
-          @click="onAddModel"
-          @mousedown.stop
+          :options="sectionRootMoreOptions('models', 'app.addModel')"
+          :max-column-width="160"
+          :min-column-width="120"
+          trigger="click"
+          placement="bottom-right"
+          @click="(item) => onSectionRootMoreClick('models', item, onAddModel)"
         >
-          <template #icon><AddIcon /></template>
-        </t-button>
-        <t-button
+          <t-button
+            class="tree-action"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+            @mousedown.stop
+            @click.stop
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
+        <t-dropdown
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-texture'
           "
-          class="tree-action"
-          theme="default"
-          shape="square"
-          variant="text"
-          size="small"
-          :title="t('app.addTexture')"
-          :aria-label="t('app.addTexture')"
-          @click="onAddTexture"
-          @mousedown.stop
+          :options="sectionRootMoreOptions('textures', 'app.addTexture')"
+          :max-column-width="160"
+          :min-column-width="120"
+          trigger="click"
+          placement="bottom-right"
+          @click="(item) => onSectionRootMoreClick('textures', item, onAddTexture)"
         >
-          <template #icon><AddIcon /></template>
-        </t-button>
-        <t-button
+          <t-button
+            class="tree-action"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+            @mousedown.stop
+            @click.stop
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
+        <t-dropdown
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-material'
           "
-          class="tree-action"
-          theme="default"
-          shape="square"
-          variant="text"
-          size="small"
-          :title="t('app.addMaterial')"
-          :aria-label="t('app.addMaterial')"
-          @click="onAddMaterial"
-          @mousedown.stop
+          :options="sectionRootMoreOptions('materials', 'app.addMaterial')"
+          :max-column-width="160"
+          :min-column-width="120"
+          trigger="click"
+          placement="bottom-right"
+          @click="(item) => onSectionRootMoreClick('materials', item, onAddMaterial)"
         >
-          <template #icon><AddIcon /></template>
-        </t-button>
-        <t-button
+          <t-button
+            class="tree-action"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+            @mousedown.stop
+            @click.stop
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
+        <t-dropdown
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-animate'
           "
-          class="tree-action"
-          theme="default"
-          shape="square"
-          variant="text"
-          size="small"
-          :title="t('app.addRootAnimate')"
-          :aria-label="t('app.addRootAnimate')"
-          @click="onAddRootAnimate"
-          @mousedown.stop
+          :options="sectionRootMoreOptions('animations', 'app.addRootAnimate')"
+          :max-column-width="160"
+          :min-column-width="120"
+          trigger="click"
+          placement="bottom-right"
+          @click="(item) => onSectionRootMoreClick('animations', item, onAddRootAnimate)"
         >
-          <template #icon><AddIcon /></template>
-        </t-button>
+          <t-button
+            class="tree-action"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+            @mousedown.stop
+            @click.stop
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
         <t-button
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-style'
@@ -3166,7 +3362,7 @@ defineExpose({
         </t-button>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'model-more'"
-          :options="modelMoreOptions"
+          :options="modelMoreOptionsFor((node.data as TreeItem).value)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"
@@ -3212,7 +3408,7 @@ defineExpose({
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'add-child'"
-          :options="groupMoreOptions"
+          :options="groupMoreOptionsFor((node.data as TreeItem).value)"
           :max-column-width="200"
           :min-column-width="120"
           :max-height="560"
@@ -3236,7 +3432,7 @@ defineExpose({
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'revolve-more'"
-          :options="revolveMoreOptions"
+          :options="revolveMoreOptionsFor((node.data as TreeItem).value)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"
@@ -3259,7 +3455,7 @@ defineExpose({
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'sweep-more'"
-          :options="sweepMoreOptions"
+          :options="sweepMoreOptionsFor((node.data as TreeItem).value)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"
@@ -3282,7 +3478,7 @@ defineExpose({
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'section-more'"
-          :options="sectionMoreOptions"
+          :options="sectionMoreOptionsFor((node.data as TreeItem).value)"
           :max-column-width="200"
           :min-column-width="120"
           :max-height="560"
@@ -3376,7 +3572,7 @@ defineExpose({
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'material-more'"
-          :options="materialMoreOptions"
+          :options="materialMoreOptionsFor((node.data as TreeItem).value)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"
@@ -3399,7 +3595,7 @@ defineExpose({
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'texture-more'"
-          :options="textureMoreOptions"
+          :options="textureMoreOptionsFor((node.data as TreeItem).value)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"

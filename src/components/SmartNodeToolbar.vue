@@ -39,23 +39,24 @@ const VNodeHost = defineComponent({
   },
 });
 
-type ToolbarEntry =
+type ToolbarEntry = {
+  key: string;
+  label: string;
+  icon: VNode | null;
+  /** Match TDesign dropdown: line after this item (same as tree More). */
+  dividerAfter: boolean;
+} & (
   | {
-      key: string;
       kind: "leaf";
-      label: string;
       disabled?: boolean;
       danger?: boolean;
-      icon: VNode | null;
       option: DropdownOption;
     }
   | {
-      key: string;
       kind: "menu";
-      label: string;
-      icon: VNode | null;
       options: DropdownOption[];
-    };
+    }
+);
 
 function optionLabel(opt: DropdownOption): string {
   return String(opt.content ?? opt.value ?? "");
@@ -81,30 +82,36 @@ function optionIcon(opt: DropdownOption): VNode | null {
 const entries = computed<ToolbarEntry[]>(() => {
   const s = spec.value;
   if (s.mode !== "menu") return [];
-  return s.options
-    .filter((opt) => optionLabel(opt).trim().length > 0)
-    .map((opt, index) => {
-      const kids = opt.children;
-      const icon = optionIcon(opt);
-      if (kids && kids.length) {
-        return {
-          key: optionKey(opt, index),
-          kind: "menu" as const,
-          label: optionLabel(opt),
-          icon,
-          options: kids,
-        };
-      }
+  const visible = s.options
+    .map((opt, index) => ({ opt, index }))
+    .filter(({ opt }) => optionLabel(opt).trim().length > 0);
+  return visible.map(({ opt, index }, visibleIndex) => {
+    const kids = opt.children;
+    const icon = optionIcon(opt);
+    // Skip trailing divider (nothing after in the toolbar row).
+    const dividerAfter =
+      !!opt.divider && visibleIndex < visible.length - 1;
+    if (kids && kids.length) {
       return {
         key: optionKey(opt, index),
-        kind: "leaf" as const,
+        kind: "menu" as const,
         label: optionLabel(opt),
-        disabled: !!opt.disabled,
-        danger: opt.theme === "error",
         icon,
-        option: opt,
+        options: kids,
+        dividerAfter,
       };
-    });
+    }
+    return {
+      key: optionKey(opt, index),
+      kind: "leaf" as const,
+      label: optionLabel(opt),
+      disabled: !!opt.disabled,
+      danger: opt.theme === "error",
+      icon,
+      option: opt,
+      dividerAfter,
+    };
+  });
 });
 
 const hasActions = computed(
@@ -197,6 +204,12 @@ function onMenuClick(item: DropdownOption): void {
             <VNodeHost v-if="entry.icon" :node="entry.icon" />
             <MoreIcon v-else size="16px" />
           </t-button>
+          <span
+            v-if="entry.dividerAfter"
+            class="smart-tool-divider"
+            role="separator"
+            aria-orientation="vertical"
+          />
         </template>
       </template>
     </t-space>
@@ -238,6 +251,13 @@ function onMenuClick(item: DropdownOption): void {
 
 .smart-tools :deep(.t-space-item) {
   display: inline-flex;
+}
+
+.smart-tool-divider {
+  display: block;
+  width: 1px;
+  height: 16px;
+  background: var(--svg3dx-chrome-divider);
 }
 
 .smart-tool {

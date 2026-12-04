@@ -3,10 +3,12 @@ import {
   Chart3DIcon,
   CheckIcon,
   CodeIcon,
+  CutIcon,
   DownloadIcon,
   EditIcon,
   FileCopyIcon,
   FileIcon,
+  FilePasteIcon,
   FilterClearIcon,
   ForwardIcon,
   RollbackIcon,
@@ -27,6 +29,9 @@ const props = withDefaults(
     showNodeParams?: boolean;
     canUndo?: boolean;
     canRedo?: boolean;
+    canCopy?: boolean;
+    canCut?: boolean;
+    canPaste?: boolean;
   }>(),
   {
     showModel: true,
@@ -36,6 +41,9 @@ const props = withDefaults(
     showNodeParams: true,
     canUndo: false,
     canRedo: false,
+    canCopy: false,
+    canCut: false,
+    canPaste: false,
   }
 );
 
@@ -47,6 +55,9 @@ const emit = defineEmits<{
   back: [];
   undo: [];
   redo: [];
+  copy: [];
+  cut: [];
+  paste: [];
   optimize: [];
   "toggle-model": [];
   "toggle-source": [];
@@ -63,6 +74,9 @@ const isMac =
 const modKey = isMac ? "⌘" : "Ctrl+";
 const undoShortcut = `${modKey}Z`;
 const redoShortcut = `${modKey}Y`;
+const copyShortcut = `${modKey}C`;
+const cutShortcut = `${modKey}X`;
+const pasteShortcut = `${modKey}V`;
 const saveShortcut = `${modKey}S`;
 const saveAsShortcut = isMac ? "⇧⌘S" : "Ctrl+Shift+S";
 const viewNodeParamsShortcut = `${modKey}1`;
@@ -90,6 +104,12 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
     if (props.canUndo) emit("undo");
   } else if (key === "redo") {
     if (props.canRedo) emit("redo");
+  } else if (key === "copy") {
+    if (props.canCopy) emit("copy");
+  } else if (key === "cut") {
+    if (props.canCut) emit("cut");
+  } else if (key === "paste") {
+    if (props.canPaste) emit("paste");
   } else if (key === "optimize") emit("optimize");
   else if (key === "view-model") emit("toggle-model");
   else if (key === "view-source") emit("toggle-source");
@@ -162,6 +182,28 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
         <span class="menu-item-row">
           <span>{{ t("app.redo") }}</span>
           <span class="menu-shortcut">{{ redoShortcut }}</span>
+        </span>
+      </t-menu-item>
+      <li class="app-menu-divider" role="separator" />
+      <t-menu-item value="copy" :disabled="!canCopy">
+        <template #icon><FileCopyIcon /></template>
+        <span class="menu-item-row">
+          <span>{{ t("app.copy") }}</span>
+          <span class="menu-shortcut">{{ copyShortcut }}</span>
+        </span>
+      </t-menu-item>
+      <t-menu-item value="cut" :disabled="!canCut">
+        <template #icon><CutIcon /></template>
+        <span class="menu-item-row">
+          <span>{{ t("app.cut") }}</span>
+          <span class="menu-shortcut">{{ cutShortcut }}</span>
+        </span>
+      </t-menu-item>
+      <t-menu-item value="paste" :disabled="!canPaste">
+        <template #icon><FilePasteIcon /></template>
+        <span class="menu-item-row">
+          <span>{{ t("app.paste") }}</span>
+          <span class="menu-shortcut">{{ pasteShortcut }}</span>
         </span>
       </t-menu-item>
       <li class="app-menu-divider" role="separator" />

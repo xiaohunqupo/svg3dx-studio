@@ -110,10 +110,18 @@ import {
   insertXmlAtPath,
   nodeKindAtPath,
   normalizeXmlNewlines,
+  parseTreePath,
   readAttrsAtPath,
   removeElementAtPath,
   replaceChildrenAtPath,
 } from "@/utils/nodeXmlEdit";
+import {
+  canPasteAt,
+  copyNodeFromPath,
+  getClipboardEpoch,
+  pasteClipboardAt,
+  slotFromPath,
+} from "@/utils/nodeClipboard";
 import { applyDocumentEdits, type DocumentOp } from "@/chat/documentEdits";
 import {
   applyAttrsToSnippet,
@@ -249,6 +257,21 @@ const undoStack = ref<string[]>([]);
 const redoStack = ref<string[]>([]);
 const canUndo = computed(() => undoStack.value.length > 0);
 const canRedo = computed(() => redoStack.value.length > 0);
+/** Bumps when the in-memory node clipboard changes (menus re-read canPaste). */
+const clipboardEpoch = ref(0);
+const canCopySelection = computed(() => {
+  const path = selected.value?.path;
+  return !!path && !!slotFromPath(path);
+});
+const canPasteSelection = computed(() => {
+  void clipboardEpoch.value;
+  const path = selected.value?.path;
+  return !!path && canPasteAt(path, undefined, draftContent.value);
+});
+function canPasteAtPath(path: string): boolean {
+  void clipboardEpoch.value;
+  return canPasteAt(path, undefined, draftContent.value);
+}
 const HISTORY_MAX = 100;
 /** Skip recording while applying undo/redo or hydrating from store. */
 let applyingHistory = false;
@@ -389,7 +412,7 @@ const treePanel = ref<{
 /** Refresh smart toolbar menus when selection or document structure changes. */
 const smartToolbarRevision = computed(
   () =>
-    `${selected.value?.path ?? ""}|${draftContent.value.length}|${result.value ? 1 : 0}`
+    `${selected.value?.path ?? ""}|${draftContent.value.length}|${result.value ? 1 : 0}|${clipboardEpoch.value}`
 );
 
 function resolveSmartToolbar(path: string | null): SmartToolbarSpec {
@@ -1456,6 +1479,14 @@ function onEditKeydown(e: KeyboardEvent): void {
     e.preventDefault();
     e.stopImmediatePropagation();
     void onRedo();
+  } else if (!e.shiftKey && (key === "c" || key === "x" || key === "v")) {
+    // Source editor keeps native text clipboard; node clipboard is for the tree.
+    if (target?.closest?.(".cm-editor")) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (key === "c") onCopyNode();
+    else if (key === "x") void onCutNode();
+    else void onPasteNode();
   } else if (
     !e.shiftKey &&
     (key === "1" || key === "2" || key === "3" || key === "4" || key === "5")
@@ -1911,6 +1942,116 @@ function treeParentPath(path: string): string {
   if (path.includes(".")) return path.replace(/\.[^.]+$/, "");
   if (path.startsWith("defs:")) return "defs";
   return "defs";
+}
+
+function bumpClipboardEpoch(): void {
+  clipboardEpoch.value = getClipboardEpoch();
+}
+
+/** Copy the node at `path`, or the current selection when omitted. */
+function onCopyNode(path?: string): void {
+  const target = path ?? selected.value?.path;
+  if (!target || !file.value) return;
+  if (!copyNodeFromPath(draftContent.value, target)) return;
+  bumpClipboardEpoch();
+  MessagePlugin.success(t("app.copiedNode"));
+}
+
+/** Remove `path` using the same rules as Delete, without a second undo step. */
+function removePathForCut(content: string, path: string): string | null {
+  if (path.startsWith("model:")) {
+    const loc = parseTreePath(path);
+    if (loc?.kind === "model" && loc.useIndex === undefined) {
+      const next = removeModelById(content, loc.modelId);
+      return next === content ? null : next;
+    }
+    return removeElementAtPath(content, path);
+  }
+  if (path.startsWith("defs:")) {
+    const loc = parseTreePath(path);
+    if (loc?.kind === "group" && loc.indices.length === 0) {
+      const next = removeGroupById(content, loc.groupId);
+      return next === content ? null : next;
+    }
+    return removeElementAtPath(content, path);
+  }
+  if (
+    path.startsWith("material:") ||
+    path.startsWith("texture:") ||
+    path.startsWith("anim:")
+  ) {
+    return removeElementAtPath(content, path);
+  }
+  return null;
+}
+
+/** Cut the node at `path`, or the current selection when omitted (one undo). */
+async function onCutNode(path?: string): Promise<void> {
+  const target = path ?? selected.value?.path;
+  if (!target || !file.value) return;
+  if (!copyNodeFromPath(draftContent.value, target)) return;
+  bumpClipboardEpoch();
+  const content = removePathForCut(draftContent.value, target);
+  if (!content) return;
+  const selectPath = target.startsWith("material:")
+    ? "materials"
+    : target.startsWith("texture:")
+      ? "textures"
+      : target.startsWith("anim:")
+        ? "animations"
+        : target.startsWith("model:") && !target.includes(".", 6)
+          ? "models"
+          : treeParentPath(target);
+  draftContent.value = content;
+  if (selected.value?.path === target) {
+    selected.value = null;
+    interactHost.value?.setHighlight(null);
+  }
+  if (
+    selected.value?.kind === "model" &&
+    target.startsWith("model:") &&
+    selected.value.modelId === target.slice("model:".length).split(".")[0]
+  ) {
+    selected.value = null;
+    interactHost.value?.setHighlight(null);
+  }
+  const loc = parseTreePath(target);
+  if (loc?.kind === "model" && loc.useIndex === undefined) {
+    if (activeModelId.value === loc.modelId) activeModelId.value = "";
+  }
+  await store.updateContent(file.value.id, content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit(selectPath, { select: "self" });
+  MessagePlugin.success(t("app.cutNode"));
+}
+
+/**
+ * Paste below `path` (or the current selection). No-op when the anchor is not
+ * a valid paste target for the clipboard contents.
+ */
+async function onPasteNode(path?: string): Promise<void> {
+  const target = path ?? selected.value?.path;
+  if (!target || !file.value) return;
+  if (!canPasteAt(target, undefined, draftContent.value)) return;
+  const result = pasteClipboardAt(draftContent.value, target);
+  if (!result) return;
+  draftContent.value = result.content;
+  await store.updateContent(file.value.id, result.content, true);
+  await nextTick();
+  bumpClipboardEpoch();
+  const selectPath = result.selectPath;
+  if (
+    selectPath === "defs" ||
+    selectPath === "models" ||
+    selectPath === "materials" ||
+    selectPath === "textures" ||
+    selectPath === "animations"
+  ) {
+    treePanel.value?.syncAfterEdit(selectPath);
+  } else {
+    treePanel.value?.syncAfterEdit(selectPath, { select: "self" });
+  }
+  MessagePlugin.success(t("app.pastedNode"));
 }
 
 async function onDeleteNode(payload: {
@@ -2594,6 +2735,9 @@ onBeforeUnmount(() => {
           :show-node-params="showNodeParams"
           :can-undo="canUndo"
           :can-redo="canRedo"
+          :can-copy="canCopySelection"
+          :can-cut="canCopySelection"
+          :can-paste="canPasteSelection"
           @save="onSave"
           @save-as="onSaveAs"
           @export="onDownload"
@@ -2601,6 +2745,9 @@ onBeforeUnmount(() => {
           @back="goBrowse"
           @undo="() => onUndo({ focusSource: true })"
           @redo="() => onRedo({ focusSource: true })"
+          @copy="() => onCopyNode()"
+          @cut="() => onCutNode()"
+          @paste="() => onPasteNode()"
           @optimize="onOptimize"
           @toggle-model="setShowModel(!showModel)"
           @toggle-source="setShowSource(!showSource)"
@@ -2662,6 +2809,8 @@ onBeforeUnmount(() => {
               :drill-marks="drillMarks"
               :asset-entries="documentAssetEntries"
               :is-package="isPackageDocument"
+              :clipboard-epoch="clipboardEpoch"
+              :can-paste-at-path="canPasteAtPath"
               @select="onSelect"
               @add-group="onAddGroup"
               @add-model="onAddModel"
@@ -2681,6 +2830,9 @@ onBeforeUnmount(() => {
               @introduce-standards="onIntroduceStandards"
               @remove-standard="onRemoveStandard"
               @add-vendor-child="onAddVendorChild"
+              @copy-node="onCopyNode"
+              @cut-node="(p) => onCutNode(p)"
+              @paste-node="(p) => onPasteNode(p)"
               @optimize="onOptimize"
             />
           </slot>

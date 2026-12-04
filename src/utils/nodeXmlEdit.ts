@@ -888,6 +888,47 @@ export function insertXmlAtPath(
   return content.slice(0, close.start) + padded + content.slice(close.start);
 }
 
+/**
+ * Insert `siblingXml` immediately after the element at `path` (same indent).
+ * Does not wrap or change the anchor element.
+ */
+export function insertXmlAfterPath(
+  content: string,
+  path: string,
+  siblingXml: string
+): string | null {
+  const range = findRangeForTreePath(content, path);
+  if (!range || path.startsWith("style:")) return null;
+  const nl = content.includes("\r\n") ? "\r\n" : "\n";
+  const lineStart = content.lastIndexOf("\n", range.start - 1) + 1;
+  const indentMatch = /^[ \t]*/.exec(content.slice(lineStart, range.start));
+  const indent = indentMatch?.[0] ?? "";
+
+  let insertAt = range.end;
+  if (content.slice(insertAt, insertAt + 2) === "\r\n") insertAt += 2;
+  else if (content[insertAt] === "\n") insertAt += 1;
+
+  const lines = siblingXml
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .trim()
+    .split("\n");
+  if (!lines.length || (lines.length === 1 && !lines[0])) return null;
+  const firstPad = /^[ \t]*/.exec(lines[0] ?? "")?.[0] ?? "";
+  const body = lines
+    .map((line) => {
+      if (!line.trim()) return "";
+      const stripped =
+        firstPad && line.startsWith(firstPad)
+          ? line.slice(firstPad.length)
+          : line.trimStart();
+      return `${indent}${stripped}`;
+    })
+    .join(nl);
+  const padded = `${body}${nl}`;
+  return content.slice(0, insertAt) + padded + content.slice(insertAt);
+}
+
 /** Local tag without namespace prefix, lowercased. */
 export function localTagName(tag: string): string {
   return localOfTag(tag);
