@@ -304,9 +304,11 @@ watch(
 .appearance-preview {
   width: 100%;
   height: 160px;
-  margin-bottom: 8px;
-  border-radius: var(--td-radius-default);
+  margin: 0;
+  border-radius: 0;
   border: 1px solid var(--td-component-border);
+  border-left: none;
+  border-right: none;
   background: var(--td-bg-color-page);
   overflow: hidden;
 }

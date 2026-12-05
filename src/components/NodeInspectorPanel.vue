@@ -3264,25 +3264,39 @@ defineExpose({ applyTransformPreview });
 .node-inspector {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
   min-width: 0;
 }
 
 /*
- * `.param-collapse` uses overflow:hidden (border-radius). With default
- * flex-shrink that lets the panel compress into the short dock, so the
- * parent scrollport never overflows. Keep intrinsic height; scroll on
- * `.node-inspector` (see EditView `.inspector :deep(.node-inspector)`).
+ * `.param-collapse` uses overflow:hidden. With default flex-shrink that
+ * lets the panel compress into the short dock, so the parent scrollport
+ * never overflows. Keep intrinsic height; scroll on `.node-inspector`
+ * (see EditView `.inspector :deep(.node-inspector)`).
  */
 .node-inspector > * {
   flex-shrink: 0;
 }
 
+.node-inspector > .muted {
+  padding: 10px 12px;
+}
+
 .param-collapse {
   border: 1px solid var(--td-component-border);
-  border-radius: var(--td-radius-medium);
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
   overflow: hidden;
   background: var(--td-bg-color-container);
+}
+
+.param-collapse + .param-collapse,
+.param-collapse + .param-list,
+.param-list + .param-collapse,
+.section-profile-action + .param-collapse,
+.appearance-preview + .param-collapse {
+  border-top: none;
 }
 
 .param-collapse :deep(.t-collapse-panel__header) {
@@ -3418,7 +3432,9 @@ defineExpose({ applyTransformPreview });
 
 .param-list {
   border: 1px solid var(--td-component-border);
-  border-radius: var(--td-radius-medium);
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
   overflow: hidden;
   background: var(--td-bg-color-container);
 }

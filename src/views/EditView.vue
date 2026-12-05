@@ -3491,7 +3491,8 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 10px 12px;
+  /* Flush to panel edges — more room for attr rows. */
+  padding: 0;
 }
 
 .panel-head {
