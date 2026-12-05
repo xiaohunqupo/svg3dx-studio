@@ -1,6 +1,9 @@
 /** Fetch official samples from the svg3dx GitHub repo. */
 
-import { mimeForAssetPath } from "@/utils/documentAssets";
+import {
+  isSidecarAssetFileName,
+  mimeForAssetPath,
+} from "@/utils/documentAssets";
 import {
   bytesToBlob,
   isSvg3dxzFileName,
@@ -27,8 +30,6 @@ export const OFFICIAL_SAMPLES_BASE_URL =
   `https://raw.githubusercontent.com/xiaohunqupo/svg3dx/main/${SAMPLES_DIR}/`;
 
 const PREFERRED_SAMPLE = "draft-0.2-example.svg3dx";
-
-const SHARED_ASSET_RE = /\.(glb|gltf|png|jpe?g|webp)$/i;
 
 type GithubContentEntry = {
   name: string;
@@ -66,7 +67,7 @@ function isSharedAssetFile(entry: GithubContentEntry): boolean {
   return (
     entry.type === "file" &&
     !!entry.download_url &&
-    SHARED_ASSET_RE.test(entry.name)
+    isSidecarAssetFileName(entry.name)
   );
 }
 

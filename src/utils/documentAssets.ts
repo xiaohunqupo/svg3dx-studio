@@ -79,7 +79,8 @@ export async function putDocumentAsset(
       `asset path escapes the document directory or is empty: ${path}`
     );
   }
-  const resolvedMime = mime || file.type || "model/gltf-binary";
+  const resolvedMime =
+    mime || file.type || mimeForAssetPath(normalized) || "application/octet-stream";
   await getAssetRepository().write(
     fileId,
     normalized,
@@ -188,6 +189,15 @@ export function pickGltfFile(): Promise<File | null> {
 
 export function isGltfFileName(name: string): boolean {
   return /\.(glb|gltf)$/i.test(name);
+}
+
+/**
+ * Sidecar files that folder import should attach next to documents
+ * (`s3dx:gltf`, `s3dx:texture fn=image`, glTF companions).
+ * Keep in sync with official-sample shared asset patterns.
+ */
+export function isSidecarAssetFileName(name: string): boolean {
+  return /\.(glb|gltf|bin|png|jpe?g|webp|ktx2)$/i.test(name);
 }
 
 export function mimeForAssetPath(path: string): string {

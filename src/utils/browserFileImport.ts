@@ -7,7 +7,7 @@
 import type { StudioDocument } from "@/repos/types";
 import {
   defaultAssetHref,
-  isGltfFileName,
+  isSidecarAssetFileName,
   normalizeAssetPath,
 } from "@/utils/documentAssets";
 import { isSvg3dxzFileName, packageDisplayName } from "@/utils/svg3dxz";
@@ -235,7 +235,8 @@ export function planBrowserImport(
 
   const assets: PlannedAssetImport[] = [];
   for (const item of items) {
-    if (!isGltfFileName(item.file.name)) continue;
+    // Include image / .bin sidecars — not only glTF (e.g. materials-maps textures).
+    if (!isSidecarAssetFileName(item.file.name)) continue;
     const relativePath = item.relativePath.replace(/\\/g, "/");
     const targets = matchingDocsForAsset(docs, relativePath);
     assets.push({

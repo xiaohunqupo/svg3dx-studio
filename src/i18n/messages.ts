@@ -420,7 +420,8 @@ export const messages: Record<Locale, MessageTree> = {
     },
     browse: {
       editCurrent: "编辑当前文件",
-      gltfNeedsDocument: "请先打开或选择一个 .svg3dx 文档，再挂接 .glb/.gltf",
+      gltfNeedsDocument:
+        "请先打开或选择一个 .svg3dx 文档，再挂接 .glb/.gltf 或贴图",
       createFile: "创建",
       createFileTooltip: "用 box 模板新建空文档",
       fileCreated: "已创建 {name}",
@@ -429,7 +430,8 @@ export const messages: Record<Locale, MessageTree> = {
       fetchingSamplesStatus: "正在获取官方示例…",
       samplesLoaded: "已获取 {n} 个官方示例",
       filesAdded: "已添加 {n} 个文件",
-      noSvgFiles: "未识别到 .svg / .svg3dx / .svg3dxz 文件（.glb/.gltf 需先选中文档再挂接）",
+      noSvgFiles:
+        "未识别到 .svg / .svg3dx / .svg3dxz 文件（.glb/.gltf/贴图需先选中文档再挂接）",
       selectFileFirst: "请先选择文件",
       dropToAdd: "松开以添加文件或文件夹",
       selectToPreview: "选择左侧文件以预览",
@@ -864,9 +866,10 @@ export const messages: Record<Locale, MessageTree> = {
       fetchingSamplesStatus: "Fetching official samples…",
       samplesLoaded: "Loaded {n} official samples",
       filesAdded: "Added {n} files",
-      noSvgFiles: "No .svg / .svg3dx / .svg3dxz files found (.glb/.gltf need an active document first)",
+      noSvgFiles:
+        "No .svg / .svg3dx / .svg3dxz files found (.glb/.gltf/textures need an active document first)",
       gltfNeedsDocument:
-        "Open or select a .svg3dx document before attaching .glb/.gltf",
+        "Open or select a .svg3dx document before attaching .glb/.gltf or textures",
       selectFileFirst: "Select a file first",
       dropToAdd: "Drop to add files or folders",
       selectToPreview: "Select a file on the left to preview",
