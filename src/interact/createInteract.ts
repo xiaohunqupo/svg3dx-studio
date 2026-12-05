@@ -1768,6 +1768,16 @@ export class InteractViewport {
     steps = this.defsBranchOnly(steps);
     steps = withModelCrumb(steps);
     if (!steps.length) {
+      // Non-scene tree picks (material / texture / style / …) must not invent a
+      // model crumb — that used to yank the Studio tree back to 图形.
+      const tip = this.selection ?? this.scopePath;
+      if (
+        tip &&
+        !tip.startsWith("model:") &&
+        !tip.startsWith("defs:")
+      ) {
+        return steps;
+      }
       const modelPath = this.currentModelPath();
       if (modelPath) steps = [{ path: modelPath }];
     }

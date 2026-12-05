@@ -2675,7 +2675,12 @@ function onSelect(
   if (modelId && modelId !== activeModelId.value) {
     activeModelId.value = modelId;
   }
-  interactHost.value?.setHighlight(payload?.path ?? null);
+  // Viewport highlight only for scene paths; other tree tabs (外观/标准/…)
+  // must not drive a model crumb / tab switch via setHighlight.
+  const path = payload?.path ?? null;
+  const scenePath =
+    !!path && (path.startsWith("defs:") || path.startsWith("model:"));
+  interactHost.value?.setHighlight(scenePath ? path : null);
   syncMultiDrillMarks();
 }
 

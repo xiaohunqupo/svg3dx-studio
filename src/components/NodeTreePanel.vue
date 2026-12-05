@@ -1134,7 +1134,22 @@ function ensureExpanded(paths: string[]): void {
   expanded.value = [...next];
 }
 
+/** Section roots used as `syncAfterEdit` / expand targets. */
+const TREE_SECTION_ROOTS = new Set([
+  "standards",
+  "models",
+  "defs",
+  "style",
+  "animations",
+  "textures",
+  "materials",
+  "resources",
+]);
+
 function ancestorPaths(path: string): string[] {
+  // Bare section ids (`materials`, `standards`, …) — must not fall through to
+  // the defs default or ensureTreeTab will yank appearance/standards → 图形.
+  if (TREE_SECTION_ROOTS.has(path)) return [path];
   if (path.startsWith("model:")) {
     const parts = ["models"];
     const m = /^model:([^.]+)(.*)$/.exec(path);
@@ -1216,8 +1231,9 @@ watch(
   () => props.drillMarks,
   (marks) => {
     if (!marks?.length) return;
-    const last = marks[marks.length - 1];
-    if (last) ensureTreeTab(last.path);
+    // Expand only — do not ensureTreeTab here. Viewport picks already call
+    // selectPath→ensureTreeTab; reacting to drill crumbs would yank 标准/外观/
+    // 资源 back to 图形 whenever highlight falls back to `model:…`.
     ensureExpanded(marks.flatMap((m) => ancestorPaths(m.path)));
   }
 );
@@ -4562,9 +4578,10 @@ defineExpose({
 /*
  * TDesign nests slot content in `span { position: relative }` (shrink-wrap).
  * Force that wrapper + our label to fill `.t-tree__label` for layout/input.
- * Dblclick hit-testing uses row delegation (`onTreeDblClick`), not this box.
+ * Scope to the editor tree only — checkable catalog trees put `.t-checkbox__input`
+ * as a direct `.t-tree__label > span`, and width:100% blows the box up.
  */
-:deep(.t-tree__label > span) {
+:deep(.tree-body .t-tree__label > span:not(.t-checkbox__input)) {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
@@ -4680,6 +4697,15 @@ defineExpose({
   display: flex;
   align-items: center;
   min-width: 0;
+}
+
+/* Keep catalog checkboxes at TDesign size (do not inherit editor-tree stretch). */
+:deep(.add-catalog-tree .t-checkbox__input) {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
 }
 
 /* Keep row actions from inheriting `.t-tree__item--open .t-icon` brand color. */
