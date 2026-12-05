@@ -122,10 +122,17 @@ import {
   canPasteAt,
   copyNodeFromPath,
   duplicateNodeAt,
+  getClipboard,
   getClipboardEpoch,
   pasteClipboardAt,
   slotFromPath,
 } from "@/utils/nodeClipboard";
+import {
+  defaultAssetHref,
+  listDocumentAssetEntries,
+  mimeForAssetPath,
+  putDocumentAsset,
+} from "@/utils/documentAssets";
 import { applyDocumentEdits, type DocumentOp } from "@/chat/documentEdits";
 import {
   applyAttrsToSnippet,
@@ -738,6 +745,8 @@ const AI_TOOL_HINTS = [
   "assign_material writes built-ins as material=\"steel\" and document materials as material=\"url(#id)\". get_material reports fallback. validate_document lists every issue. Its outer ok means the call ran; documentValid means the document passed. repairs is an edit_document ops list and is not applied.",
   "New nodes receive an id. ensure_node_ids fills ids that are still missing. edit_document submits insert, update, delete, move, assign_material, and ensure_ids as one commit: any error writes nothing and one success is one undo. Pass validate_document.repairs to fix every mechanical error in that one undo. Set attrs.id when a later op in the same transaction must refer to a new node.",
   "get_node_schema returns type, required, insertDefault (editor snippet), whenOmitted (evaluator), and onInvalid. kind=shared or kind=s3dx:transform returns placement attributes. capture_preview returns a JPEG, evaluator runtimeWarnings, and the same documentValid / repairs as validate_document.",
+  "add_texture creates a document texture (mirror of add_material). list_nodes scope materials includes textures; scope textures is textures only. rename_node_id (or update_node_attrs id) rewrites material/texture/group href refs — do not rename those ids via update_nodes or edit_document.",
+  "Sidecar assets: attach_document_asset puts a chat upload (glb/gltf/bin/png/jpg/webp/ktx2) next to the document; list_document_assets lists path+origin. For fn=image textures set href to that path. duplicate_node clones with remapped ids; copy_node/cut_node/paste_node use the Studio node clipboard.",
 ];
 
 function getEditSnapshot() {
@@ -982,6 +991,15 @@ onMounted(async () => {
       if (draftContent.value === before) return editFail("add material failed");
       return editOk("material added");
     },
+    addTexture: async () => {
+      if (!file.value) return editFail("no active file");
+      const before = draftContent.value;
+      const id = await onAddTexture();
+      if (!id || draftContent.value === before) {
+        return editFail("add texture failed");
+      }
+      return editOk("texture added", { id, handle: `texture:${id}` });
+    },
     addRootAnimate: async () => {
       if (!file.value) return editFail("no active file");
       const before = draftContent.value;
@@ -1127,9 +1145,12 @@ onMounted(async () => {
         scope !== "all" &&
         scope !== "definitions" &&
         scope !== "instances" &&
-        scope !== "materials"
+        scope !== "materials" &&
+        scope !== "textures"
       ) {
-        return editFail("scope must be all|definitions|instances|materials");
+        return editFail(
+          "scope must be all|definitions|instances|materials|textures"
+        );
       }
       const data = listDocumentNodes(draftContent.value, {
         scope,
@@ -1213,6 +1234,184 @@ onMounted(async () => {
         results: result.results,
         handleLifetime: HANDLE_LIFETIME,
       });
+    },
+    renameNodeId: async (handle, newId) => {
+      if (!file.value) return editFail("no active file");
+      const id = newId.trim();
+      if (!id) return editFail("missing newId");
+      const resolved = resolveNodeHandle(draftContent.value, handle);
+      if (!resolved.ok) return editFail(resolved.message, resolved.candidates);
+      const oldId = resolved.node.id ?? "";
+      if (oldId === id) {
+        return editOk("id unchanged", {
+          handle: resolved.handle,
+          id,
+        });
+      }
+      const valid = validateNodeAttrs(
+        draftContent.value,
+        resolved.node.kind,
+        resolved.handle,
+        { id },
+        { allowIdentityRename: true }
+      );
+      if (!valid.ok) return editFail(valid.message);
+      const before = draftContent.value;
+      await onNodeAttrsChange({
+        path: resolved.handle,
+        updates: valid.updates,
+      });
+      if (draftContent.value === before) {
+        return editFail("rename failed or path not found");
+      }
+      const renamed = valid.updates.id?.trim() || id;
+      const readPath =
+        resolved.node.kind === "material"
+          ? `material:${renamed}`
+          : resolved.node.kind === "texture"
+            ? `texture:${renamed}`
+            : resolved.node.kind === "model" && !resolved.handle.includes(".")
+              ? `model:${renamed}`
+              : resolved.node.kind === "group" &&
+                  resolved.handle.startsWith("defs:") &&
+                  !resolved.handle.includes(".")
+                ? `defs:${renamed}`
+                : resolved.handle;
+      return editOk("id renamed", {
+        oldId,
+        id: renamed,
+        path: readPath,
+        kind: resolved.node.kind,
+        refsRewritten:
+          resolved.node.kind === "material" ||
+          resolved.node.kind === "texture" ||
+          (resolved.node.kind === "group" &&
+            resolved.handle.startsWith("defs:") &&
+            !resolved.handle.includes(".")),
+        ...(resolved.resolvedFromId
+          ? { resolvedFromId: resolved.resolvedFromId }
+          : {}),
+      });
+    },
+    duplicateNode: async (path) => {
+      if (!file.value) return editFail("no active file");
+      if (!canDuplicateAt(path, draftContent.value)) {
+        return editFail(`cannot duplicate: ${path}`);
+      }
+      const before = draftContent.value;
+      const result = duplicateNodeAt(draftContent.value, path);
+      if (!result || result.content === before) {
+        return editFail(`duplicate failed: ${path}`);
+      }
+      draftContent.value = result.content;
+      await store.updateContent(file.value.id, result.content, true);
+      await nextTick();
+      treePanel.value?.syncAfterEdit(result.selectPath, { select: "self" });
+      return editOk("node duplicated", {
+        path: result.selectPath,
+        from: path,
+      });
+    },
+    copyNode: (path) => {
+      if (!file.value) return editFail("no active file");
+      if (!copyNodeFromPath(draftContent.value, path)) {
+        return editFail(`cannot copy: ${path}`);
+      }
+      bumpClipboardEpoch();
+      const payload = getClipboard();
+      return editOk("copied", {
+        path,
+        kind: payload?.kind ?? null,
+        slot: payload?.slot ?? null,
+      });
+    },
+    cutNode: async (path) => {
+      if (!file.value) return editFail("no active file");
+      if (!copyNodeFromPath(draftContent.value, path)) {
+        return editFail(`cannot cut: ${path}`);
+      }
+      bumpClipboardEpoch();
+      const content = removePathForCut(draftContent.value, path);
+      if (!content) return editFail(`cut failed: ${path}`);
+      const selectPath = path.startsWith("material:")
+        ? "materials"
+        : path.startsWith("texture:")
+          ? "textures"
+          : path.startsWith("anim:")
+            ? "animations"
+            : path.startsWith("model:") && !path.includes(".", 6)
+              ? "models"
+              : treeParentPath(path);
+      draftContent.value = content;
+      if (selected.value?.path === path) {
+        selected.value = null;
+        interactHost.value?.setHighlight(null);
+      }
+      await store.updateContent(file.value.id, content, true);
+      await nextTick();
+      treePanel.value?.syncAfterEdit(selectPath, { select: "self" });
+      const payload = getClipboard();
+      return editOk("cut", {
+        path,
+        kind: payload?.kind ?? null,
+        slot: payload?.slot ?? null,
+      });
+    },
+    pasteNode: async (path) => {
+      if (!file.value) return editFail("no active file");
+      const target = (path ?? selected.value?.path ?? "").trim();
+      if (!target) return editFail("missing paste path (pass path or select a node)");
+      if (!canPasteAt(target, undefined, draftContent.value)) {
+        return editFail(`cannot paste at: ${target}`);
+      }
+      const result = pasteClipboardAt(draftContent.value, target);
+      if (!result) return editFail(`paste failed at: ${target}`);
+      draftContent.value = result.content;
+      await store.updateContent(file.value.id, result.content, true);
+      await nextTick();
+      bumpClipboardEpoch();
+      const selectPath = result.selectPath;
+      if (
+        selectPath === "defs" ||
+        selectPath === "models" ||
+        selectPath === "materials" ||
+        selectPath === "textures" ||
+        selectPath === "animations"
+      ) {
+        treePanel.value?.syncAfterEdit(selectPath);
+      } else {
+        treePanel.value?.syncAfterEdit(selectPath, { select: "self" });
+      }
+      return editOk("pasted", { path: selectPath, at: target });
+    },
+    listDocumentAssets: async () => {
+      if (!file.value) return editFail("no active file");
+      const entries = await listDocumentAssetEntries(file.value.id);
+      return editOk(`assets:${entries.length}`, { assets: entries });
+    },
+    attachDocumentAsset: async (opts) => {
+      if (!file.value) return editFail("no active file");
+      const name = opts.name.trim();
+      if (!name) return editFail("missing asset name");
+      const href = (opts.path?.trim() || defaultAssetHref(name)).trim();
+      if (!href) return editFail("invalid asset path");
+      const mime =
+        opts.mime?.trim() ||
+        mimeForAssetPath(href) ||
+        "application/octet-stream";
+      try {
+        const path = await putDocumentAsset(
+          file.value.id,
+          href,
+          new Blob([opts.bytes], { type: mime }),
+          mime,
+          "external"
+        );
+        await refreshDocumentAssetUrls();
+        return editOk("asset attached", { path, mime, name });
+      } catch (e) {
+        return editFail(e instanceof Error ? e.message : String(e));
+      }
     },
     validateDocument: () => {
       const report = validateDocument(draftContent.value);
@@ -1316,7 +1515,7 @@ onMounted(async () => {
           path,
           modelId: path.slice("model:".length),
         });
-      } else if (path.startsWith("material:")) {
+      } else if (path.startsWith("material:") || path.startsWith("texture:")) {
         const content = removeElementAtPath(draftContent.value, path);
         if (!content || content === before) {
           return editFail(`delete failed: ${path}`);
@@ -1328,7 +1527,10 @@ onMounted(async () => {
         }
         await store.updateContent(file.value.id, content, true);
         await nextTick();
-        treePanel.value?.syncAfterEdit("materials", { select: "self" });
+        treePanel.value?.syncAfterEdit(
+          path.startsWith("texture:") ? "textures" : "materials",
+          { select: "self" }
+        );
       } else {
         const info = nodeKindAtPath(draftContent.value, path);
         if (info?.kind === "group" && info.id) {
@@ -1710,14 +1912,15 @@ async function onAddMaterial(): Promise<void> {
   MessagePlugin.success(`${t("app.addedMaterial")} ${id}`);
 }
 
-async function onAddTexture(): Promise<void> {
-  if (!file.value) return;
+async function onAddTexture(): Promise<string | null> {
+  if (!file.value) return null;
   const { content, id } = insertEmptyTexture(draftContent.value);
   draftContent.value = content;
   await store.updateContent(file.value.id, content, true);
   await nextTick();
   treePanel.value?.syncAfterEdit("textures");
   MessagePlugin.success(`${t("app.addedTexture")} ${id}`);
+  return id;
 }
 
 async function onIntroduceStandards(entries: RegistryEntry[]): Promise<void> {

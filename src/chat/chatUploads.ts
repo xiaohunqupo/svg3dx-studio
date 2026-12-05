@@ -1,12 +1,13 @@
 /**
- * Stage chat attachments for `import_file({ uploadId })`.
+ * Stage chat attachments for `import_file` / `attach_document_asset`.
  * CopilotKit's onUpload registers here; the tool consumes by id.
  */
 
 import { createFileId } from "@/repos/ids";
+import { isSidecarAssetFileName } from "@/utils/documentAssets";
 import { isSvg3dxzFileName } from "@/utils/svg3dxz";
 
-export type ChatUploadKind = "svg3dx" | "svg3dxz" | "other";
+export type ChatUploadKind = "svg3dx" | "svg3dxz" | "asset" | "other";
 
 export type ChatUploadRecord = {
   uploadId: string;
@@ -23,6 +24,7 @@ const uploads = new Map<string, ChatUploadRecord>();
 function kindForName(name: string): ChatUploadKind {
   if (isSvg3dxzFileName(name)) return "svg3dxz";
   if (/\.(svg3dx|svg)$/i.test(name)) return "svg3dx";
+  if (isSidecarAssetFileName(name)) return "asset";
   return "other";
 }
 

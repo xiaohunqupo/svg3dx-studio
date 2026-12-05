@@ -60,7 +60,7 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "import_file",
     description:
-      "Import a user-uploaded .svg3dx / .svg3dxz into the file library (packages keep assets). Pass uploadId from context.pendingUploads after the user attaches a file in chat. Optional content imports loose XML without an upload. Same-name conflicts fail. Returns { id, name, route }.",
+      "Import a user-uploaded .svg3dx / .svg3dxz into the file library (packages keep assets). Pass uploadId from context.pendingUploads after the user attaches a document in chat. For glb/png/etc sidecars use attach_document_asset instead. Optional content imports loose XML without an upload. Same-name conflicts fail. Returns { id, name, route }.",
     parameters: z.object({
       uploadId: z
         .string()
@@ -235,7 +235,7 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "update_node_attrs",
     description:
-      "Update XML attributes on one handle. Empty string removes an attribute. For materials use assign_material. For several nodes use update_nodes (one undo).",
+      "Update XML attributes on one handle. Empty string removes an optional attribute; required attrs write their insertDefault (same as the Inspector). Changing id on material/texture/top-level defs group rewrites document refs — prefer rename_node_id for clarity. For materials use assign_material. For several nodes use update_nodes (one undo; batch cannot rename material/texture/model ids).",
     parameters: z.object({
       path: z.string().describe("Node handle from list_nodes"),
       updates: z
@@ -262,6 +262,13 @@ export function useStudioFrontendTools(): void {
     name: "add_material",
     description: "Add a new material (tree Add → Material)",
     handler: async () => run("add_material"),
+  });
+
+  useFrontendTool({
+    name: "add_texture",
+    description:
+      "Add a new document texture under s3dx:textures (tree Add → Texture). Returns { id, handle }. Configure with update_node_attrs (fn, href for image, …). Call get_node_schema('texture') for parameters.",
+    handler: async () => run("add_texture"),
   });
 
   useFrontendTool({
@@ -337,12 +344,12 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "list_nodes",
     description:
-      "List nodes in the active document. Each node has a handle to pass to read/write/select tools. role=definition is the editable element under defs; role=instance is an s3dx:use in a model. Prefer the xml id once the node has one. Index handles such as defs:main.7 expire after an insert, delete, or move of an earlier sibling.",
+      "List nodes in the active document. Each node has a handle to pass to read/write/select tools. role=definition is the editable element under defs; role=instance is an s3dx:use in a model. scope=materials includes materials and textures; scope=textures is textures only. Prefer the xml id once the node has one. Index handles such as defs:main.7 expire after an insert, delete, or move of an earlier sibling.",
     parameters: z.object({
       scope: z
-        .enum(["all", "definitions", "instances", "materials"])
+        .enum(["all", "definitions", "instances", "materials", "textures"])
         .optional()
-        .describe("Filter. Default all"),
+        .describe("Filter. Default all. materials includes textures"),
       kind: z.string().optional().describe("Element kind, e.g. sphere or use"),
       limit: z.number().optional().describe("Max nodes to return (default 300)"),
     }),
@@ -396,7 +403,7 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "update_nodes",
     description:
-      "Update attributes on several handles in one undo. Invalid handles, unknown attributes, and bad material references fail the whole batch with no write. Material values are canonicalized the same way as assign_material. For insert, delete, and move together, use edit_document. Do not reuse an index handle after a structural edit.",
+      "Update attributes on several handles in one undo. Invalid handles, unknown attributes, and bad material references fail the whole batch with no write. Material values are canonicalized the same way as assign_material. Cannot rename material/texture/model ids — use rename_node_id. For insert, delete, and move together, use edit_document. Do not reuse an index handle after a structural edit.",
     parameters: z.object({
       edits: z
         .array(
@@ -408,6 +415,87 @@ export function useStudioFrontendTools(): void {
         .describe("Edits applied together"),
     }),
     handler: async ({ edits }) => run("update_nodes", { edits }),
+  });
+
+  useFrontendTool({
+    name: "rename_node_id",
+    description:
+      "Rename a node's xml id and rewrite document references when needed (material maps / texture refs / top-level defs group hrefs). Prefer this over update_node_attrs for identity changes. Do not use update_nodes or edit_document.update for material/texture/model id renames.",
+    parameters: z.object({
+      handle: z.string().describe("Node handle or xml id from list_nodes"),
+      newId: z.string().describe("New unique xml id"),
+    }),
+    handler: async ({ handle, newId }) =>
+      run("rename_node_id", { handle, newId }),
+  });
+
+  useFrontendTool({
+    name: "duplicate_node",
+    description:
+      "Clone a tree node as the next sibling with remapped ids (same as Duplicate in the tree). Works for defs children, models, materials, textures, and animations when the path is duplicable.",
+    parameters: z.object({
+      path: z.string().describe("Source node handle to duplicate"),
+    }),
+    handler: async ({ path }) => run("duplicate_node", { path }),
+  });
+
+  useFrontendTool({
+    name: "copy_node",
+    description:
+      "Copy a node into the Studio node clipboard (does not change the document). Follow with paste_node.",
+    parameters: z.object({
+      path: z.string().describe("Node handle to copy"),
+    }),
+    handler: async ({ path }) => run("copy_node", { path }),
+  });
+
+  useFrontendTool({
+    name: "cut_node",
+    description:
+      "Cut a node into the Studio clipboard and remove it from the document (one undo). Follow with paste_node.",
+    parameters: z.object({
+      path: z.string().describe("Node handle to cut"),
+    }),
+    handler: async ({ path }) => run("cut_node", { path }),
+  });
+
+  useFrontendTool({
+    name: "paste_node",
+    description:
+      "Paste the Studio node clipboard as a child of path (or the current selection when path is omitted). Ids are remapped on paste.",
+    parameters: z.object({
+      path: z
+        .string()
+        .nullable()
+        .optional()
+        .describe("Paste target handle, or omit/null to use the current selection"),
+    }),
+    handler: async (args) => run("paste_node", args),
+  });
+
+  useFrontendTool({
+    name: "list_document_assets",
+    description:
+      "List sidecar assets for the active document (path + origin: package|external). Use before wiring texture href or gltf href.",
+    handler: async () => run("list_document_assets"),
+  });
+
+  useFrontendTool({
+    name: "attach_document_asset",
+    description:
+      "Attach a chat-uploaded sidecar (glb/gltf/bin/png/jpg/jpeg/webp/ktx2) next to the active document. Pass uploadId from context.pendingUploads where kind=asset. Returns the relative path to use as texture href or gltf href. For .svg3dx/.svg3dxz use import_file.",
+    parameters: z.object({
+      uploadId: z.string().describe("Id from context.pendingUploads (kind=asset)"),
+      path: z
+        .string()
+        .optional()
+        .describe("Relative path under the document, e.g. assets/albedo.png. Defaults to assets/<filename>"),
+      name: z
+        .string()
+        .optional()
+        .describe("Override file name used for the default path"),
+    }),
+    handler: async (args) => run("attach_document_asset", args),
   });
 
   useFrontendTool({

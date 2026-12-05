@@ -63,6 +63,7 @@ export type StudioEditBridge = {
   addGroup: () => Promise<StudioEditToolResult>;
   addModel: () => Promise<StudioEditToolResult>;
   addMaterial: () => Promise<StudioEditToolResult>;
+  addTexture: () => Promise<StudioEditToolResult>;
   addRootAnimate: () => Promise<StudioEditToolResult>;
   addStyleCategory: () => Promise<StudioEditToolResult>;
   addChild: (opts: {
@@ -83,7 +84,7 @@ export type StudioEditBridge = {
     attrs?: Record<string, string>;
   }) => Promise<StudioEditToolResult>;
   listNodes: (opts?: {
-    scope?: "all" | "definitions" | "instances" | "materials";
+    scope?: "all" | "definitions" | "instances" | "materials" | "textures";
     kind?: string;
     limit?: number;
   }) => StudioEditToolResult;
@@ -96,6 +97,21 @@ export type StudioEditBridge = {
   updateNodes: (
     edits: { handle: string; updates: Record<string, string> }[]
   ) => Promise<StudioEditToolResult>;
+  renameNodeId: (
+    handle: string,
+    newId: string
+  ) => Promise<StudioEditToolResult>;
+  duplicateNode: (path: string) => Promise<StudioEditToolResult>;
+  copyNode: (path: string) => StudioEditToolResult;
+  cutNode: (path: string) => Promise<StudioEditToolResult>;
+  pasteNode: (path?: string | null) => Promise<StudioEditToolResult>;
+  listDocumentAssets: () => Promise<StudioEditToolResult>;
+  attachDocumentAsset: (opts: {
+    name: string;
+    bytes: ArrayBuffer;
+    mime?: string;
+    path?: string;
+  }) => Promise<StudioEditToolResult>;
   validateDocument: () => StudioEditToolResult;
   ensureNodeIds: () => Promise<StudioEditToolResult>;
   editDocument: (ops: DocumentOp[]) => Promise<StudioEditToolResult>;

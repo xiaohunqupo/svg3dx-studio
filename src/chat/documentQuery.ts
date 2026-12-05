@@ -10,6 +10,7 @@ import { extractDocumentMaterials } from "@/utils/documentMaterials";
 import { extractDocumentTextures } from "@/utils/documentTextures";
 import { getCoreNsdef } from "@/nsdef/index";
 import { resolvedAttrs } from "@/nsdef/parse";
+import { normalizeAttrCommit } from "@/utils/attrDefault";
 import {
   applyAttrsAtPath,
   listChildOpensAtPath,
@@ -52,7 +53,12 @@ export type FoundNode = ListedNode & {
   instances: InstanceRef[];
 };
 
-export type NodeListScope = "all" | "definitions" | "instances" | "materials";
+export type NodeListScope =
+  | "all"
+  | "definitions"
+  | "instances"
+  | "materials"
+  | "textures";
 
 const META_ATTRS = [
   "id",
@@ -662,6 +668,8 @@ function scopeOk(node: ListedNode, scope: NodeListScope): boolean {
   if (scope === "all") return true;
   if (scope === "definitions") return node.role === "definition";
   if (scope === "instances") return node.role === "instance" || node.role === "model";
+  if (scope === "textures") return node.role === "texture";
+  // `materials` includes textures so one call covers the appearance library.
   return node.role === "material" || node.role === "texture";
 }
 
@@ -854,6 +862,24 @@ function idUsedByOther(content: string, id: string, selfHandle: string): boolean
   return findNodeById(content, id).some((n) => n.handle !== selfHandle);
 }
 
+function attrCommitMeta(
+  kind: string,
+  name: string
+): { required: boolean; defaultHint: string | null } {
+  const meta = nsdefAttrMeta(kind, name);
+  const insertDefaults = rootAttrDefaults(kind);
+  return {
+    required: meta?.required ?? (REQUIRED_PARAMS[kind] ?? []).includes(name),
+    defaultHint: insertDefaults[name] ?? meta?.defaultValue ?? null,
+  };
+}
+
+/** Match Inspector commits: required defaults stay written; optional defaults omit. */
+function commitAttrValue(kind: string, name: string, value: string): string {
+  const { required, defaultHint } = attrCommitMeta(kind, name);
+  return normalizeAttrCommit(value, defaultHint, name, required);
+}
+
 export function validateNodeAttrs(
   content: string,
   kind: string,
@@ -892,7 +918,7 @@ export function validateNodeAttrs(
       (kind === "material" && MATERIAL_MAP_ATTRS.has(name)) ||
       (kind === "texture" && name === "source")
     ) {
-      const value = raw.trim();
+      const value = commitAttrValue(kind, name, raw.trim());
       if (value) {
         const found = textureReferenceIssue(content, value, name);
         if (found) {
@@ -904,7 +930,7 @@ export function validateNodeAttrs(
       continue;
     }
     if (kind === "texture" && name === "fn") {
-      const value = raw.trim().toLowerCase();
+      const value = commitAttrValue(kind, name, raw.trim().toLowerCase());
       if (value && !TEXTURE_FNS.has(value)) {
         errors.push(`unknown texture fn '${raw.trim()}'`);
         continue;
@@ -913,7 +939,7 @@ export function validateNodeAttrs(
       continue;
     }
     if (kind === "texture" && name === "href") {
-      const value = raw.trim();
+      const value = commitAttrValue(kind, name, raw.trim());
       if (/^data:/i.test(value)) {
         errors.push("texture href data: URI is forbidden");
         continue;
@@ -921,7 +947,7 @@ export function validateNodeAttrs(
       next.href = value;
       continue;
     }
-    const value = raw.trim();
+    const value = commitAttrValue(kind, name, raw.trim());
     if (name === "id" && value) {
       const taken = handle
         ? idUsedByOther(content, value, handle)
@@ -941,7 +967,7 @@ export function validateNodeAttrs(
       const current = nodeKindAtPath(content, handle)?.id ?? "";
       if (current && value !== current) {
         errors.push(
-          `renaming a ${kind} id is handled by update_node_attrs, not the batch editor`
+          `renaming a ${kind} id is handled by rename_node_id / update_node_attrs, not the batch editor`
         );
         continue;
       }

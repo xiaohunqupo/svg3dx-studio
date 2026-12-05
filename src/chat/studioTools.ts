@@ -44,6 +44,7 @@ export type StudioChatToolName =
   | "add_group"
   | "add_model"
   | "add_material"
+  | "add_texture"
   | "add_root_animate"
   | "add_style_category"
   | "add_child"
@@ -57,6 +58,13 @@ export type StudioChatToolName =
   | "get_material"
   | "assign_material"
   | "update_nodes"
+  | "rename_node_id"
+  | "duplicate_node"
+  | "copy_node"
+  | "cut_node"
+  | "paste_node"
+  | "list_document_assets"
+  | "attach_document_asset"
   | "validate_document"
   | "ensure_node_ids"
   | "edit_document"
@@ -481,6 +489,8 @@ export async function runStudioChatTool(
       return withEditBridge((bridge) => bridge.addModel());
     case "add_material":
       return withEditBridge((bridge) => bridge.addMaterial());
+    case "add_texture":
+      return withEditBridge((bridge) => bridge.addTexture());
     case "add_root_animate":
       return withEditBridge((bridge) => bridge.addRootAnimate());
     case "add_style_category":
@@ -541,11 +551,12 @@ export async function runStudioChatTool(
         scope !== "all" &&
         scope !== "definitions" &&
         scope !== "instances" &&
-        scope !== "materials"
+        scope !== "materials" &&
+        scope !== "textures"
       ) {
         return {
           ok: false,
-          message: "scope must be all|definitions|instances|materials",
+          message: "scope must be all|definitions|instances|materials|textures",
         };
       }
       return withEditBridge((bridge) =>
@@ -591,6 +602,67 @@ export async function runStudioChatTool(
         };
       }
       return withEditBridge((bridge) => bridge.updateNodes(edits));
+    }
+    case "rename_node_id": {
+      const handle = str(args, "handle") || str(args, "path");
+      const newId = str(args, "newId");
+      if (!handle) return { ok: false, message: "missing handle" };
+      if (!newId) return { ok: false, message: "missing newId" };
+      return withEditBridge((bridge) => bridge.renameNodeId(handle, newId));
+    }
+    case "duplicate_node": {
+      const path = str(args, "path") || str(args, "handle");
+      if (!path) return { ok: false, message: "missing path" };
+      return withEditBridge((bridge) => bridge.duplicateNode(path));
+    }
+    case "copy_node": {
+      const path = str(args, "path") || str(args, "handle");
+      if (!path) return { ok: false, message: "missing path" };
+      return withEditBridge((bridge) => bridge.copyNode(path));
+    }
+    case "cut_node": {
+      const path = str(args, "path") || str(args, "handle");
+      if (!path) return { ok: false, message: "missing path" };
+      return withEditBridge((bridge) => bridge.cutNode(path));
+    }
+    case "paste_node": {
+      const pathRaw = args.path ?? args.handle;
+      const path =
+        pathRaw === null || pathRaw === undefined
+          ? null
+          : String(pathRaw).trim() || null;
+      return withEditBridge((bridge) => bridge.pasteNode(path));
+    }
+    case "list_document_assets":
+      return withEditBridge((bridge) => bridge.listDocumentAssets());
+    case "attach_document_asset": {
+      const uploadId = str(args, "uploadId");
+      if (!uploadId) {
+        return {
+          ok: false,
+          message:
+            "missing uploadId — attach a sidecar file in chat (glb/gltf/bin/png/jpg/webp/ktx2; see pendingUploads)",
+        };
+      }
+      const upload = consumeChatUpload(uploadId);
+      if (!upload) return { ok: false, message: `upload not found: ${uploadId}` };
+      if (upload.kind !== "asset") {
+        return {
+          ok: false,
+          message:
+            upload.kind === "svg3dx" || upload.kind === "svg3dxz"
+              ? `use import_file for ${upload.name}`
+              : `unsupported asset type: ${upload.name}`,
+        };
+      }
+      return withEditBridge((bridge) =>
+        bridge.attachDocumentAsset({
+          name: str(args, "name") || upload.name,
+          bytes: upload.bytes,
+          mime: upload.mime,
+          path: str(args, "path") || undefined,
+        })
+      );
     }
     case "validate_document":
       return withEditBridge((bridge) => bridge.validateDocument());
