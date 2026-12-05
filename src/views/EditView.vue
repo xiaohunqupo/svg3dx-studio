@@ -85,8 +85,10 @@ import {
   insertEmptyModel,
   insertRootAnimate,
   insertUseIntoModel,
+  collectElementIds,
   removeGroupById,
   removeModelById,
+  rewriteGroupHrefRefs,
   snippetForPathInsert,
 } from "@/utils/svgEdit";
 import {
@@ -411,6 +413,7 @@ const treePanel = ref<{
     opts?: { select?: "last-child" | "self" }
   ) => void;
   selectPath: (path: string | null | undefined) => void;
+  scrollPathIntoView: (path: string | null | undefined) => void;
   resyncAfterHistory: (path?: string | null) => boolean;
   smartToolbarForPath: (path: string | null | undefined) => SmartToolbarSpec;
 } | null>(null);
@@ -662,6 +665,7 @@ async function onSourceCursorPath(path: string | null): Promise<void> {
   }
   if (selected.value?.path === path) {
     interactHost.value?.setHighlight(path);
+    treePanel.value?.scrollPathIntoView(path);
     revealSelectedInSource({ scroll: false });
     return;
   }
@@ -2508,6 +2512,41 @@ async function onPickGltfHref(payload: { path: string }): Promise<void> {
   MessagePlugin.success(t("app.gltfAttached", { name: href }));
 }
 
+/** Tree double-click rename of `id` / 标识. */
+async function onRenameNodeId(payload: {
+  path: string;
+  id: string;
+}): Promise<void> {
+  if (!file.value) return;
+  const nextId = payload.id.trim();
+  const prev = (readAttrsAtPath(draftContent.value, payload.path)?.id ?? "").trim();
+  if (nextId === prev) return;
+
+  const required =
+    payload.path.startsWith("model:") ||
+    payload.path.startsWith("material:") ||
+    payload.path.startsWith("texture:") ||
+    (() => {
+      const loc = parseTreePath(payload.path);
+      return loc?.kind === "group" && loc.indices.length === 0;
+    })();
+  if (!nextId && required) {
+    MessagePlugin.warning(t("app.idRequired"));
+    return;
+  }
+  if (nextId) {
+    const used = collectElementIds(draftContent.value);
+    if (used.has(nextId) && nextId !== prev) {
+      MessagePlugin.warning(t("app.idDuplicate", { id: nextId }));
+      return;
+    }
+  }
+  await onNodeAttrsChange({
+    path: payload.path,
+    updates: { id: nextId },
+  });
+}
+
 async function onNodeAttrsChange(payload: {
   path: string;
   updates: Record<string, string>;
@@ -2517,7 +2556,7 @@ async function onNodeAttrsChange(payload: {
   if (!next || next === draftContent.value) return;
 
   const sel = selected.value;
-  if (sel?.kind === "material" && payload.path.startsWith("material:")) {
+  if (payload.path.startsWith("material:")) {
     const oldId = payload.path.slice("material:".length);
     const newId = (payload.updates.id ?? oldId).trim() || oldId;
     if (newId !== oldId) {
@@ -2525,6 +2564,7 @@ async function onNodeAttrsChange(payload: {
     }
     next = normalizeXmlNewlines(next);
     const newPath = `material:${newId}`;
+    const prevMat = sel?.kind === "material" ? sel : null;
     selected.value = {
       kind: "material",
       path: newPath,
@@ -2532,15 +2572,15 @@ async function onNodeAttrsChange(payload: {
       color:
         payload.updates.color !== undefined
           ? payload.updates.color || undefined
-          : sel.color,
+          : prevMat?.color,
       metalness:
         payload.updates.metalness !== undefined
           ? payload.updates.metalness || undefined
-          : sel.metalness,
+          : prevMat?.metalness,
       roughness:
         payload.updates.roughness !== undefined
           ? payload.updates.roughness || undefined
-          : sel.roughness,
+          : prevMat?.roughness,
     };
     draftContent.value = next;
     await store.updateContent(file.value.id, next, true);
@@ -2555,7 +2595,7 @@ async function onNodeAttrsChange(payload: {
     return;
   }
 
-  if (sel?.kind === "texture" && payload.path.startsWith("texture:")) {
+  if (payload.path.startsWith("texture:")) {
     const oldId = payload.path.slice("texture:".length);
     const newId = (payload.updates.id ?? oldId).trim() || oldId;
     if (newId !== oldId) {
@@ -2563,11 +2603,12 @@ async function onNodeAttrsChange(payload: {
     }
     next = normalizeXmlNewlines(next);
     const newPath = `texture:${newId}`;
+    const prevTex = sel?.kind === "texture" ? sel : null;
     selected.value = {
       kind: "texture",
       path: newPath,
       textureId: newId,
-      fn: payload.updates.fn ?? sel.fn,
+      fn: payload.updates.fn ?? prevTex?.fn,
     };
     draftContent.value = next;
     await store.updateContent(file.value.id, next, true);
@@ -2582,8 +2623,11 @@ async function onNodeAttrsChange(payload: {
     return;
   }
 
-  if (sel?.kind === "model" && payload.path.startsWith("model:")) {
-    const oldId = payload.path.slice("model:".length).split(".")[0]!;
+  if (
+    payload.path.startsWith("model:") &&
+    !payload.path.includes(".", "model:".length)
+  ) {
+    const oldId = payload.path.slice("model:".length);
     const newId = (payload.updates.id ?? oldId).trim() || oldId;
     next = normalizeXmlNewlines(next);
     const newPath = `model:${newId}`;
@@ -2608,11 +2652,50 @@ async function onNodeAttrsChange(payload: {
     return;
   }
 
+  // Top-level defs `<g id>` rename: rewrite use hrefs and reselect.
+  const groupLoc = parseTreePath(payload.path);
+  if (
+    groupLoc?.kind === "group" &&
+    groupLoc.indices.length === 0 &&
+    payload.updates.id !== undefined
+  ) {
+    const oldId = groupLoc.groupId;
+    const newId = payload.updates.id.trim();
+    if (newId && newId !== oldId) {
+      next = rewriteGroupHrefRefs(next, oldId, newId);
+      next = normalizeXmlNewlines(next);
+      const newPath = `defs:${newId}`;
+      draftContent.value = next;
+      await store.updateContent(file.value.id, next, true);
+      if (sel?.kind === "geometry" && sel.path === payload.path) {
+        const node = sel.node;
+        selected.value = {
+          kind: "geometry",
+          path: newPath,
+          node:
+            node.type === "group"
+              ? { ...node, id: newId }
+              : node,
+          className: sel.className,
+        };
+      }
+      treePanel.value?.syncAfterEdit("defs");
+      await nextTick();
+      treePanel.value?.selectPath(newPath);
+      return;
+    }
+  }
+
   next = normalizeXmlNewlines(next);
   draftContent.value = next;
   await store.updateContent(file.value.id, next, true);
   await nextTick();
-  revealSelectedInSource();
+  // Nested / leaf id change may only refresh the label.
+  if (payload.updates.id !== undefined) {
+    treePanel.value?.syncAfterEdit(payload.path, { select: "self" });
+  } else {
+    revealSelectedInSource();
+  }
 }
 
 function persistWidths(): void {
@@ -2861,6 +2944,7 @@ onBeforeUnmount(() => {
               @copy-node="onCopyNode"
               @cut-node="(p) => onCutNode(p)"
               @paste-node="(p) => onPasteNode(p)"
+              @rename-node-id="onRenameNodeId"
               @optimize="onOptimize"
             />
           </slot>

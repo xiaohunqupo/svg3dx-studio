@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, h, nextTick, ref, watch, type Component } from "vue";
+import {
+  computed,
+  h,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type Component,
+} from "vue";
 import {
   AddIcon,
   BrushIcon,
@@ -103,6 +112,7 @@ import type { AddChildKind, GeometryKind } from "@/types/file";
 import { extractDocumentMaterials } from "@/utils/documentMaterials";
 import { extractDocumentTextures } from "@/utils/documentTextures";
 import {
+  attrFields,
   canMount,
   canMountAnimation,
   insertableChildren,
@@ -135,6 +145,7 @@ import {
   listRootAnimOpens,
   readAttrsAtPath,
   SYNTHETIC_TREE_PATH_PREFIX,
+  isSyntheticTreePath,
 } from "@/utils/nodeXmlEdit";
 import {
   MENU_ICON_SIZE,
@@ -275,6 +286,8 @@ const emit = defineEmits<{
   copyNode: [path: string];
   cutNode: [path: string];
   pasteNode: [path: string];
+  /** Commit a new `id` attribute for a tree node that supports 标识. */
+  renameNodeId: [payload: { path: string; id: string }];
   optimize: [];
   /** Patch document xmlns / metadata for newly introduced vendor standards. */
   introduceStandards: [entries: RegistryEntry[]];
@@ -419,6 +432,7 @@ const addableCatalogTree = computed(() =>
 
 /** Full document tree; UI shows a tab-filtered slice via `displayTreeData`. */
 const allTreeData = ref<TreeItem[]>([]);
+const treeBodyEl = ref<HTMLElement | null>(null);
 const actived = ref<string[]>([]);
 const expanded = ref<string[]>([
   "standards",
@@ -445,6 +459,134 @@ const TREE_TAB_SECTIONS: Record<TreeTabId, readonly string[]> = {
 /** Edit sessions always land on Graphics; other tabs are on-demand. */
 const treeTab = ref<TreeTabId>("graphics");
 
+/** Inline `id` rename (double-click label). */
+const renamingPath = ref<string | null>(null);
+const renameDraft = ref("");
+const renameInputRef = ref<{ focus?: () => void; select?: () => void } | null>(
+  null
+);
+
+/** True when this tree row exposes an `id` / 标识 attribute. */
+function canRenameNodeId(item: TreeItem | undefined): boolean {
+  if (!item) return false;
+  const path = item.value;
+  if (!path || isSyntheticTreePath(path)) return false;
+  const { meta } = item;
+  if (
+    meta.kind === "model" ||
+    meta.kind === "material" ||
+    meta.kind === "texture"
+  ) {
+    return true;
+  }
+  if (meta.kind !== "geometry" || !meta.node) return false;
+  const node = meta.node;
+  if (node.type === "group" || node.type === "instance") return true;
+  if (node.type === "bool_op") {
+    // bool_op has `op`, not `kind` — map to bool-union / bool-subtract / …
+    return attrFields(containerKindOf(item), {
+      includeSharedDrawable: true,
+    }).some((f) => f.name === "id");
+  }
+  if (node.type === "primitive") {
+    const kind = node.kind;
+    if (kind === "animate" || kind === "animateTransform") return false;
+    return attrFields(kind, { includeSharedDrawable: true }).some(
+      (f) => f.name === "id"
+    );
+  }
+  return false;
+}
+
+function currentIdAttr(path: string, item: TreeItem): string {
+  const attrs = readAttrsAtPath(props.content ?? "", path);
+  if (attrs && "id" in attrs) return (attrs.id ?? "").trim();
+  if (item.meta.kind === "model") return item.meta.modelId ?? "";
+  if (item.meta.kind === "material") return item.meta.materialId ?? "";
+  if (item.meta.kind === "texture") return item.meta.textureId ?? "";
+  if (item.meta.useId) return item.meta.useId;
+  if (item.meta.node?.type === "group" && item.meta.node.id) {
+    return item.meta.node.id;
+  }
+  return "";
+}
+
+function beginRenameId(item: TreeItem): void {
+  if (!canRenameNodeId(item)) return;
+  // Already selected — skip re-emit; dblclick otherwise flashes ops text selection.
+  if (actived.value[0] !== item.value) {
+    activatePath(item.value);
+  }
+  // Clear any word-select from the dblclick (e.g. drill index "2").
+  window.getSelection()?.removeAllRanges();
+  renamingPath.value = item.value;
+  renameDraft.value = currentIdAttr(item.value, item);
+  void nextTick(() => {
+    const el = renameInputRef.value as
+      | (HTMLInputElement & { focus: () => void; select: () => void })
+      | null;
+    el?.focus?.();
+    el?.select?.();
+  });
+}
+
+/**
+ * TDesign wraps the `#label` slot in an inner `span { position: relative }` that
+ * shrink-wraps to text width — so dblclick on `.tree-label` never covers the
+ * full `.t-tree__item`. Delegate from the row instead.
+ */
+function onTreeDblClick(e: MouseEvent): void {
+  const el = e.target as HTMLElement | null;
+  if (!el) return;
+  if (
+    el.closest(
+      ".t-tree__icon, .tree-action, .t-dropdown, .tree-rename-input, input, button"
+    )
+  ) {
+    return;
+  }
+  const row = el.closest(".t-tree__item");
+  if (!row || !treeBodyEl.value?.contains(row)) return;
+  const path = row
+    .querySelector("[data-tree-path]")
+    ?.getAttribute("data-tree-path");
+  if (!path) return;
+  const item = findItem(allTreeData.value, path);
+  if (!item || !canRenameNodeId(item)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  beginRenameId(item);
+}
+
+function cancelRenameId(): void {
+  renamingPath.value = null;
+  renameDraft.value = "";
+}
+
+function commitRenameId(): void {
+  const path = renamingPath.value;
+  if (!path) return;
+  const item = findItem(allTreeData.value, path);
+  const next = renameDraft.value.trim();
+  const prev = item ? currentIdAttr(path, item) : "";
+  renamingPath.value = null;
+  renameDraft.value = "";
+  if (!item || next === prev) return;
+  emit("renameNodeId", { path, id: next });
+}
+
+function onRenameIdKeydown(e: KeyboardEvent): void {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    e.stopPropagation();
+    commitRenameId();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    cancelRenameId();
+  }
+}
+
 watch(
   () => props.fileName,
   (name, prev) => {
@@ -453,11 +595,128 @@ watch(
 );
 
 const treeTabList = computed(() => [
-  { value: "standards" as const, label: t("app.treeTabStandards") },
-  { value: "graphics" as const, label: t("app.treeTabGraphics") },
-  { value: "appearance" as const, label: t("app.treeTabAppearance") },
-  { value: "resources" as const, label: t("app.treeTabResources") },
+  {
+    value: "standards" as const,
+    label: t("app.treeTabStandards"),
+    icon: CatalogIcon,
+  },
+  {
+    value: "graphics" as const,
+    label: t("app.treeTabGraphics"),
+    icon: ModelIcon,
+  },
+  {
+    value: "appearance" as const,
+    label: t("app.treeTabAppearance"),
+    icon: PaletteIcon,
+  },
+  {
+    value: "resources" as const,
+    label: t("app.treeTabResources"),
+    icon: LayersIcon,
+  },
 ]);
+
+const treeTabsEl = ref<HTMLElement | null>(null);
+/** Icon-only when any equal-width tab cannot fit its full label. */
+const treeTabsCompact = ref(false);
+/**
+ * Min bar width to show icon+label: equal flex slots mean we need
+ * `n * max(naturalWidth)` so the widest label fits every column.
+ */
+let treeTabsNeededWidth = 0;
+let treeTabsRo: ResizeObserver | null = null;
+
+function treeTabButtons(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll(".t-radio-button")] as HTMLElement[];
+}
+
+/** Full content width of one tab (padding + icon + gap + untruncated text). */
+function measureTreeTabNaturalWidth(btn: HTMLElement): number {
+  const label = btn.querySelector(".tree-tab-label") as HTMLElement | null;
+  if (!label) return btn.scrollWidth;
+  const icon = label.querySelector(".tree-tab-icon") as HTMLElement | null;
+  const text = label.querySelector(".tree-tab-text") as HTMLElement | null;
+  const style = getComputedStyle(btn);
+  const pad =
+    (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+  const iconW = icon?.offsetWidth ?? 14;
+  let textW = 0;
+  if (text) {
+    const prev = text.style.width;
+    // Temporarily unconstrain so scrollWidth is the full glyph width even if
+    // the visible tab is already clipped / icon-only.
+    text.style.width = "auto";
+    text.style.position = "absolute";
+    text.style.visibility = "hidden";
+    text.style.display = "inline";
+    textW = text.scrollWidth;
+    text.style.width = prev;
+    text.style.position = "";
+    text.style.visibility = "";
+    text.style.display = "";
+  }
+  const gap = textW > 0 ? 3 : 0;
+  return pad + iconW + gap + textW;
+}
+
+function measureTreeTabsNeededWidth(root: HTMLElement): number {
+  const buttons = treeTabButtons(root);
+  if (!buttons.length) return 0;
+  let maxNatural = 0;
+  for (const btn of buttons) {
+    maxNatural = Math.max(maxNatural, measureTreeTabNaturalWidth(btn));
+  }
+  return maxNatural * buttons.length;
+}
+
+function anyTabOverflows(root: HTMLElement): boolean {
+  for (const btn of treeTabButtons(root)) {
+    // +1px slack for subpixel rounding; equal flex columns must fit the widest label.
+    if (measureTreeTabNaturalWidth(btn) > btn.clientWidth + 1) return true;
+  }
+  return false;
+}
+
+function syncTreeTabsCompact(): void {
+  const root = treeTabsEl.value;
+  if (!root) return;
+  treeTabsNeededWidth = measureTreeTabsNeededWidth(root);
+  // Prefer icon-only as soon as the bar is tighter than n×widest label — never ellipsis.
+  const next =
+    treeTabsNeededWidth > root.clientWidth || anyTabOverflows(root);
+  if (treeTabsCompact.value !== next) treeTabsCompact.value = next;
+}
+
+/** Remeasure after locale / mount (labels may change width). */
+async function remeasureTreeTabsWidth(): Promise<void> {
+  const root = treeTabsEl.value;
+  if (!root) return;
+  // Measure with labels in DOM; compact class must not hide text mid-measure.
+  treeTabsCompact.value = false;
+  await nextTick();
+  syncTreeTabsCompact();
+}
+
+onMounted(() => {
+  const root = treeTabsEl.value;
+  if (!root || typeof ResizeObserver === "undefined") {
+    void remeasureTreeTabsWidth();
+    return;
+  }
+  treeTabsRo = new ResizeObserver(() => syncTreeTabsCompact());
+  treeTabsRo.observe(root);
+  void remeasureTreeTabsWidth();
+});
+
+onBeforeUnmount(() => {
+  treeTabsRo?.disconnect();
+  treeTabsRo = null;
+});
+
+watch(locale, () => {
+  void remeasureTreeTabsWidth();
+});
 
 const displayTreeData = computed(() => {
   if (treeTab.value === "resources") {
@@ -762,7 +1021,8 @@ function childrenFromPathMarkup(
       return [
         {
           value: path,
-          label: elemId ?? elementLabel(local),
+          // Same as primitives: icon only when no id (no type-name fallback).
+          label: elemId ?? "",
           children: kids?.length ? kids : undefined,
           meta: {
             kind: "geometry" as const,
@@ -948,6 +1208,17 @@ function activatePath(path: string): void {
   onActive([path]);
 }
 
+/** Scroll the tree row for `path` into the scrollable body (nearest). */
+function scrollPathIntoView(path: string | null | undefined): void {
+  const root = treeBodyEl.value;
+  if (!root || !path) return;
+  const label = root.querySelector(
+    `[data-tree-path="${CSS.escape(path)}"]`
+  );
+  const item = label?.closest<HTMLElement>(".t-tree__item");
+  item?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 /**
  * Programmatic selection (e.g. viewport pick → tree).
  * Expands ancestors and emits the same `select` payload as a user click.
@@ -962,6 +1233,11 @@ function selectPath(path: string | null | undefined): void {
   ensureExpanded(ancestorPaths(path));
   void nextTick(() => {
     onActive([path]);
+    // Tab switch / expand may land one frame later — retry scroll.
+    void nextTick(() => {
+      scrollPathIntoView(path);
+      requestAnimationFrame(() => scrollPathIntoView(path));
+    });
   });
 }
 
@@ -2459,12 +2735,18 @@ function findItem(items: TreeItem[], value: string): TreeItem | null {
 
 function onActive(values: Array<string | number>): void {
   const path = String(values[0] ?? "");
-  actived.value = path ? [path] : [];
-  // Second click clears tree active — mirror that in source / viewer / inspector.
+  // Ignore re-click clear: TDesign activable toggles off on second click, which
+  // races dblclick id-rename. Explicit clear still goes through selectPath(null).
   if (!path) {
-    emit("select", null);
+    if (actived.value.length) {
+      const keep = actived.value[0]!;
+      void nextTick(() => {
+        actived.value = [keep];
+      });
+    }
     return;
   }
+  actived.value = [path];
   if (
     path === "standards" ||
     path === "models" ||
@@ -3121,6 +3403,7 @@ function resyncAfterHistory(path?: string | null): boolean {
 defineExpose({
   syncAfterEdit,
   selectPath,
+  scrollPathIntoView,
   resyncAfterHistory,
   smartToolbarForPath,
 });
@@ -3162,7 +3445,11 @@ defineExpose({
         </t-button>
       </t-dropdown>
     </div>
-    <div class="tree-tabs">
+    <div
+      ref="treeTabsEl"
+      class="tree-tabs"
+      :class="{ 'tree-tabs--compact': treeTabsCompact }"
+    >
       <t-radio-group
         v-model="treeTab"
         class="tree-tabs-seg"
@@ -3173,12 +3460,16 @@ defineExpose({
           v-for="tab in treeTabList"
           :key="tab.value"
           :value="tab.value"
+          :title="tab.label"
         >
-          {{ tab.label }}
+          <span class="tree-tab-label">
+            <component :is="tab.icon" class="tree-tab-icon" />
+            <span class="tree-tab-text">{{ tab.label }}</span>
+          </span>
         </t-radio-button>
       </t-radio-group>
     </div>
-    <div class="tree-body">
+    <div ref="treeBodyEl" class="tree-body">
     <PanelSkeleton v-if="loading && !allTreeData.length" :rows="8" />
     <div
       v-else-if="!displayTreeData.length"
@@ -3199,32 +3490,54 @@ defineExpose({
       :keys="{ value: 'value', label: 'label', children: 'children' }"
       @active="onActiveSafe"
       @expand="onExpand"
+      @dblclick="onTreeDblClick"
     >
       <template #label="{ node }">
-        <span class="tree-label">
+        <span
+          class="tree-label"
+          :data-tree-path="(node.data as TreeItem | undefined)?.value"
+          :class="{
+            'is-renaming':
+              renamingPath === (node.data as TreeItem | undefined)?.value,
+          }"
+        >
           <component
             :is="(node.data as TreeItem | undefined)?.meta?.icon || WidgetIcon"
             class="tree-type-icon"
             :size="MENU_ICON_SIZE"
           />
-          <span
-            v-if="node.label"
-            class="tree-label-text"
-            :class="{
-              'is-use-target': (node.data as TreeItem | undefined)?.meta?.useTargetLabel,
-            }"
-          >{{ node.label }}</span>
-          <span
-            v-if="labelHint(node.data as TreeItem | undefined)"
-            class="tree-label-hint"
-          >{{ labelHint(node.data as TreeItem | undefined) }}</span>
-          <span
-            v-if="
-              (node.data as TreeItem | undefined)?.meta?.kind === 'standard' &&
-              (node.data as TreeItem | undefined)?.meta?.standardValid === false
-            "
-            class="tree-standard-invalid"
-          >{{ t("app.standardsInvalid") }}</span>
+          <input
+            v-if="renamingPath === (node.data as TreeItem | undefined)?.value"
+            ref="renameInputRef"
+            v-model="renameDraft"
+            class="tree-rename-input"
+            :aria-label="t('app.nodeId')"
+            @click.stop
+            @mousedown.stop
+            @dblclick.stop
+            @keydown="onRenameIdKeydown"
+            @blur="commitRenameId"
+          />
+          <template v-else>
+            <span
+              v-if="node.label"
+              class="tree-label-text"
+              :class="{
+                'is-use-target': (node.data as TreeItem | undefined)?.meta?.useTargetLabel,
+              }"
+            >{{ node.label }}</span>
+            <span
+              v-if="labelHint(node.data as TreeItem | undefined)"
+              class="tree-label-hint"
+            >{{ labelHint(node.data as TreeItem | undefined) }}</span>
+            <span
+              v-if="
+                (node.data as TreeItem | undefined)?.meta?.kind === 'standard' &&
+                (node.data as TreeItem | undefined)?.meta?.standardValid === false
+              "
+              class="tree-standard-invalid"
+            >{{ t("app.standardsInvalid") }}</span>
+          </template>
         </span>
       </template>
       <template #operations="{ node }">
@@ -3797,7 +4110,51 @@ defineExpose({
   min-width: 0;
   padding: 0 4px;
   font-size: 12px;
-  text-align: center;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* TDesign wraps slot in block __label with body line-height — overflows the 20px button. */
+.tree-tabs-seg :deep(.t-radio-button__label) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  line-height: 1;
+  height: 100%;
+}
+
+.tree-tab-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1;
+}
+
+.tree-tab-icon {
+  display: block;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+}
+
+.tree-tab-text {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  line-height: 1;
+}
+
+.tree-tabs--compact .tree-tab-label {
+  gap: 0;
+}
+
+.tree-tabs--compact .tree-tab-text {
+  display: none;
 }
 
 .tree-body {
@@ -3845,15 +4202,51 @@ defineExpose({
   height: 16px;
 }
 
+/*
+ * TDesign nests slot content in `span { position: relative }` (shrink-wrap).
+ * Force that wrapper + our label to fill `.t-tree__label` for layout/input.
+ * Dblclick hit-testing uses row delegation (`onTreeDblClick`), not this box.
+ */
+:deep(.t-tree__label > span) {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+}
+
 :deep(.tree-label) {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
+  min-height: 100%;
+  box-sizing: border-box;
+}
+
+:deep(.tree-rename-input) {
+  flex: 1 1 auto;
+  min-width: 48px;
   max-width: 100%;
+  height: 22px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--td-brand-color);
+  border-radius: var(--td-radius-small);
+  background: var(--td-bg-color-container);
+  color: var(--td-text-color-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  outline: none;
+  user-select: text;
 }
 
 :deep(.tree-label-text) {
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3868,14 +4261,21 @@ defineExpose({
 }
 
 :deep(.tree-label-hint) {
-  flex-shrink: 0;
-  max-width: 72px;
+  /* No id: secondary text sits left (after icon), content-sized. */
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
   color: var(--td-text-color-secondary);
   opacity: 0.85;
+}
+
+/* Has id (primary label): secondary text hugs the right of the row. */
+:deep(.tree-label-text:not(.is-use-target) + .tree-label-hint) {
+  flex: 1 1 0;
+  text-align: right;
 }
 
 :deep(.tree-standard-invalid) {
@@ -3939,6 +4339,7 @@ defineExpose({
 :deep(.t-tree__label) {
   display: flex;
   align-items: center;
+  align-self: stretch;
   min-width: 0;
 }
 
@@ -3947,6 +4348,12 @@ defineExpose({
   align-items: center;
   gap: 4px;
   margin-left: auto;
+  user-select: none;
+}
+
+/* Dblclick must not word-select label / drill index before rename starts. */
+:deep(.t-tree__item) {
+  user-select: none;
 }
 
 .tree-drill-index {

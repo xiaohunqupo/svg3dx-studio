@@ -742,6 +742,19 @@ function findGroupSpan(
   return null;
 }
 
+/** Rewrite `href="#from"` / `href='#from'` (use targets) when a defs `<g id>` is renamed. */
+export function rewriteGroupHrefRefs(
+  content: string,
+  from: string,
+  to: string
+): string {
+  if (!from || !to || from === to) return content;
+  const esc = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return content
+    .replace(new RegExp(`(\\bhref\\s*=\\s*")#${esc}(")`, "gi"), `$1#${to}$2`)
+    .replace(new RegExp(`(\\bhref\\s*=\\s*')#${esc}(')`, "gi"), `$1#${to}$2`);
+}
+
 /**
  * Remove a `<g id>` and any `<s3dx:use href="#id">` references.
  * Nested markup inside the group is removed with it.
