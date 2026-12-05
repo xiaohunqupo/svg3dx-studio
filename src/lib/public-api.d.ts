@@ -119,7 +119,7 @@ export declare function useChatStore(): unknown;
 export declare const BrowsePage: DefineComponent<
   {
     showOfficialSamples?: boolean;
-    showReposMenu?: boolean;
+    showAboutMenu?: boolean;
     showSettingsMenu?: boolean;
     showAiAssistant?: boolean;
   },
@@ -129,7 +129,7 @@ export declare const BrowsePage: DefineComponent<
 export declare const EditPage: DefineComponent<
   {
     id: string;
-    showReposMenu?: boolean;
+    showAboutMenu?: boolean;
     showSettingsMenu?: boolean;
     showAiAssistant?: boolean;
   },
@@ -146,7 +146,7 @@ export declare const NodeInspectorPanel: DefineComponent<object, object, unknown
 export declare const SourceEditorPanel: DefineComponent<object, object, unknown>;
 export declare const AppMenus: DefineComponent<object, object, unknown>;
 export declare const SettingsMenu: DefineComponent<object, object, unknown>;
-export declare const ReposMenu: DefineComponent<object, object, unknown>;
+export declare const AboutMenu: DefineComponent<object, object, unknown>;
 export declare const AiChatPanel: DefineComponent<object, object, unknown>;
 
 export type TransformMode = string;

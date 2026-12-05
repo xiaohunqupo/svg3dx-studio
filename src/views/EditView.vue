@@ -20,7 +20,7 @@ import {
 import { clearGltfCache, type EvaluationResult } from "svg3dx-viewer";
 import AppMenus from "@/components/AppMenus.vue";
 import AiChatHeaderButton from "@/components/AiChatHeaderButton.vue";
-import ReposMenu from "@/components/ReposMenu.vue";
+import AboutMenu from "@/components/AboutMenu.vue";
 import SettingsMenu from "@/components/SettingsMenu.vue";
 import NodeInspectorPanel from "@/components/NodeInspectorPanel.vue";
 import NodeTreePanel, {
@@ -154,13 +154,13 @@ import {
 const props = withDefaults(
   defineProps<{
     id: string;
-    showReposMenu?: boolean;
+    showAboutMenu?: boolean;
     showSettingsMenu?: boolean;
     /** Hide built-in AI chrome on this page. Install `showAiAssistant: false` disables globally. */
     showAiAssistant?: boolean;
   }>(),
   {
-    showReposMenu: true,
+    showAboutMenu: true,
     showSettingsMenu: true,
     showAiAssistant: true,
   }
@@ -2880,7 +2880,7 @@ onBeforeUnmount(() => {
         <div class="right">
           <slot name="topbar-end">
             <AiChatHeaderButton v-if="showAiAssistant" />
-            <ReposMenu v-if="showReposMenu" />
+            <AboutMenu v-if="showAboutMenu" />
             <SettingsMenu v-if="showSettingsMenu" />
           </slot>
         </div>

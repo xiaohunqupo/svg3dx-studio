@@ -55,7 +55,7 @@ export { default as NodeInspectorPanel } from "@/components/NodeInspectorPanel.v
 export { default as SourceEditorPanel } from "@/components/SourceEditorPanel.vue";
 export { default as AppMenus } from "@/components/AppMenus.vue";
 export { default as SettingsMenu } from "@/components/SettingsMenu.vue";
-export { default as ReposMenu } from "@/components/ReposMenu.vue";
+export { default as AboutMenu } from "@/components/AboutMenu.vue";
 /** Mount once at app root when Studio AI is enabled (`showAiAssistant`). */
 export { default as AiChatPanel } from "@/components/AiChatPanel.vue";
 

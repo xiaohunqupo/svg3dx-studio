@@ -5,7 +5,7 @@ import { MessagePlugin } from "tdesign-vue-next";
 import FileDropZone from "@/components/FileDropZone.vue";
 import FileListPanel from "@/components/FileListPanel.vue";
 import AiChatHeaderButton from "@/components/AiChatHeaderButton.vue";
-import ReposMenu from "@/components/ReposMenu.vue";
+import AboutMenu from "@/components/AboutMenu.vue";
 import SettingsMenu from "@/components/SettingsMenu.vue";
 import BrowsePageSkeleton from "@/components/skeletons/BrowsePageSkeleton.vue";
 import ViewportSkeleton from "@/components/skeletons/ViewportSkeleton.vue";
@@ -41,14 +41,14 @@ const props = withDefaults(
   defineProps<{
     /** Show official-samples fetch UI. */
     showOfficialSamples?: boolean;
-    showReposMenu?: boolean;
+    showAboutMenu?: boolean;
     showSettingsMenu?: boolean;
     /** Hide built-in AI chrome on this page. Install `showAiAssistant: false` disables globally. */
     showAiAssistant?: boolean;
   }>(),
   {
     showOfficialSamples: true,
-    showReposMenu: true,
+    showAboutMenu: true,
     showSettingsMenu: true,
     showAiAssistant: true,
   }
@@ -423,7 +423,7 @@ async function onMainDrop(e: DragEvent): Promise<void> {
         <div class="right">
           <slot name="topbar-end">
             <AiChatHeaderButton v-if="showAiAssistant" />
-            <ReposMenu v-if="showReposMenu" />
+            <AboutMenu v-if="showAboutMenu" />
             <SettingsMenu v-if="showSettingsMenu" />
           </slot>
         </div>

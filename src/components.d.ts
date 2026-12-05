@@ -7,6 +7,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AboutMenu: typeof import('./components/AboutMenu.vue')['default']
     AiChatHeaderButton: typeof import('./components/AiChatHeaderButton.vue')['default']
     AiChatPanel: typeof import('./components/AiChatPanel.vue')['default']
     AiChatSidebarChrome: typeof import('./components/AiChatSidebarChrome.vue')['default']
@@ -28,7 +29,6 @@ declare module 'vue' {
     NodeTreePanel: typeof import('./components/NodeTreePanel.vue')['default']
     OptimizeDialog: typeof import('./components/OptimizeDialog.vue')['default']
     PanelSkeleton: typeof import('./components/skeletons/PanelSkeleton.vue')['default']
-    ReposMenu: typeof import('./components/ReposMenu.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SectionProfileEditorDialog: typeof import('./components/SectionProfileEditorDialog.vue')['default']
