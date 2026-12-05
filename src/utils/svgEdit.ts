@@ -55,12 +55,14 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
     "sector-cylinder",
     `<s3dx:sector-cylinder diameter="100" height="100" angle="90"/>`
   ),
-  line: leafSnippet("line", `<s3dx:line from="0 0 0" to="100 0 0"/>`),
+  // Dual-form leaves: nsdef marks side attrs optional; write default-form requireds.
+  line: `<s3dx:line form="length" length="100"/>`,
   arc: `<s3dx:arc form="angles" radius="100" startAngle="0" angle="90"/>`,
   path: `<s3dx:path form="segments">
-        <s3dx:line from="0 0 0" to="100 0 0"/>
-        <s3dx:arc form="ends" radius="50" from="100 0 0" to="150 0 50"/>
-        <s3dx:line from="150 0 50" to="150 0 100"/>
+        <s3dx:line form="ends" from="0 0 0" to="100 0 0"/>
+        <s3dx:arc form="ends" center="100 0 50"
+                  from="100 0 0" to="150 0 50"/>
+        <s3dx:line form="ends" from="150 0 50" to="150 0 100"/>
       </s3dx:path>`,
   // Constructs: required attrs written; optionals equal to nsdef default omitted.
   extrude: `<s3dx:extrude length="100">

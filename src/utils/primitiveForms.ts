@@ -16,13 +16,26 @@ export type PrimitiveFormSpec = {
 
 /** `form` specs keyed by primitive local name. */
 export const PRIMITIVE_FORMS: Readonly<Record<string, PrimitiveFormSpec>> = {
-  arc: {
-    values: ["angles", "ends"],
-    default: "angles",
-    shared: ["center", "normal", "radius", "xDir"],
+  line: {
+    values: ["length", "ends"],
+    default: "length",
+    shared: [],
     byForm: {
-      angles: ["startAngle", "angle"],
+      length: ["length"],
       ends: ["from", "to"],
+    },
+  },
+  arc: {
+    values: ["angles", "ends", "three"],
+    default: "angles",
+    shared: [],
+    byForm: {
+      // angles: radius + startAngle + angle all required.
+      angles: ["radius", "startAngle", "angle"],
+      // ends: center+from+to; optional major; no radius.
+      ends: ["center", "from", "to", "major"],
+      // three: from+mid+to all required (rec. 100 0 0 / 70.71… / 0 100 0).
+      three: ["from", "mid", "to"],
     },
   },
   path: {
@@ -83,8 +96,25 @@ export function inferPrimitiveForm(
     return written;
   }
 
+  if (kind === "line") {
+    if (attrNonEmpty(attrs, "to")) return "ends";
+    return "length";
+  }
   if (kind === "arc") {
-    if (attrNonEmpty(attrs, "from") && attrNonEmpty(attrs, "to")) return "ends";
+    if (
+      attrNonEmpty(attrs, "mid") &&
+      attrNonEmpty(attrs, "from") &&
+      attrNonEmpty(attrs, "to")
+    ) {
+      return "three";
+    }
+    // ends: to required; center defaults to origin; from may be omitted (path join).
+    if (
+      attrNonEmpty(attrs, "to") &&
+      (attrNonEmpty(attrs, "from") || attrNonEmpty(attrs, "center"))
+    ) {
+      return "ends";
+    }
     return "angles";
   }
   if (kind === "path") {
@@ -98,6 +128,13 @@ export function inferPrimitiveForm(
     return spec.default;
   }
   return spec.default;
+}
+
+/** Attr names active for `form` (shared + that side’s exclusives). */
+export function activeFormAttrNames(kind: string, form: string): string[] {
+  const spec = primitiveFormSpec(kind);
+  if (!spec) return [];
+  return [...spec.shared, ...(spec.byForm[form] ?? [])];
 }
 
 /** Attr names that belong to other forms and should be cleared. */

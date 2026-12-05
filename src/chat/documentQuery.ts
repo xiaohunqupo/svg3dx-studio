@@ -82,8 +82,18 @@ const KIND_ATTRS: Record<string, string[]> = {
   pyramid: ["length", "width", "height", "topLength", "topWidth"],
   prism: ["points", "height"],
   "sector-cylinder": ["diameter", "height", "angle"],
-  line: ["from", "to"],
-  arc: ["form", "radius", "startAngle", "angle", "from", "to"],
+  line: ["form", "length", "from", "to"],
+  arc: [
+    "form",
+    "radius",
+    "startAngle",
+    "angle",
+    "center",
+    "from",
+    "mid",
+    "to",
+    "major",
+  ],
   path: ["form", "points", "d"],
   extrude: ["length"],
   revolve: ["angle", "solid"],
@@ -302,10 +312,13 @@ const KIND_NOTES: Record<
   "sector-cylinder": {
     coords: "Partial cylinder: axis along local +Z, angle is the sector sweep in degrees.",
   },
-  line: { coords: "Straight segment from `from` to `to` (both XYZ)." },
+  line: {
+    coords:
+      "form=length: local origin → +X; length required (recommended 100). form=ends: from/to required (no length); path child may omit from to join previous end.",
+  },
   arc: {
     coords:
-      "In local XY. form=angles: radius, startAngle, angle. form=ends: from, to (optional radius).",
+      "form=angles: radius+startAngle+angle required (rec. 100/0/90). form=ends: to required; center optional (default 0 0 0); from optional on path join; optional major. form=three: from+mid+to required (rec. 100 0 0 / 70.710678 70.710678 0 / 0 100 0); mid selects sweep.",
   },
   path: {
     coords:
@@ -1227,7 +1240,8 @@ export type SchemaParam = {
 };
 
 const ENUM_VALUES: Record<string, readonly string[]> = {
-  "arc.form": ["angles", "ends"],
+  "line.form": ["length", "ends"],
+  "arc.form": ["angles", "ends", "three"],
   "path.form": ["polyline", "segments"],
   "pipe.form": ["inline", "child"],
   "sweep.orient": ["frenet", "fixed", "parallel"],
@@ -1244,6 +1258,7 @@ const ENUM_VALUES: Record<string, readonly string[]> = {
   "revolve.solid": ["true", "false"],
   "loft.solid": ["true", "false"],
   "sweep.solid": ["true", "false"],
+  "arc.major": ["true", "false"],
   "model.active": ["true", "false"],
   "texture.fn": [
     "noise",
@@ -1267,7 +1282,6 @@ const REQUIRED_PARAMS: Record<string, readonly string[]> = {
   gltf: ["href"],
   material: ["id"],
   texture: ["id", "fn"],
-  line: ["from", "to"],
 };
 
 const MATERIAL_MAP_ATTRS = new Set([
@@ -1291,7 +1305,7 @@ const TEXTURE_FNS = new Set([
   "image",
 ]);
 
-const XYZ_NAMES = new Set(["dir", "refDir", "from", "to"]);
+const XYZ_NAMES = new Set(["dir", "refDir", "center", "from", "mid", "to"]);
 
 const NUMBER_NAMES = new Set([
   "length",
@@ -1361,7 +1375,11 @@ function schemaParam(
   const anim = kind === "animate" || kind === "animateTransform";
   const meta = nsdefAttrMeta(kind, name);
   let type = "string";
-  if (values) type = name === "solid" || name === "active" ? "boolean" : "enum";
+  if (values)
+    type =
+      name === "solid" || name === "active" || name === "major"
+        ? "boolean"
+        : "enum";
   else if (name === "material") type = "material";
   else if (name === "color") type = "color";
   else if (

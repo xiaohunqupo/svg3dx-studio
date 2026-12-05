@@ -108,8 +108,10 @@ import {
   normalizeAttrCommit,
 } from "@/utils/attrDefault";
 import {
+  activeFormAttrNames,
   inactiveFormAttrNames,
   inferPrimitiveForm,
+  isAttrActiveForForm,
   primitiveFormSpec,
 } from "@/utils/primitiveForms";
 import { enumDisplayLabel } from "@/nsdef/parse";
@@ -1507,6 +1509,28 @@ function commitField(_name: string): void {
           changed = true;
         }
       }
+      // Seed empty form-side attrs when the user switches forms (placeholders).
+      // Skip when only materializing an inferred form (prevForm empty): path
+      // children may omit `from` / `center` to join or use origin — seeding would
+      // break that. UI still shows unset when value === recommended default.
+      if (form !== prevForm && prevForm) {
+        const skipSeed = new Set<string>(["major"]);
+        if (form === "ends") {
+          skipSeed.add("from");
+          skipSeed.add("center");
+        }
+        for (const name of activeFormAttrNames(kind, form)) {
+          if (skipSeed.has(name)) continue;
+          const cur = (updates[name] ?? draft[name] ?? "").trim();
+          if (cur) continue;
+          const field = view.allFields.find((f) => f.name === name);
+          const def = field?.placeholder?.trim() ?? "";
+          if (!def) continue;
+          updates[name] = def;
+          draft[name] = blankIfEqualsDefault(def, def, name, true);
+          changed = true;
+        }
+      }
     }
   }
 
@@ -1935,6 +1959,19 @@ type InspectorRow =
   | { kind: "transform-form-toggle" };
 /** Whether a schema field should show, given current draft values. */
 function isFieldVisible(field: AttrField): boolean {
+  const sel = props.selected;
+  const kind =
+    sel?.kind === "geometry" && sel.node?.type === "primitive"
+      ? sel.node.kind
+      : "";
+  // Form dual-attrs (e.g. arc radius only on angles) — primitiveForms is source of truth.
+  if (kind && primitiveFormSpec(kind)) {
+    const form =
+      (draft.form ?? "").trim() ||
+      inferPrimitiveForm(kind, draft) ||
+      primitiveFormSpec(kind)!.default;
+    if (!isAttrActiveForForm(kind, form, field.name)) return false;
+  }
   const rule = field.visibleWhen;
   if (!rule) return true;
   const raw = (draft[rule.name] ?? "").trim();

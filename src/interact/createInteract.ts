@@ -296,8 +296,13 @@ function isPointBillboard(obj: THREE.Object3D): boolean {
 
 /**
  * Local-space visual center of a drawable whose geometry was baked away from
- * the Object3D origin (e.g. cylinder/line from point refs). Groups / empties
- * keep the gizmo on the node origin so container transforms stay editable.
+ * the Object3D origin (e.g. `line`/`arc` ends form with absolute points).
+ * Groups / empties keep the gizmo on the node origin so container transforms
+ * stay editable.
+ *
+ * Frame-first curves (`line` form=length, `arc` form=angles) start at the
+ * local origin — bbox center would put the gizmo mid-segment and make a
+ * 0→length stick look like ±half about the handle. Skip the pivot then.
  */
 function visualLocalCenter(obj: THREE.Object3D): THREE.Vector3 | null {
   const mesh = obj as THREE.Mesh;
@@ -314,6 +319,8 @@ function visualLocalCenter(obj: THREE.Object3D): THREE.Vector3 | null {
     if (!line.geometry.boundingBox) line.geometry.computeBoundingBox();
     const bb = line.geometry.boundingBox;
     if (!bb || bb.isEmpty()) return null;
+    // Geometry anchored at local origin (0 → +X length, angles-arc, …).
+    if (bb.min.lengthSq() < 1e-12) return null;
     const c = new THREE.Vector3();
     bb.getCenter(c);
     return c.lengthSq() > 1e-8 ? c : null;

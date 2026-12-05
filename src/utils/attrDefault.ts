@@ -28,7 +28,9 @@ const SKIP_DEFAULT_BLANK = new Set([
   "material",
   "selector",
   "label",
-  // Animation §10 — required / semantic; placeholders are examples, not omit-defaults.
+  // Animation §10 — attributeName/dur/from/to are semantic keyframes; placeholders
+  // are examples, not omit-defaults. (Geometry line/arc also use from/to names, so
+  // those stay visible when equal to the recommended default — acceptable.)
   "attributeName",
   "from",
   "to",

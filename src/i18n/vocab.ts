@@ -150,8 +150,11 @@ export const ATTR_LABELS = {
   topLength: { zh: "顶边长度", en: "topLength" },
   topWidth: { zh: "顶边宽度", en: "topWidth" },
   points: { zh: "点列", en: "points" },
+  center: { zh: "圆心", en: "center" },
   from: { zh: "起点", en: "from" },
   to: { zh: "终点", en: "to" },
+  major: { zh: "优弧", en: "major" },
+  mid: { zh: "弧上点", en: "mid" },
   startAngle: { zh: "起始角", en: "startAngle" },
   role: { zh: "角色", en: "role" },
   dir: { zh: "方向", en: "dir" },
@@ -211,7 +214,10 @@ export type CornerValueKey = keyof typeof CORNER_VALUE_LABELS;
  */
 export const FORM_VALUE_LABELS = {
   angles: { zh: "角参数", en: "Angles" },
+  /** Line `form` — local origin → +X by `length` (not the attr label 长度/length). */
+  length: { zh: "定长", en: "Fixed length" },
   ends: { zh: "起终点", en: "Endpoints" },
+  three: { zh: "三点", en: "Three-point" },
   polyline: { zh: "折线", en: "Polyline" },
   segments: { zh: "曲线段", en: "Segments" },
   /** Pipe trajectory shorthand only (`sweep` is always child path). */

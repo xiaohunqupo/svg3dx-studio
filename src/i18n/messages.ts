@@ -327,7 +327,7 @@ export const messages: Record<Locale, MessageTree> = {
       sourceErrorFixed: "已应用修复",
       sourceErrorFixFailed: "无法应用修复",
       sourceFix: {
-        removeAttribute: "移除属性 {name}",
+        removeAttribute: "移除属性 `{name}`",
         setAttributeEmpty: "修正为 {name}=\"\"",
         setAttribute: "修正为 {name}=\"{value}\"",
         removeElement: "移除元素 <{name}>",
@@ -340,7 +340,7 @@ export const messages: Record<Locale, MessageTree> = {
             "属性写法无效：'{name}'（XML 要求 name=\"value\"）",
           "unknown-element": "未知元素 <{name}>",
         },
-        attr: { unknown: "'{attribute}' 不是 {kind} 的属性" },
+        attr: { unknown: "`{attribute}` 不是 {kind} 的属性" },
         id: { duplicate: "id '{id}' 重复（已在 {handle} 使用）" },
         prism: {
           "too-few-points": "prism 至少需要 3 个 XYZ 点，否则无法生成网格",
@@ -764,7 +764,7 @@ export const messages: Record<Locale, MessageTree> = {
       sourceErrorFixed: "Fix applied",
       sourceErrorFixFailed: "Could not apply fix",
       sourceFix: {
-        removeAttribute: "Remove attribute {name}",
+        removeAttribute: "Remove attribute `{name}`",
         setAttributeEmpty: "Fix to {name}=\"\"",
         setAttribute: "Fix to {name}=\"{value}\"",
         removeElement: "Remove element <{name}>",
@@ -777,7 +777,7 @@ export const messages: Record<Locale, MessageTree> = {
             "Invalid attribute syntax '{name}' (XML requires name=\"value\")",
           "unknown-element": "Unknown element <{name}>",
         },
-        attr: { unknown: "'{attribute}' is not an attribute of {kind}" },
+        attr: { unknown: "`{attribute}` is not an attribute of {kind}" },
         id: { duplicate: "id '{id}' is already used at {handle}" },
         prism: {
           "too-few-points":

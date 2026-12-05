@@ -963,19 +963,64 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
     { name: "angle", placeholder: "90" },
   ],
   line: [
-    { name: "from", placeholder: "0 0 0", pointAttr: true },
-    { name: "to", placeholder: "100 0 0", pointAttr: true },
+    {
+      name: "form",
+      placeholder: "length",
+      enumValues: ["length", "ends"],
+    },
+    {
+      name: "length",
+      placeholder: "100",
+      required: true,
+      visibleWhen: {
+        name: "form",
+        values: ["length"],
+        whenEmpty: "length",
+      },
+    },
+    {
+      name: "from",
+      placeholder: "0 0 0",
+      pointAttr: true,
+      // Optional: path children may omit `from` to join the previous end.
+      visibleWhen: {
+        name: "form",
+        values: ["ends"],
+        whenEmpty: "length",
+      },
+    },
+    {
+      name: "to",
+      placeholder: "100 0 0",
+      pointAttr: true,
+      required: true,
+      visibleWhen: {
+        name: "form",
+        values: ["ends"],
+        whenEmpty: "length",
+      },
+    },
   ],
   arc: [
     {
       name: "form",
       placeholder: "angles",
-      enumValues: ["angles", "ends"],
+      enumValues: ["angles", "ends", "three"],
     },
-    { name: "radius", placeholder: "100" },
+    {
+      name: "radius",
+      placeholder: "100",
+      required: true,
+      visibleWhen: {
+        name: "form",
+        values: ["angles"],
+        whenEmpty: "angles",
+      },
+    },
     {
       name: "startAngle",
       placeholder: "0",
+      required: true,
       visibleWhen: {
         name: "form",
         values: ["angles"],
@@ -985,6 +1030,7 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
     {
       name: "angle",
       placeholder: "90",
+      required: true,
       visibleWhen: {
         name: "form",
         values: ["angles"],
@@ -992,9 +1038,10 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
       },
     },
     {
-      name: "from",
+      name: "center",
       placeholder: "0 0 0",
       pointAttr: true,
+      // Optional under ends — omit → origin (path / origin-centered arcs).
       visibleWhen: {
         name: "form",
         values: ["ends"],
@@ -1002,9 +1049,42 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
       },
     },
     {
-      name: "to",
+      name: "from",
       placeholder: "100 0 0",
       pointAttr: true,
+      // Not statically required: ends may omit (path join); three seeds on form switch.
+      visibleWhen: {
+        name: "form",
+        values: ["ends", "three"],
+        whenEmpty: "angles",
+      },
+    },
+    {
+      name: "mid",
+      placeholder: "70.710678 70.710678 0",
+      pointAttr: true,
+      required: true,
+      visibleWhen: {
+        name: "form",
+        values: ["three"],
+        whenEmpty: "angles",
+      },
+    },
+    {
+      name: "to",
+      placeholder: "0 100 0",
+      pointAttr: true,
+      required: true,
+      visibleWhen: {
+        name: "form",
+        values: ["ends", "three"],
+        whenEmpty: "angles",
+      },
+    },
+    {
+      name: "major",
+      placeholder: "false",
+      boolean: true,
       visibleWhen: {
         name: "form",
         values: ["ends"],
