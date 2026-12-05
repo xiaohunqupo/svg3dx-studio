@@ -121,3 +121,8 @@ a {
 .edit-page.resizing .t-radio-group.t-radio-group--filled .t-radio-group__bg-block {
   transition: none;
 }
+
+/* Toast: shorter dwell + click anywhere / × to dismiss (see messageDefaults). */
+.t-message {
+  cursor: pointer;
+}

@@ -109,6 +109,7 @@ import { rewriteTextureIdRefs } from "@/utils/documentTextures";
 import { formatXml, type FormatXmlMode } from "@/utils/formatXml";
 import {
   applyAttrsAtPath,
+  findRangeForTreePath,
   insertXmlAtPath,
   nodeKindAtPath,
   normalizeXmlNewlines,
@@ -120,12 +121,17 @@ import {
 import {
   canDuplicateAt,
   canPasteAt,
+  clipboardParentPath,
   copyNodeFromPath,
+  copyNodesFromPaths,
   duplicateNodeAt,
+  duplicateNodesAt,
   getClipboard,
   getClipboardEpoch,
   pasteClipboardAt,
   slotFromPath,
+  wrapNodesAtPaths,
+  type WrapSelectionKind,
 } from "@/utils/nodeClipboard";
 import {
   defaultAssetHref,
@@ -262,6 +268,11 @@ function readStoredBool(key: string, fallback: boolean): boolean {
 
 const result = ref<EvaluationResult | null>(null);
 const selected = ref<TreeSelectPayload | null>(null);
+/** Sibling multi-select paths from the node tree (includes primary). */
+const selectedPaths = ref<string[]>([]);
+watch(selected, (s) => {
+  if (!s) selectedPaths.value = [];
+});
 const draftContent = ref("");
 /** Document-level undo / redo stacks (snapshots of draftContent). */
 const undoStack = ref<string[]>([]);
@@ -271,15 +282,25 @@ const canRedo = computed(() => redoStack.value.length > 0);
 /** Bumps when the in-memory node clipboard changes (menus re-read canPaste). */
 const clipboardEpoch = ref(0);
 const canCopySelection = computed(() => {
+  const paths = selectedPaths.value;
+  if (paths.length > 1) return paths.every((p) => !!slotFromPath(p));
   const path = selected.value?.path;
   return !!path && !!slotFromPath(path);
 });
 const canDuplicateSelection = computed(() => {
+  const paths = selectedPaths.value;
+  if (paths.length > 1) {
+    return paths.every((p) => canDuplicateAt(p, draftContent.value));
+  }
   const path = selected.value?.path;
   return !!path && canDuplicateAt(path, draftContent.value);
 });
 const canPasteSelection = computed(() => {
   void clipboardEpoch.value;
+  if (selectedPaths.value.length > 1) {
+    const parent = clipboardParentPath(selectedPaths.value[0] ?? "");
+    return !!parent && canPasteAt(parent, undefined, draftContent.value);
+  }
   const path = selected.value?.path;
   return !!path && canPasteAt(path, undefined, draftContent.value);
 });
@@ -423,15 +444,20 @@ const treePanel = ref<{
   scrollPathIntoView: (path: string | null | undefined) => void;
   resyncAfterHistory: (path?: string | null) => boolean;
   smartToolbarForPath: (path: string | null | undefined) => SmartToolbarSpec;
+  smartToolbarForPaths: (paths: string[]) => SmartToolbarSpec;
 } | null>(null);
 
 /** Refresh smart toolbar menus when selection or document structure changes. */
 const smartToolbarRevision = computed(
   () =>
-    `${selected.value?.path ?? ""}|${draftContent.value.length}|${result.value ? 1 : 0}|${clipboardEpoch.value}`
+    `${selectedPaths.value.join(",")}|${selected.value?.path ?? ""}|${draftContent.value.length}|${result.value ? 1 : 0}|${clipboardEpoch.value}`
 );
 
 function resolveSmartToolbar(path: string | null): SmartToolbarSpec {
+  const paths = selectedPaths.value;
+  if (paths.length > 1) {
+    return treePanel.value?.smartToolbarForPaths(paths) ?? { mode: "none" };
+  }
   return treePanel.value?.smartToolbarForPath(path) ?? { mode: "none" };
 }
 const drillMarks = ref<{ path: string; n: number }[]>([]);
@@ -2166,11 +2192,27 @@ function bumpClipboardEpoch(): void {
   clipboardEpoch.value = getClipboardEpoch();
 }
 
-/** Duplicate the node at `path` (or selection) as the next sibling. */
+/** Duplicate the node at `path` (or multi/single selection) as the next sibling. */
 async function onDuplicateNode(path?: string): Promise<void> {
+  if (!file.value) return;
+  if (!path && selectedPaths.value.length > 1) {
+    await onDuplicateNodes(selectedPaths.value);
+    return;
+  }
   const target = path ?? selected.value?.path;
-  if (!target || !file.value) return;
+  if (!target) return;
   const result = duplicateNodeAt(draftContent.value, target);
+  if (!result) return;
+  draftContent.value = result.content;
+  await store.updateContent(file.value.id, result.content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit(result.selectPath, { select: "self" });
+  MessagePlugin.success(t("app.duplicatedNode"));
+}
+
+async function onDuplicateNodes(paths: string[]): Promise<void> {
+  if (!file.value || paths.length < 1) return;
+  const result = duplicateNodesAt(draftContent.value, paths);
   if (!result) return;
   draftContent.value = result.content;
   await store.updateContent(file.value.id, result.content, true);
@@ -2181,9 +2223,21 @@ async function onDuplicateNode(path?: string): Promise<void> {
 
 /** Copy the node at `path`, or the current selection when omitted. */
 function onCopyNode(path?: string): void {
+  if (!file.value) return;
+  if (!path && selectedPaths.value.length > 1) {
+    onCopyNodes(selectedPaths.value);
+    return;
+  }
   const target = path ?? selected.value?.path;
-  if (!target || !file.value) return;
+  if (!target) return;
   if (!copyNodeFromPath(draftContent.value, target)) return;
+  bumpClipboardEpoch();
+  MessagePlugin.success(t("app.copiedNode"));
+}
+
+function onCopyNodes(paths: string[]): void {
+  if (!file.value || paths.length < 1) return;
+  if (!copyNodesFromPaths(draftContent.value, paths)) return;
   bumpClipboardEpoch();
   MessagePlugin.success(t("app.copiedNode"));
 }
@@ -2218,8 +2272,13 @@ function removePathForCut(content: string, path: string): string | null {
 
 /** Cut the node at `path`, or the current selection when omitted (one undo). */
 async function onCutNode(path?: string): Promise<void> {
+  if (!file.value) return;
+  if (!path && selectedPaths.value.length > 1) {
+    await onCutNodes(selectedPaths.value);
+    return;
+  }
   const target = path ?? selected.value?.path;
-  if (!target || !file.value) return;
+  if (!target) return;
   if (!copyNodeFromPath(draftContent.value, target)) return;
   bumpClipboardEpoch();
   const content = removePathForCut(draftContent.value, target);
@@ -2256,13 +2315,85 @@ async function onCutNode(path?: string): Promise<void> {
   MessagePlugin.success(t("app.cutNode"));
 }
 
+async function onCutNodes(paths: string[]): Promise<void> {
+  if (!file.value || paths.length < 1) return;
+  if (!copyNodesFromPaths(draftContent.value, paths)) return;
+  bumpClipboardEpoch();
+  const content = removePathsOrdered(draftContent.value, paths);
+  if (!content) return;
+  const selectPath =
+    clipboardParentPath(paths[0]!) ?? treeParentPath(paths[0]!);
+  draftContent.value = content;
+  selected.value = null;
+  selectedPaths.value = [];
+  interactHost.value?.setHighlight(null);
+  await store.updateContent(file.value.id, content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit(selectPath, { select: "self" });
+  MessagePlugin.success(t("app.cutNode"));
+}
+
+async function onWrapSelection(payload: {
+  paths: string[];
+  kind: string;
+}): Promise<void> {
+  if (!file.value) return;
+  const kind = payload.kind as WrapSelectionKind;
+  const result = wrapNodesAtPaths(draftContent.value, payload.paths, kind);
+  if (!result) return;
+  draftContent.value = result.content;
+  await store.updateContent(file.value.id, result.content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit(result.selectPath, { select: "self" });
+  MessagePlugin.success(`${t("app.addedChild")} ${kind}`);
+}
+
+/** Remove many paths last-in-document first (same rules as cut/delete single). */
+function removePathsOrdered(content: string, paths: string[]): string | null {
+  const ordered = [...paths].sort((a, b) => {
+    const ar = findRangeForTreePath(content, a)?.start ?? -1;
+    const br = findRangeForTreePath(content, b)?.start ?? -1;
+    return br - ar;
+  });
+  let next = content;
+  let changed = false;
+  for (const path of ordered) {
+    const removed = removePathForCut(next, path);
+    if (!removed) continue;
+    next = removed;
+    changed = true;
+  }
+  return changed ? next : null;
+}
+
+async function onDeleteNodes(paths: string[]): Promise<void> {
+  if (!file.value || paths.length < 1) return;
+  const content = removePathsOrdered(draftContent.value, paths);
+  if (!content) return;
+  const selectPath =
+    clipboardParentPath(paths[0]!) ?? treeParentPath(paths[0]!);
+  draftContent.value = content;
+  selected.value = null;
+  selectedPaths.value = [];
+  interactHost.value?.setHighlight(null);
+  await store.updateContent(file.value.id, content, true);
+  await nextTick();
+  treePanel.value?.syncAfterEdit(selectPath, { select: "self" });
+  MessagePlugin.success(t("app.deletedNode"));
+}
+
 /**
  * Paste below `path` (or the current selection). No-op when the anchor is not
  * a valid paste target for the clipboard contents.
  */
 async function onPasteNode(path?: string): Promise<void> {
-  const target = path ?? selected.value?.path;
-  if (!target || !file.value) return;
+  if (!file.value) return;
+  const target =
+    path ??
+    (selectedPaths.value.length > 1
+      ? clipboardParentPath(selectedPaths.value[0]!)
+      : selected.value?.path);
+  if (!target) return;
   if (!canPasteAt(target, undefined, draftContent.value)) return;
   const result = pasteClipboardAt(draftContent.value, target);
   if (!result) return;
@@ -2523,8 +2654,16 @@ async function onDownloadPackage(): Promise<void> {
   }
 }
 
-function onSelect(payload: TreeSelectPayload | null): void {
+function onSelect(
+  payload: TreeSelectPayload | null,
+  paths: string[] = []
+): void {
   selected.value = payload;
+  selectedPaths.value = paths.length
+    ? paths
+    : payload?.path
+      ? [payload.path]
+      : [];
   // Keep Vue model bar in sync when the tree targets another `<s3dx:model>`.
   // InteractHost.setHighlight also switches evaluation when needed.
   const modelId =
@@ -2537,6 +2676,19 @@ function onSelect(payload: TreeSelectPayload | null): void {
     activeModelId.value = modelId;
   }
   interactHost.value?.setHighlight(payload?.path ?? null);
+  syncMultiDrillMarks();
+}
+
+/** All multi-selected nodes share the tip breadcrumb index in the tree. */
+function syncMultiDrillMarks(): void {
+  const paths = selectedPaths.value;
+  if (paths.length <= 1) return;
+  const tipN = drillMarks.value.length
+    ? Math.max(...drillMarks.value.map((m) => m.n))
+    : 1;
+  const byPath = new Map(drillMarks.value.map((m) => [m.path, m.n]));
+  for (const p of paths) byPath.set(p, tipN);
+  drillMarks.value = [...byPath.entries()].map(([path, n]) => ({ path, n }));
 }
 
 function onAnimTrackSelect(path: string): void {
@@ -2581,12 +2733,14 @@ function onDrillCrumbs(crumbs: DrillCrumb[]): void {
   drillMarks.value = crumbs
     .filter((c) => c.nodePath)
     .map((c, i) => ({ path: c.nodePath, n: i + 1 }));
+  syncMultiDrillMarks();
 }
 
 function onViewportPick(path: string | null): void {
   if (!path) {
     // Viewport already cleared the entity pick and kept the drill level.
     selected.value = null;
+    selectedPaths.value = [];
     treePanel.value?.selectPath(null);
     return;
   }
@@ -2753,8 +2907,34 @@ async function onRenameNodeId(payload: {
 async function onNodeAttrsChange(payload: {
   path: string;
   updates: Record<string, string>;
+  /** When set, write the same updates to every path (one undo). */
+  paths?: string[];
 }): Promise<void> {
   if (!file.value) return;
+
+  const targets =
+    payload.paths && payload.paths.length > 1
+      ? payload.paths
+      : [payload.path];
+  if (targets.length > 1) {
+    let next = draftContent.value;
+    let changed = false;
+    for (const path of targets) {
+      const patched = applyAttrsAtPath(next, path, payload.updates);
+      if (patched && patched !== next) {
+        next = patched;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    next = normalizeXmlNewlines(next);
+    draftContent.value = next;
+    await store.updateContent(file.value.id, next, true);
+    await nextTick();
+    revealSelectedInSource();
+    return;
+  }
+
   let next = applyAttrsAtPath(draftContent.value, payload.path, payload.updates);
   if (!next || next === draftContent.value) return;
 
@@ -3072,7 +3252,11 @@ onBeforeUnmount(() => {
           class="smart-toolbar-host"
         >
           <SmartNodeToolbar
-            :key="selected?.path ?? 'none'"
+            :key="
+              selectedPaths.length > 1
+                ? selectedPaths.join('|')
+                : (selected?.path ?? 'none')
+            "
             :path="selected?.path ?? null"
             :revision="smartToolbarRevision"
             :resolve="resolveSmartToolbar"
@@ -3147,6 +3331,11 @@ onBeforeUnmount(() => {
               @copy-node="onCopyNode"
               @cut-node="(p) => onCutNode(p)"
               @paste-node="(p) => onPasteNode(p)"
+              @wrap-selection="onWrapSelection"
+              @duplicate-nodes="onDuplicateNodes"
+              @copy-nodes="onCopyNodes"
+              @cut-nodes="onCutNodes"
+              @delete-nodes="onDeleteNodes"
               @rename-node-id="onRenameNodeId"
               @optimize="onOptimize"
             />
@@ -3226,6 +3415,7 @@ onBeforeUnmount(() => {
                 :model="activeModelId || undefined"
                 :document-base-url="file.documentBaseUrl"
                 :document-asset-urls="documentAssetUrls"
+                :multi-select-tip="selectedPaths.length > 1"
                 @space-ready="viewportSpaceReady = true"
                 @result="onResult"
                 @error="(m) => MessagePlugin.error(m)"
@@ -3309,6 +3499,7 @@ onBeforeUnmount(() => {
                 v-else
                 ref="inspectorPanel"
                 :selected="selected"
+                :selected-paths="selectedPaths"
                 :content="draftContent"
                 :document-base-url="file.documentBaseUrl"
                 :document-asset-urls="documentAssetUrls"

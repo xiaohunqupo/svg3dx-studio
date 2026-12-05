@@ -152,7 +152,13 @@ import {
   markLastDivider,
   menuPrefixIcon,
 } from "@/utils/menuIcon";
-import { canDuplicateAt, slotFromPath } from "@/utils/nodeClipboard";
+import {
+  canDuplicateAt,
+  canWrapSelectionAt,
+  commonClipboardParent,
+  slotFromPath,
+  type WrapSelectionKind,
+} from "@/utils/nodeClipboard";
 
 /**
  * Constructed solids that expose structural children in the editor tree
@@ -261,8 +267,11 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  /** `null` when the active node is toggled off (second click). */
-  select: [payload: TreeSelectPayload | null];
+  /**
+   * Primary payload for the inspector tip, plus all sibling multi-select paths
+   * (`paths` is empty when cleared).
+   */
+  select: [payload: TreeSelectPayload | null, paths: string[]];
   addGroup: [];
   addModel: [];
   addMaterial: [];
@@ -286,6 +295,13 @@ const emit = defineEmits<{
   copyNode: [path: string];
   cutNode: [path: string];
   pasteNode: [path: string];
+  /** Multi-select: wrap sibling paths in group / bool / logic / loop. */
+  wrapSelection: [payload: { paths: string[]; kind: string }];
+  /** Multi-select clipboard / delete (paths in document order). */
+  duplicateNodes: [paths: string[]];
+  copyNodes: [paths: string[]];
+  cutNodes: [paths: string[]];
+  deleteNodes: [paths: string[]];
   /** Commit a new `id` attribute for a tree node that supports 标识. */
   renameNodeId: [payload: { path: string; id: string }];
   optimize: [];
@@ -434,6 +450,8 @@ const addableCatalogTree = computed(() =>
 const allTreeData = ref<TreeItem[]>([]);
 const treeBodyEl = ref<HTMLElement | null>(null);
 const actived = ref<string[]>([]);
+/** Anchor for Shift+range select (last plain / Ctrl click). */
+const shiftAnchorPath = ref<string | null>(null);
 const expanded = ref<string[]>([
   "standards",
   "models",
@@ -1205,7 +1223,7 @@ watch(
 );
 
 function activatePath(path: string): void {
-  onActive([path]);
+  applySingleSelect(path);
 }
 
 /** Scroll the tree row for `path` into the scrollable body (nearest). */
@@ -1226,13 +1244,14 @@ function scrollPathIntoView(path: string | null | undefined): void {
 function selectPath(path: string | null | undefined): void {
   if (!path) {
     actived.value = [];
-    emit("select", null);
+    shiftAnchorPath.value = null;
+    emit("select", null, []);
     return;
   }
   ensureTreeTab(path);
   ensureExpanded(ancestorPaths(path));
   void nextTick(() => {
-    onActive([path]);
+    applySingleSelect(path);
     // Tab switch / expand may land one frame later — retry scroll.
     void nextTick(() => {
       scrollPathIntoView(path);
@@ -1250,7 +1269,10 @@ function focusAfterEdit(
   ensureExpanded([...ancestorPaths(parentPath), parentPath]);
   if (mode === "self") {
     if (findItem(allTreeData.value, parentPath)) activatePath(parentPath);
-    else actived.value = [parentPath];
+    else {
+      actived.value = [parentPath];
+      shiftAnchorPath.value = parentPath;
+    }
     return;
   }
   const parent = findItem(allTreeData.value, parentPath);
@@ -2733,69 +2755,108 @@ function findItem(items: TreeItem[], value: string): TreeItem | null {
   return null;
 }
 
-function onActive(values: Array<string | number>): void {
-  const path = String(values[0] ?? "");
-  // Ignore re-click clear: TDesign activable toggles off on second click, which
-  // races dblclick id-rename. Explicit clear still goes through selectPath(null).
-  if (!path) {
-    if (actived.value.length) {
-      const keep = actived.value[0]!;
-      void nextTick(() => {
-        actived.value = [keep];
-      });
-    }
-    return;
-  }
-  actived.value = [path];
-  if (
+/** Section / chrome rows — click highlights but does not drive the inspector. */
+function isTreeChromePath(path: string): boolean {
+  return (
     path === "standards" ||
     path === "models" ||
     path === "defs" ||
     path === "materials" ||
     path === "textures" ||
     path === "style" ||
+    path === "animations" ||
     path === "resources" ||
     path.startsWith("resources:") ||
     path.startsWith("resource:") ||
     path.startsWith("standard:")
-  ) {
-    return;
-  }
+  );
+}
+
+function canEmitSelect(path: string): boolean {
+  if (isTreeChromePath(path)) return false;
   const item = findItem(allTreeData.value, path);
-  if (!item) return;
+  if (!item) return false;
+  const { meta } = item;
+  return (
+    (meta.kind === "geometry" && !!meta.node) ||
+    (meta.kind === "model" && !!meta.modelId) ||
+    (meta.kind === "material" && !!meta.materialId) ||
+    (meta.kind === "texture" && !!meta.textureId) ||
+    (meta.kind === "style" && meta.styleName !== undefined)
+  );
+}
+
+/** Sibling list + index for `path` under `allTreeData` (same parent = 同级). */
+function siblingContext(
+  path: string
+): { siblings: string[]; index: number; parentValue: string | null } | null {
+  const walk = (
+    items: TreeItem[],
+    parentValue: string | null
+  ): { siblings: string[]; index: number; parentValue: string | null } | null => {
+    const index = items.findIndex((it) => it.value === path);
+    if (index >= 0) {
+      return {
+        siblings: items.map((it) => it.value),
+        index,
+        parentValue,
+      };
+    }
+    for (const it of items) {
+      if (!it.children?.length) continue;
+      const hit = walk(it.children, it.value);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(allTreeData.value, null);
+}
+
+function selectionPaths(): string[] {
+  return actived.value.filter(canEmitSelect);
+}
+
+function payloadForPath(path: string): TreeSelectPayload | null {
+  if (isTreeChromePath(path)) return null;
+  const item = findItem(allTreeData.value, path);
+  if (!item) return null;
   const { meta } = item;
   if (meta.kind === "geometry" && meta.node) {
-    emit("select", {
+    return {
       kind: "geometry",
       path,
       node: meta.node,
       className: meta.className,
-    });
-  } else if (meta.kind === "model" && meta.modelId) {
-    emit("select", { kind: "model", path, modelId: meta.modelId });
-  } else if (meta.kind === "material" && meta.materialId) {
-    emit("select", {
+    };
+  }
+  if (meta.kind === "model" && meta.modelId) {
+    return { kind: "model", path, modelId: meta.modelId };
+  }
+  if (meta.kind === "material" && meta.materialId) {
+    return {
       kind: "material",
       path,
       materialId: meta.materialId,
       color: meta.materialColor,
       metalness: meta.materialMetalness,
       roughness: meta.materialRoughness,
-    });
-  } else if (meta.kind === "texture" && meta.textureId) {
-    emit("select", {
+    };
+  }
+  if (meta.kind === "texture" && meta.textureId) {
+    return {
       kind: "texture",
       path,
       textureId: meta.textureId,
       fn: meta.textureFn,
-    });
-  } else if (meta.kind === "style" && meta.styleName !== undefined) {
+    };
+  }
+  if (meta.kind === "style" && meta.styleName !== undefined) {
     const scope = meta.styleScope ?? "class";
     const liveProps =
       scope === "root"
         ? extractRootProps(props.content ?? "")
         : (meta.styleProps ?? {});
-    emit("select", {
+    return {
       kind: "style",
       path,
       name: meta.styleName,
@@ -2803,8 +2864,123 @@ function onActive(values: Array<string | number>): void {
       props: liveProps,
       resolved: meta.styleResolved ?? {},
       scope,
-    });
+    };
   }
+  return null;
+}
+
+function emitSelectForPath(path: string | null): void {
+  const paths = selectionPaths();
+  if (!path) {
+    emit("select", null, paths);
+    return;
+  }
+  const payload = payloadForPath(path);
+  if (!payload) {
+    // Chrome row highlight — keep multi paths if any remain selectable.
+    if (paths.length) {
+      const tip = paths[paths.length - 1]!;
+      emit("select", payloadForPath(tip), paths);
+    }
+    return;
+  }
+  emit("select", payload, paths);
+}
+
+function applySingleSelect(path: string): void {
+  actived.value = [path];
+  shiftAnchorPath.value = path;
+  emitSelectForPath(canEmitSelect(path) ? path : null);
+}
+
+/** Ctrl/Cmd+click: toggle among siblings only; other level → restart. */
+function applyCtrlToggle(path: string): void {
+  if (!canEmitSelect(path)) {
+    applySingleSelect(path);
+    return;
+  }
+  const ctx = siblingContext(path);
+  if (!ctx) {
+    applySingleSelect(path);
+    return;
+  }
+  const sibSet = new Set(ctx.siblings.filter(canEmitSelect));
+  if (!sibSet.has(path)) {
+    applySingleSelect(path);
+    return;
+  }
+  const cur = actived.value.filter(canEmitSelect);
+  const sameLevel = cur.length > 0 && cur.every((p) => sibSet.has(p));
+  let next: string[];
+  if (!sameLevel) {
+    next = [path];
+  } else if (cur.includes(path)) {
+    next = cur.filter((p) => p !== path);
+  } else {
+    next = [...cur, path];
+  }
+  // Keep sibling document order.
+  next = ctx.siblings.filter((s) => next.includes(s));
+  actived.value = next;
+  shiftAnchorPath.value = path;
+  if (!next.length) {
+    emitSelectForPath(null);
+    return;
+  }
+  emitSelectForPath(next.includes(path) ? path : next[next.length - 1]!);
+}
+
+/** Shift+click: inclusive range from anchor to click (siblings only). */
+function applyShiftRange(path: string): void {
+  if (!canEmitSelect(path)) {
+    applySingleSelect(path);
+    return;
+  }
+  const ctx = siblingContext(path);
+  if (!ctx) {
+    applySingleSelect(path);
+    return;
+  }
+  const anchor = shiftAnchorPath.value ?? actived.value[0] ?? path;
+  const anchorCtx = siblingContext(anchor);
+  if (
+    !anchorCtx ||
+    anchorCtx.parentValue !== ctx.parentValue ||
+    !canEmitSelect(anchor)
+  ) {
+    applySingleSelect(path);
+    return;
+  }
+  const a = ctx.siblings.indexOf(anchor);
+  const b = ctx.index;
+  if (a < 0) {
+    applySingleSelect(path);
+    return;
+  }
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  const range = ctx.siblings
+    .slice(lo, hi + 1)
+    .filter(canEmitSelect);
+  actived.value = range.length ? range : [path];
+  // Keep Shift anchor (Explorer-style); primary = click end.
+  emitSelectForPath(path);
+}
+
+function onActive(values: Array<string | number>): void {
+  const path = String(values[0] ?? "");
+  // Ignore re-click clear: TDesign activable toggles off on second click, which
+  // races dblclick id-rename. Explicit clear still goes through selectPath(null).
+  if (!path) {
+    if (actived.value.length) {
+      const keep = [...actived.value];
+      void nextTick(() => {
+        actived.value = keep;
+      });
+    }
+    return;
+  }
+  applySingleSelect(path);
 }
 
 function labelHint(item: TreeItem | undefined): string {
@@ -3128,6 +3304,158 @@ export type SmartToolbarSpec =
       onClick: (item: { value?: string | number | object }) => void;
     };
 
+const WRAP_KIND_SET = new Set<string>([
+  "group",
+  ...BOOL_MENU.map((p) => p.kind),
+  ...LOGIC_MENU.map((p) => p.kind),
+  ...LOOP_MENU.map((p) => p.kind),
+]);
+
+function isWrapSelectionKind(v: unknown): v is WrapSelectionKind {
+  return typeof v === "string" && WRAP_KIND_SET.has(v);
+}
+
+/**
+ * Multi-select smart toolbar: wrap (组 / bool / 逻辑 / 循环) + clipboard + delete.
+ * Only sibling selections (tree multi-select) reach here.
+ */
+function multiSelectMoreOptions(paths: string[]): DropdownOption[] {
+  const content = props.content ?? "";
+  const opts: DropdownOption[] = [];
+  if (canWrapSelectionAt(content, paths, "group")) {
+    opts.push({
+      content: t("app.addGroup"),
+      value: "group",
+      prefixIcon: menuPrefixIcon(GroupIcon),
+    });
+  }
+  const boolItems = BOOL_MENU.filter((p) =>
+    canWrapSelectionAt(content, paths, p.kind as WrapSelectionKind)
+  );
+  if (boolItems.length) {
+    opts.push(
+      categoryOption("app.addBool", "__wrap-bool", BoolCategoryIcon, boolItems)
+    );
+  }
+  const logicItems = LOGIC_MENU.filter((p) =>
+    canWrapSelectionAt(content, paths, p.kind as WrapSelectionKind)
+  );
+  if (logicItems.length) {
+    opts.push(
+      categoryOption(
+        "app.addLogic",
+        "__wrap-logic",
+        LogicCategoryIcon,
+        logicItems
+      )
+    );
+  }
+  const loopItems = LOOP_MENU.filter((p) =>
+    canWrapSelectionAt(content, paths, p.kind as WrapSelectionKind)
+  );
+  if (loopItems.length) {
+    opts.push(
+      categoryOption("app.addLoop", "__wrap-loop", LoopIcon, loopItems)
+    );
+  }
+
+  const primary = paths[0] ?? "";
+  const pasteAnchor = commonClipboardParent(paths) ?? primary;
+  const clip: DropdownOption[] = [];
+  if (paths.every((p) => !!slotFromPath(p) && canDuplicateAt(p, content))) {
+    clip.push({
+      content: t("app.duplicate"),
+      value: "duplicate",
+      prefixIcon: menuPrefixIcon(FileAddIcon),
+      divider: true,
+    });
+  }
+  if (paths.every((p) => !!slotFromPath(p))) {
+    clip.push(
+      {
+        content: t("app.copy"),
+        value: "copy",
+        prefixIcon: menuPrefixIcon(FileCopyIcon),
+      },
+      {
+        content: t("app.cut"),
+        value: "cut",
+        prefixIcon: menuPrefixIcon(CutIcon),
+      }
+    );
+  }
+  clip.push({
+    content: t("app.paste"),
+    value: "paste",
+    disabled: pasteDisabledAt(pasteAnchor),
+    prefixIcon: menuPrefixIcon(FilePasteIcon),
+  });
+
+  if (opts.length) markLastDivider(opts);
+  opts.push(...clip);
+  markLastDivider(opts);
+  opts.push({
+    content: t("app.deleteNode"),
+    value: "delete",
+    theme: "error",
+    prefixIcon: menuPrefixIcon(DeleteIcon),
+  });
+  return opts;
+}
+
+function onMultiSelectMoreClick(
+  paths: string[],
+  item: { value?: string | number | object }
+): void {
+  const value = item?.value;
+  if (
+    value === "__wrap-bool" ||
+    value === "__wrap-logic" ||
+    value === "__wrap-loop" ||
+    isMenuCategoryValue(value)
+  ) {
+    return;
+  }
+  if (isWrapSelectionKind(value)) {
+    emit("wrapSelection", { paths: [...paths], kind: value });
+    return;
+  }
+  if (value === "duplicate") {
+    emit("duplicateNodes", [...paths]);
+    return;
+  }
+  if (value === "copy") {
+    emit("copyNodes", [...paths]);
+    return;
+  }
+  if (value === "cut") {
+    emit("cutNodes", [...paths]);
+    return;
+  }
+  if (value === "paste") {
+    const anchor = commonClipboardParent(paths) ?? paths[0];
+    if (!anchor || pasteDisabledAt(anchor)) return;
+    emit("pasteNode", anchor);
+    return;
+  }
+  if (value === "delete") {
+    emit("deleteNodes", [...paths]);
+  }
+}
+
+/** Multi-select toolbar when `paths.length > 1`; otherwise single-path toolbar. */
+function smartToolbarForPaths(paths: string[]): SmartToolbarSpec {
+  const unique = [...new Set(paths.filter(Boolean))];
+  if (unique.length > 1) {
+    return {
+      mode: "menu",
+      options: multiSelectMoreOptions(unique),
+      onClick: (opt) => onMultiSelectMoreClick(unique, opt),
+    };
+  }
+  return smartToolbarForPath(unique[0] ?? null);
+}
+
 /** Same add / more actions as the tree row for `path` (selection-driven toolbar). */
 function smartToolbarForPath(path: string | null | undefined): SmartToolbarSpec {
   if (!path) return { mode: "none" };
@@ -3301,6 +3629,9 @@ const MENU_CATEGORY_VALUES = new Set([
   "__add-loop",
   "__add-anim",
   "__add-vendor",
+  "__wrap-bool",
+  "__wrap-logic",
+  "__wrap-loop",
   /** Parent of「添加引用到」submenu — expand only, no action. */
   "__use-in-model",
   "__use-in-model-empty",
@@ -3378,9 +3709,32 @@ function onExpand(values: Array<string | number | bigint>): void {
 
 function onActiveSafe(
   values: Array<string | number | bigint>,
-  _ctx?: unknown
+  ctx?: {
+    node?: { value?: string | number };
+    e?: MouseEvent;
+    trigger?: "node-click" | "setItem";
+  }
 ): void {
-  onActive(values.map(String));
+  const clicked = String(ctx?.node?.value ?? values[0] ?? "");
+  const e = ctx?.e;
+  // Programmatic / non-mouse: single-select (or keep on empty toggle).
+  if (!e || ctx?.trigger === "setItem") {
+    onActive(values.map(String));
+    return;
+  }
+  if (!clicked) {
+    onActive([]);
+    return;
+  }
+  if (e.shiftKey) {
+    applyShiftRange(clicked);
+    return;
+  }
+  if (e.ctrlKey || e.metaKey) {
+    applyCtrlToggle(clicked);
+    return;
+  }
+  applySingleSelect(clicked);
 }
 
 /**
@@ -3397,6 +3751,7 @@ function resyncAfterHistory(path?: string | null): boolean {
     return true;
   }
   actived.value = [];
+  shiftAnchorPath.value = null;
   return false;
 }
 
@@ -3406,6 +3761,7 @@ defineExpose({
   scrollPathIntoView,
   resyncAfterHistory,
   smartToolbarForPath,
+  smartToolbarForPaths,
 });
 </script>
 
@@ -3482,6 +3838,7 @@ defineExpose({
       :data="displayTreeData"
       hover
       activable
+      active-multiple
       line
       :transition="false"
       :label="true"

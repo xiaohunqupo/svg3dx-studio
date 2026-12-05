@@ -116,6 +116,14 @@ const CONTAINER_SNIPPETS: Record<ContainerKind, string> = {
       </s3dx:loop-range>`,
 };
 
+/** Empty wrapper shell for multi-select wrap (`group` or container kinds). */
+export function emptyWrapperSnippet(
+  kind: "group" | ContainerKind
+): string {
+  if (kind === "group") return `<g>\n</g>`;
+  return CONTAINER_SNIPPETS[kind];
+}
+
 /** Animation snippets (draft §10) — `repeat="0"` = indefinite (non-default). */
 const ANIMATION_SNIPPETS: Record<AnimationKind, string> = {
   animate: `<s3dx:animate attributeName="--H" from="0" to="100" dur="2s" repeat="0"/>`,

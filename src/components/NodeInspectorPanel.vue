@@ -119,6 +119,8 @@ import { isExprCapableAttrType } from "@/nsdef/types";
 
 const props = defineProps<{
   selected: TreeSelectPayload | null;
+  /** Sibling multi-select paths (includes primary). Empty / omitted → single. */
+  selectedPaths?: string[];
   /** Raw SVG — source of truth for editable attributes. */
   content?: string;
   /** Document base URL for external texture / glTF hrefs. */
@@ -139,7 +141,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   styleParamsChange: [propsMap: Record<string, string>];
   styleCategoryRename: [payload: { from: string; to: string }];
-  nodeAttrsChange: [payload: { path: string; updates: Record<string, string> }];
+  nodeAttrsChange: [
+    payload: {
+      path: string;
+      updates: Record<string, string>;
+      paths?: string[];
+    },
+  ];
   editSection: [payload: { path: string }];
   pickGltfHref: [payload: { path: string }];
   /** Insert vendor host-metadata under the selected geometry host. */
@@ -162,6 +170,7 @@ const { vendorIntroduced, vendorCatalog, validity, nsdefByNamespace } =
   storeToRefs(standardsStore);
 
 const canEditSectionProfile = computed(() => {
+  if (isMultiSelect.value) return false;
   const sel = props.selected;
   if (!sel || sel.kind !== "geometry" || !props.content) return false;
   return isSectionEditable(props.content, sel.path);
@@ -174,6 +183,7 @@ function openSectionProfile(): void {
 }
 
 const isGltfHrefField = computed(() => {
+  if (isMultiSelect.value) return false;
   const sel = props.selected;
   if (!sel || sel.kind !== "geometry") return false;
   return sel.node.type === "primitive" && sel.node.kind === "gltf";
@@ -201,6 +211,8 @@ type FieldRow = AttrField & {
   readonly?: boolean;
   /** Hover tip on the value (e.g. raw XML type / kind). */
   valueTitle?: string;
+  /** Multi-select: values differ across nodes — show “多个” until edited. */
+  multi?: boolean;
 };
 
 type Section = {
@@ -212,6 +224,16 @@ type Section = {
 /** Local draft values keyed by attr name (per selection). */
 const draft = reactive<Record<string, string>>({});
 let draftPath = "";
+/** Attr names still mixed across a multi-selection (skip on commit until edited). */
+const mixedAttrs = reactive(new Set<string>());
+
+const multiPaths = computed(() => {
+  const paths = (props.selectedPaths ?? []).filter(Boolean);
+  if (paths.length > 1) return paths;
+  const one = props.selected && "path" in props.selected ? props.selected.path : "";
+  return one ? [one] : [];
+});
+const isMultiSelect = computed(() => multiPaths.value.length > 1);
 
 /** Open inspector sections (collapse panel values). */
 const openSections = ref<Array<string | number>>([]);
@@ -336,6 +358,7 @@ function seedDraft(fields: FieldRow[], path: string): void {
   const pathChanged = draftPath !== path;
   draftPath = path;
   for (const k of Object.keys(draft)) delete draft[k];
+  mixedAttrs.clear();
   fillHexUi.value = "";
   // Keep transform split open across content refreshes on the same node
   // (commit → XML update → watch). Only collapse when selection path changes.
@@ -347,19 +370,26 @@ function seedDraft(fields: FieldRow[], path: string): void {
   for (const f of fields) {
     // Display-only rows can share a name with a real XML attribute (e.g. type).
     if (f.readonly) continue;
+    if (f.multi) mixedAttrs.add(f.name);
     if (f.name === "material") {
       draft[f.name] = f.value;
     } else if (f.name === "s3dx:transform") {
-      draft[f.name] = transformToDisplay(f.value);
-      transformForm.value = detectTransformForm(f.value || draft[f.name]);
-      Object.assign(transformParts, syncTransformPartsFromDisplay(draft[f.name]));
-      Object.assign(transformTrs, syncTransformTrsFromDisplay(draft[f.name]));
+      if (f.multi) {
+        draft[f.name] = "";
+      } else {
+        draft[f.name] = transformToDisplay(f.value);
+        transformForm.value = detectTransformForm(f.value || draft[f.name]);
+        Object.assign(transformParts, syncTransformPartsFromDisplay(draft[f.name]));
+        Object.assign(transformTrs, syncTransformTrsFromDisplay(draft[f.name]));
+      }
     } else if (
       (f.name === "fill" || f.name === "color") &&
       !f.enumValues?.length
     ) {
-      draft[f.name] = f.value;
-      fillHexUi.value = fillToHex8(f.value);
+      draft[f.name] = f.multi ? "" : f.value;
+      fillHexUi.value = f.multi ? "" : fillToHex8(f.value);
+    } else if (f.multi) {
+      draft[f.name] = "";
     } else {
       // Display: value === placeholder/default → unset (incl. required).
       draft[f.name] = blankIfEqualsDefault(
@@ -1154,7 +1184,91 @@ const geometryView = computed(() => {
     });
   }
 
-  return { path, title: nodeTypeLabel(node), sections, allFields };
+  if (!isMultiSelect.value) {
+    return { path, title: nodeTypeLabel(node), sections, allFields };
+  }
+
+  // Multi-select: keep attributes common to every path; mixed values → multi.
+  const paths = multiPaths.value;
+  const content = props.content ?? "";
+  const nameSets = paths.map((p) => {
+    const attrs = readAttrsAtPath(content, p) ?? {};
+    const kind = nodeKindAtPath(content, p)?.kind ?? "";
+    const names = new Set<string>(Object.keys(attrs));
+    // Schema-side attrs still count even when omitted (equal default / unset).
+    if (kind && kind !== "group" && kind !== "model") {
+      for (const f of primitiveAttrFields(kind)) names.add(f.name);
+    }
+    for (const f of APPEARANCE_FIELDS) names.add(f.name);
+    for (const f of TRANSFORM_FIELDS) names.add(f.name);
+    names.add("class");
+    names.add("href");
+    return names;
+  });
+  let common = nameSets[0] ?? new Set<string>();
+  for (let i = 1; i < nameSets.length; i++) {
+    const next = nameSets[i]!;
+    common = new Set([...common].filter((n) => next.has(n)));
+  }
+  // Always keep the readonly type row for context.
+  common.add("type");
+  // Id must stay unique per node — never batch-edit in multi-select.
+  common.delete("id");
+
+  const filterFields = (fields: FieldRow[]): FieldRow[] =>
+    fields
+      .filter(
+        (f) => f.name !== "id" && (common.has(f.name) || f.name === "type")
+      )
+      .map((f) => {
+        if (f.name === "type" || f.readonly) {
+          const types = paths.map((p) => {
+            const k = nodeKindAtPath(content, p);
+            return k?.kind ?? "";
+          });
+          const same = types.every((x) => x === types[0]);
+          if (f.name === "type") {
+            return {
+              ...f,
+              value: same ? f.value : t("app.multiValue"),
+              multi: !same,
+            };
+          }
+          return f;
+        }
+        const values = paths.map((p) => {
+          const attrs = readAttrsAtPath(content, p);
+          let v = attrLookup(attrs, f.name);
+          if (f.name === "form" && !v) {
+            const kind = nodeKindAtPath(content, p)?.kind ?? "";
+            if (kind && primitiveFormSpec(kind)) {
+              v = inferPrimitiveForm(kind, attrs ?? {});
+            }
+          }
+          if (f.name === "s3dx:transform") {
+            v = transformToDisplay(v);
+          }
+          return v;
+        });
+        const same = values.every((x) => x === values[0]);
+        return {
+          ...f,
+          value: same ? (values[0] ?? "") : "",
+          multi: !same,
+          placeholder: !same ? t("app.multiValue") : f.placeholder,
+        };
+      });
+
+  const multiSections = sections
+    .map((s) => ({ ...s, fields: filterFields(s.fields) }))
+    .filter((s) => s.fields.length > 0);
+  const multiFields = multiSections.flatMap((s) => s.fields);
+  return {
+    path: paths.slice().sort().join("\n"),
+    title: t("app.multiNodeTitle"),
+    sections: multiSections,
+    allFields: multiFields,
+  };
 });
 
 /** Hosts that may carry in-place SVG `<metadata>` (not animation leaves). */
@@ -1225,6 +1339,7 @@ watch(
 );
 
 const showMetadataSection = computed(() => {
+  if (isMultiSelect.value) return false;
   const sel = props.selected;
   if (!sel || sel.kind !== "geometry") return false;
   return canHostMetadata(sel.node);
@@ -1373,6 +1488,7 @@ watch(
     [
       props.selected?.kind,
       props.selected && "path" in props.selected ? props.selected.path : "",
+      (props.selectedPaths ?? []).join("\n"),
       props.content,
     ] as const,
   () => {
@@ -1447,9 +1563,14 @@ watch(
   { immediate: true }
 );
 
+function markAttrEdited(name: string): void {
+  mixedAttrs.delete(name);
+}
+
 function commitField(_name: string): void {
   const view = geometryView.value;
   if (!view || draftPath !== view.path) return;
+  if (_name) markAttrEdited(_name);
   const updates: Record<string, string> = {};
   let changed = false;
   for (const f of view.allFields) {
@@ -1458,17 +1579,21 @@ function commitField(_name: string): void {
     if (!isFieldVisible(f) && f.visibleWhen?.name === "form") {
       continue;
     }
+    // Mixed multi-select value left untouched — keep each node's own attr.
+    if (mixedAttrs.has(f.name)) continue;
     let raw = (draft[f.name] ?? "").trim();
     if (f.name === "s3dx:transform") {
       if (isIdentityTransformDisplay(raw)) raw = "";
     } else {
       // Commit: required empty/default → write default; optional → omit.
-      raw = normalizeAttrCommit(raw, f.placeholder, f.name, f.required);
+      // Multi placeholder is display-only — don't treat it as a real default.
+      const ph = f.multi ? undefined : f.placeholder;
+      raw = normalizeAttrCommit(raw, ph, f.name, f.required);
     }
     // Draft stays display-shaped (blank when equals default).
     const display = blankIfEqualsDefault(
       raw,
-      f.placeholder,
+      f.multi ? undefined : f.placeholder,
       f.name,
       f.required
     );
@@ -1489,17 +1614,25 @@ function commitField(_name: string): void {
     sel?.kind === "geometry" && sel.node?.type === "primitive"
       ? sel.node.kind
       : "";
-  if (kind && primitiveFormSpec(kind)) {
+  // Form dual-attr cleanup only when every selected node shares this kind.
+  const formKindOk =
+    !!kind &&
+    (!isMultiSelect.value ||
+      multiPaths.value.every(
+        (p) => nodeKindAtPath(props.content ?? "", p)?.kind === kind
+      ));
+  if (formKindOk && primitiveFormSpec(kind)) {
     const form =
       (updates.form ?? draft.form ?? "").trim() ||
       inferPrimitiveForm(kind, { ...draft, ...updates });
-    if (form) {
+    if (form && !mixedAttrs.has("form")) {
       const prevForm =
         view.allFields.find((f) => f.name === "form")?.value?.trim() ?? "";
       updates.form = form;
       draft.form = form;
       if (form !== prevForm) changed = true;
       for (const inactive of inactiveFormAttrNames(kind, form)) {
+        if (mixedAttrs.has(inactive)) continue;
         const prev =
           view.allFields.find((f) => f.name === inactive)?.value?.trim() ?? "";
         const cur = (updates[inactive] ?? draft[inactive] ?? "").trim();
@@ -1520,7 +1653,7 @@ function commitField(_name: string): void {
           skipSeed.add("center");
         }
         for (const name of activeFormAttrNames(kind, form)) {
-          if (skipSeed.has(name)) continue;
+          if (skipSeed.has(name) || mixedAttrs.has(name)) continue;
           const cur = (updates[name] ?? draft[name] ?? "").trim();
           if (cur) continue;
           const field = view.allFields.find((f) => f.name === name);
@@ -1535,7 +1668,12 @@ function commitField(_name: string): void {
   }
 
   if (!changed) return;
-  emit("nodeAttrsChange", { path: view.path, updates });
+  const paths = isMultiSelect.value ? multiPaths.value : undefined;
+  emit("nodeAttrsChange", {
+    path: paths?.[0] ?? view.path.split("\n")[0]!,
+    updates,
+    paths,
+  });
 }
 
 /** Commit editable material node attributes (id / color / metalness / roughness). */
@@ -2000,6 +2138,7 @@ function classSelectOptions(current: string): SelectOption[] {
 }
 
 function onEnumAttrChange(name: string, value: unknown): void {
+  markAttrEdited(name);
   if (value == null || value === "") {
     draft[name] = "";
   } else if (
@@ -2016,14 +2155,19 @@ function onEnumAttrChange(name: string, value: unknown): void {
 
 /** Effective checked state for boolean attrs (empty → placeholder default). */
 function isBoolAttrChecked(field: AttrField): boolean {
+  // Mixed multi-select: show unchecked until the user picks a value for all.
+  if (mixedAttrs.has(field.name)) return false;
   const raw = (draft[field.name] ?? "").trim().toLowerCase();
   if (!raw) {
-    return (field.placeholder ?? "true").trim().toLowerCase() !== "false";
+    const ph = (field.placeholder ?? "true").trim().toLowerCase();
+    if (ph === "多个" || ph === "multiple") return false;
+    return ph !== "false";
   }
   return raw === "true" || raw === "1" || raw === "yes";
 }
 
 function onBoolAttrChange(field: AttrField, checked: unknown): void {
+  markAttrEdited(field.name);
   const on = checked === true || checked === "true" || checked === 1;
   draft[field.name] = on ? "true" : "false";
   commitField(field.name);

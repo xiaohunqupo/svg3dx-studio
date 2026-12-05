@@ -7,9 +7,11 @@ import App from "./App.vue";
 import { installStudio } from "./lib/installStudio";
 import { router } from "./router";
 import { initTheme } from "./theme";
+import { installMessageDefaults } from "./utils/messageDefaults";
 import "./styles/global.css";
 
 initTheme();
+installMessageDefaults();
 
 const app = createApp(App);
 const pinia = createPinia();

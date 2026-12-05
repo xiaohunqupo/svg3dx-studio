@@ -32,6 +32,8 @@ const props = withDefaults(
     documentBaseUrl?: string;
     /** Local sidecar map: relative href → blob URL. */
     documentAssetUrls?: Record<string, string>;
+    /** Tree multi-select: tip crumb label becomes “多个”. */
+    multiSelectTip?: boolean;
   }>(),
   {
     model: undefined,
@@ -39,6 +41,7 @@ const props = withDefaults(
     background: undefined,
     documentBaseUrl: undefined,
     documentAssetUrls: undefined,
+    multiSelectTip: false,
   }
 );
 
@@ -141,11 +144,7 @@ async function ensureInteract(): Promise<InteractViewport | null> {
       transformMode.value = mode;
     },
     onDrillChange: (crumbs: DrillCrumb[]) => {
-      drillCrumbs.value = crumbs.map((c) => ({
-        path: c.path,
-        label: c.pending ? "?" : crumbLabel(c.nodePath),
-        pending: c.pending,
-      }));
+      applyDrillCrumbs(crumbs);
       emit("drill", crumbs);
     },
   });
@@ -155,6 +154,40 @@ async function ensureInteract(): Promise<InteractViewport | null> {
   syncGizmoUi();
   return interact;
 }
+
+/** Last non-pending crumb is the selection tip (or “多个” when multi-selecting). */
+function applyDrillCrumbs(crumbs: DrillCrumb[]): void {
+  let tipIdx = -1;
+  for (let i = crumbs.length - 1; i >= 0; i--) {
+    if (!crumbs[i]?.pending) {
+      tipIdx = i;
+      break;
+    }
+  }
+  drillCrumbs.value = crumbs.map((c, i) => ({
+    path: c.path,
+    label: c.pending
+      ? "?"
+      : props.multiSelectTip && i === tipIdx
+        ? t("app.multiNodes")
+        : crumbLabel(c.nodePath),
+    pending: c.pending,
+  }));
+}
+
+watch(
+  () => props.multiSelectTip,
+  () => {
+    if (!drillCrumbs.value.length) return;
+    // Remap tip label without waiting for the next pick.
+    const crumbs: DrillCrumb[] = drillCrumbs.value.map((c) => ({
+      path: c.path,
+      nodePath: c.pending ? "" : c.path,
+      pending: c.pending,
+    }));
+    applyDrillCrumbs(crumbs);
+  }
+);
 
 const docLoad = useHostDocumentLoad({
   content: toRef(props, "content"),

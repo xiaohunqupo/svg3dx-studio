@@ -19,11 +19,18 @@ import {
   nodeKindAtPath,
   parseTreePath,
   readAttrsAtPath,
+  removeElementAtPath,
 } from "@/utils/nodeXmlEdit";
+import type { ContainerKind } from "@/types/file";
 import {
   allocateElementId,
   collectElementIds,
+  emptyWrapperSnippet,
+  ensureSnippetId,
 } from "@/utils/svgEdit";
+
+/** Multi-select wrap targets (group / bool / logic / loop). */
+export type WrapSelectionKind = "group" | ContainerKind;
 
 /** Clipboard family derived from the copied tree path. */
 export type NodeClipboardSlot =
@@ -577,4 +584,235 @@ function selectPathAfterChildPaste(
   if (slot === "material" && rootId) return `material:${rootId}`;
   if (slot === "texture" && rootId) return `texture:${rootId}`;
   return lastChildPath(content, parentPath) ?? parentPath;
+}
+
+/** Expand a tree-path range to include trailing newline + leading blank indent. */
+function removalSpan(
+  content: string,
+  range: { start: number; end: number }
+): { start: number; end: number } {
+  let start = range.start;
+  let end = range.end;
+  if (content.slice(end, end + 2) === "\r\n") end += 2;
+  else if (content[end] === "\n") end += 1;
+  const lineStart = content.lastIndexOf("\n", start - 1) + 1;
+  if (content.slice(lineStart, start).trim() === "") start = lineStart;
+  return { start, end };
+}
+
+/** Common parent path when every path shares one clipboard parent. */
+export function commonClipboardParent(paths: string[]): string | null {
+  if (paths.length < 1) return null;
+  const parent = clipboardParentPath(paths[0]!);
+  if (!parent) return null;
+  for (let i = 1; i < paths.length; i++) {
+    if (clipboardParentPath(paths[i]!) !== parent) return null;
+  }
+  return parent;
+}
+
+/**
+ * Whether `kind` can wrap the current sibling multi-selection under its shared
+ * parent (nsdef mount / defs-only groups).
+ */
+export function canWrapSelectionAt(
+  content: string,
+  paths: string[],
+  kind: WrapSelectionKind
+): boolean {
+  if (paths.length < 2 || !content) return false;
+  const parent = commonClipboardParent(paths);
+  if (!parent) return false;
+  for (const path of paths) {
+    if (!slotFromPath(path) || !findRangeForTreePath(content, path)) return false;
+  }
+  if (parent === "defs") return kind === "group";
+  if (SECTION_ROOTS.has(parent)) return false;
+
+  const parentLoc = parseTreePath(parent);
+  if (parentLoc?.kind === "model") return false;
+
+  const info = nodeKindAtPath(content, parent);
+  if (!info && !(parentLoc?.kind === "group" && parentLoc.indices.length === 0)) {
+    return false;
+  }
+  const parentKind =
+    parentLoc?.kind === "group" && parentLoc.indices.length === 0
+      ? "svg:g"
+      : info?.kind ?? "";
+  if (!parentKind) return false;
+  const attrs = readAttrsAtPath(content, parent) ?? {};
+  const childKind = kind === "group" ? "svg:g" : kind;
+  return canPasteChildOnto(childKind, parentKind, attrs);
+}
+
+function fillWrapperWithChildren(
+  shell: string,
+  childrenXml: string[],
+  indent: string,
+  nl: string
+): string {
+  const openMatch = /^<([A-Za-z_][\w:.-]*)\b([^>]*)>/m.exec(shell);
+  if (!openMatch || openMatch.index === undefined) return shell;
+  const tag = openMatch[1]!;
+  const openEnd = openMatch.index + openMatch[0].length;
+  const closeRe = new RegExp(`</${tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*>`, "i");
+  const closeMatch = closeRe.exec(shell.slice(openEnd));
+  if (!closeMatch || closeMatch.index === undefined) return shell;
+
+  const innerIndent = `${indent}  `;
+  const body =
+    childrenXml.length === 0
+      ? `${nl}${indent}`
+      : `${nl}${childrenXml
+          .map((xml) => indentBlock(xml.trim(), innerIndent, nl).replace(/\s+$/, ""))
+          .join(nl)}${nl}${indent}`;
+  return `${indent}<${tag}${openMatch[2] ?? ""}>${body}</${tag}>${nl}`;
+}
+
+/**
+ * Wrap sibling nodes at `paths` in a new group / bool / logic / loop container.
+ * Non-contiguous selection: selected nodes move into the wrapper at the first
+ * path; unselected siblings between them stay outside.
+ */
+export function wrapNodesAtPaths(
+  content: string,
+  paths: string[],
+  kind: WrapSelectionKind
+): PasteResult | null {
+  if (!canWrapSelectionAt(content, paths, kind)) return null;
+  const parent = commonClipboardParent(paths);
+  if (!parent) return null;
+
+  const entries = paths
+    .map((path) => {
+      const range = findRangeForTreePath(content, path);
+      const xml = extractNodeXml(content, path);
+      if (!range || !xml) return null;
+      return { path, range, xml };
+    })
+    .filter((e): e is NonNullable<typeof e> => !!e)
+    .sort((a, b) => a.range.start - b.range.start);
+  if (entries.length < 2) return null;
+
+  const first = entries[0]!;
+  const nl = content.includes("\r\n") ? "\r\n" : "\n";
+  const lineStart = content.lastIndexOf("\n", first.range.start - 1) + 1;
+  const indent =
+    /^[ \t]*/.exec(content.slice(lineStart, first.range.start))?.[0] ?? "";
+
+  const stamped = ensureSnippetId(emptyWrapperSnippet(kind), content, kind);
+  const wrapper = fillWrapperWithChildren(
+    stamped.snippet,
+    entries.map((e) => e.xml),
+    indent,
+    nl
+  );
+
+  // Delete later spans first so the first range offsets stay valid; then replace
+  // from the first node's line start (indent owned by the wrapper block).
+  let next = content;
+  for (let i = entries.length - 1; i >= 1; i--) {
+    const span = removalSpan(next, entries[i]!.range);
+    next = next.slice(0, span.start) + next.slice(span.end);
+  }
+  let firstEnd = first.range.end;
+  if (next.slice(firstEnd, firstEnd + 2) === "\r\n") firstEnd += 2;
+  else if (next[firstEnd] === "\n") firstEnd += 1;
+  next = next.slice(0, lineStart) + wrapper + next.slice(firstEnd);
+
+  let selectPath = first.path;
+  if (stamped.id) {
+    if (parent === "defs" && kind === "group") {
+      selectPath = `defs:${stamped.id}`;
+    } else if (kind === "group" && parent.startsWith("defs:")) {
+      // Nested `<g>` keeps an index path at the first selected slot.
+      selectPath = first.path;
+    }
+  }
+  return { content: next, selectPath };
+}
+
+/** Copy every path (document order) into one clipboard payload. */
+export function copyNodesFromPaths(content: string, paths: string[]): boolean {
+  if (paths.length < 1) return false;
+  if (paths.length === 1) return copyNodeFromPath(content, paths[0]!);
+
+  const parent = commonClipboardParent(paths);
+  if (!parent) return false;
+  const slot = slotFromPath(paths[0]!);
+  if (!slot) return false;
+
+  const entries = paths
+    .map((path) => {
+      if (slotFromPath(path) !== slot) return null;
+      const range = findRangeForTreePath(content, path);
+      const xml = extractNodeXml(content, path);
+      if (!range || !xml) return null;
+      return { range, xml };
+    })
+    .filter((e): e is NonNullable<typeof e> => !!e)
+    .sort((a, b) => a.range.start - b.range.start);
+  if (entries.length !== paths.length) return false;
+
+  const nl = content.includes("\r\n") ? "\r\n" : "\n";
+  const xml = entries.map((e) => e.xml.trim()).join(nl);
+  setClipboard({ xml, kind: rootTagKind(entries[0]!.xml), slot });
+  return true;
+}
+
+/**
+ * Duplicate each path as the next sibling (last→first so original paths stay
+ * valid). Returns the last successful select path.
+ */
+export function duplicateNodesAt(
+  content: string,
+  paths: string[]
+): PasteResult | null {
+  if (paths.length < 1) return null;
+  if (paths.length === 1) return duplicateNodeAt(content, paths[0]!);
+
+  const ordered = paths
+    .map((path) => {
+      const range = findRangeForTreePath(content, path);
+      return range ? { path, start: range.start } : null;
+    })
+    .filter((e): e is NonNullable<typeof e> => !!e)
+    .sort((a, b) => b.start - a.start);
+  if (!ordered.length) return null;
+
+  let next = content;
+  let selectPath: string | null = null;
+  for (const { path } of ordered) {
+    const result = duplicateNodeAt(next, path);
+    if (!result) continue;
+    next = result.content;
+    selectPath = result.selectPath;
+  }
+  if (!selectPath || next === content) return null;
+  return { content: next, selectPath };
+}
+
+/** Remove every path (highest index first so lower paths stay valid). */
+export function removeNodesAtPaths(
+  content: string,
+  paths: string[]
+): string | null {
+  if (paths.length < 1) return null;
+  const ordered = paths
+    .map((path) => {
+      const range = findRangeForTreePath(content, path);
+      return range ? { path, start: range.start } : null;
+    })
+    .filter((e): e is NonNullable<typeof e> => !!e)
+    .sort((a, b) => b.start - a.start);
+  if (!ordered.length) return null;
+
+  let next = content;
+  for (const { path } of ordered) {
+    const removed = removeElementAtPath(next, path);
+    if (!removed) continue;
+    next = removed;
+  }
+  return next === content ? null : next;
 }
