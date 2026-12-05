@@ -13,7 +13,6 @@ import {
   AddIcon,
   BrushIcon,
   CatalogIcon,
-  ChartBubbleIcon,
   CutIcon,
   DeleteIcon,
   EditIcon,
@@ -67,6 +66,7 @@ import {
   CylinderIcon,
   DefsSectionIcon,
   ExtrudeIcon,
+  ExternalResourcesIcon,
   GroupIcon,
   IfIcon,
   IfNotIcon,
@@ -74,9 +74,11 @@ import {
   LogicCategoryIcon,
   LoftIcon,
   LoopIcon,
+  MaterialIcon,
   ModelIcon,
   ModelingCategoryIcon,
   PathIcon,
+  TextureIcon,
   PipeIcon,
   PointIcon,
   PrismIcon,
@@ -237,7 +239,9 @@ export type TreeSelectPayload =
       resolved: Record<string, Value>;
       /** Global `:root` rule vs class rule attached to a group. */
       scope?: "root" | "class";
-    };
+    }
+  /** Section root (贴图集 / 材质集 / …) — smart toolbar only, no inspector. */
+  | { kind: "section"; path: string };
 
 const props = defineProps<{
   result: EvaluationResult | null;
@@ -837,7 +841,7 @@ function buildResourcesSection(): TreeItem {
     label: tagLabel("resourcesExternal"),
     meta: {
       kind: "resource",
-      icon: Link1Icon,
+      icon: ExternalResourcesIcon,
       resourceKind: "group",
       resourceOrigin: "external",
     },
@@ -1593,14 +1597,15 @@ function handleClipboardMenuValue(
 function sectionRootMoreOptions(
   section: string,
   addLabelKey: string,
-  addValue = "add"
+  addValue = "add",
+  addIcon: Component = AddIcon
 ): DropdownOption[] {
   void props.clipboardEpoch;
   return [
     {
       content: t(addLabelKey),
       value: addValue,
-      prefixIcon: menuPrefixIcon(AddIcon),
+      prefixIcon: menuPrefixIcon(addIcon),
       divider: true,
     },
     {
@@ -1777,7 +1782,7 @@ function modelMoreOptionsFor(path: string): DropdownOption[] {
     {
       content: t("app.addUse"),
       value: "add-use",
-      prefixIcon: menuPrefixIcon(AddIcon),
+      prefixIcon: menuPrefixIcon(Link1Icon),
     },
     {
       content: t("app.deleteNode"),
@@ -2471,13 +2476,13 @@ function buildTree(
     {
       value: "textures",
       label: tagLabel("textures"),
-      meta: { kind: "section", icon: ChartBubbleIcon, action: "add-texture" },
+      meta: { kind: "section", icon: TextureIcon, action: "add-texture" },
       children: docTextures.map((tex) => ({
         value: `texture:${tex.id}`,
         label: tex.id,
         meta: {
           kind: "texture" as const,
-          icon: ChartBubbleIcon,
+          icon: TextureIcon,
           textureId: tex.id,
           textureFn: tex.fn,
           action: "texture-more" as const,
@@ -2487,13 +2492,13 @@ function buildTree(
     {
       value: "materials",
       label: tagLabel("materials"),
-      meta: { kind: "section", icon: ChartBubbleIcon, action: "add-material" },
+      meta: { kind: "section", icon: MaterialIcon, action: "add-material" },
       children: docMaterials.map((m) => ({
         value: `material:${m.id}`,
         label: m.id,
         meta: {
           kind: "material" as const,
-          icon: ChartBubbleIcon,
+          icon: MaterialIcon,
           materialId: m.id,
           materialColor: m.color,
           materialMetalness: m.metalness,
@@ -2892,21 +2897,29 @@ function emitSelectForPath(path: string | null): void {
     return;
   }
   const payload = payloadForPath(path);
-  if (!payload) {
-    // Chrome row highlight — keep multi paths if any remain selectable.
-    if (paths.length) {
-      const tip = paths[paths.length - 1]!;
-      emit("select", payloadForPath(tip), paths);
-    }
+  if (payload) {
+    emit("select", payload, paths);
     return;
   }
-  emit("select", payload, paths);
+  // Chrome row: keep multi tip if still selected; else expose actionable
+  // section roots (materials / textures / …) so the smart toolbar can resolve.
+  if (paths.length) {
+    const tip = paths[paths.length - 1]!;
+    emit("select", payloadForPath(tip), paths);
+    return;
+  }
+  const item = findItem(allTreeData.value, path);
+  if (item?.meta.action) {
+    emit("select", { kind: "section", path }, []);
+    return;
+  }
+  emit("select", null, []);
 }
 
 function applySingleSelect(path: string): void {
   actived.value = [path];
   shiftAnchorPath.value = path;
-  emitSelectForPath(canEmitSelect(path) ? path : null);
+  emitSelectForPath(path);
 }
 
 /** Ctrl/Cmd+click: toggle among siblings only; other level → restart. */
@@ -3482,35 +3495,60 @@ function smartToolbarForPath(path: string | null | undefined): SmartToolbarSpec 
     case "add-group":
       return {
         mode: "menu",
-        options: sectionRootMoreOptions("defs", "app.addGroup"),
+        options: sectionRootMoreOptions(
+          "defs",
+          "app.addGroup",
+          "add",
+          GroupIcon
+        ),
         onClick: (opt) =>
           onSectionRootMoreClick("defs", opt, () => emit("addGroup")),
       };
     case "add-model":
       return {
         mode: "menu",
-        options: sectionRootMoreOptions("models", "app.addModel"),
+        options: sectionRootMoreOptions(
+          "models",
+          "app.addModel",
+          "add",
+          ModelIcon
+        ),
         onClick: (opt) =>
           onSectionRootMoreClick("models", opt, () => emit("addModel")),
       };
     case "add-texture":
       return {
         mode: "menu",
-        options: sectionRootMoreOptions("textures", "app.addTexture"),
+        options: sectionRootMoreOptions(
+          "textures",
+          "app.addTexture",
+          "add",
+          TextureIcon
+        ),
         onClick: (opt) =>
           onSectionRootMoreClick("textures", opt, () => emit("addTexture")),
       };
     case "add-material":
       return {
         mode: "menu",
-        options: sectionRootMoreOptions("materials", "app.addMaterial"),
+        options: sectionRootMoreOptions(
+          "materials",
+          "app.addMaterial",
+          "add",
+          MaterialIcon
+        ),
         onClick: (opt) =>
           onSectionRootMoreClick("materials", opt, () => emit("addMaterial")),
       };
     case "add-animate":
       return {
         mode: "menu",
-        options: sectionRootMoreOptions("animations", "app.addRootAnimate"),
+        options: sectionRootMoreOptions(
+          "animations",
+          "app.addRootAnimate",
+          "add",
+          AnimateIcon
+        ),
         onClick: (opt) =>
           onSectionRootMoreClick("animations", opt, () =>
             emit("addRootAnimate")
@@ -3920,7 +3958,7 @@ defineExpose({
         >{{ drillMark(node.data as TreeItem | undefined) }}</span>
         <t-dropdown
           v-if="(node.data as TreeItem | undefined)?.meta?.action === 'add-group'"
-          :options="sectionRootMoreOptions('defs', 'app.addGroup')"
+          :options="sectionRootMoreOptions('defs', 'app.addGroup', 'add', GroupIcon)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"
@@ -3945,7 +3983,7 @@ defineExpose({
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-model'
           "
-          :options="sectionRootMoreOptions('models', 'app.addModel')"
+          :options="sectionRootMoreOptions('models', 'app.addModel', 'add', ModelIcon)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"
@@ -3970,7 +4008,7 @@ defineExpose({
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-texture'
           "
-          :options="sectionRootMoreOptions('textures', 'app.addTexture')"
+          :options="sectionRootMoreOptions('textures', 'app.addTexture', 'add', TextureIcon)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"
@@ -3995,7 +4033,7 @@ defineExpose({
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-material'
           "
-          :options="sectionRootMoreOptions('materials', 'app.addMaterial')"
+          :options="sectionRootMoreOptions('materials', 'app.addMaterial', 'add', MaterialIcon)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"
@@ -4020,7 +4058,7 @@ defineExpose({
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-animate'
           "
-          :options="sectionRootMoreOptions('animations', 'app.addRootAnimate')"
+          :options="sectionRootMoreOptions('animations', 'app.addRootAnimate', 'add', AnimateIcon)"
           :max-column-width="160"
           :min-column-width="120"
           trigger="click"

@@ -72,6 +72,8 @@ import { lintKeymap } from "@codemirror/lint";
 import { xml } from "@codemirror/lang-xml";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import {
+  ChevronDownIcon,
+  ChevronRightIcon,
   CloseIcon,
   MoreIcon,
   SearchIcon,
@@ -477,6 +479,37 @@ function chromeTheme(dark: boolean) {
         border: "none",
         backgroundColor: "var(--td-bg-color-secondarycontainer)",
         color: "var(--td-text-color-placeholder)",
+      },
+      /*
+       * Line-height 1.45 puts glyph centers above the line-box mid. Keep
+       * numbers + fold chevrons on that same optical midline (not box center).
+       */
+      ".cm-lineNumbers .cm-gutterElement, .cm-foldGutter .cm-gutterElement": {
+        display: "flex",
+        alignItems: "center",
+        boxSizing: "border-box",
+        paddingBottom: "0.22em",
+      },
+      ".cm-lineNumbers .cm-gutterElement": {
+        justifyContent: "flex-end",
+      },
+      ".cm-foldGutter .cm-gutterElement": {
+        justifyContent: "center",
+        paddingLeft: "0",
+        paddingRight: "1px",
+      },
+      ".cm-fold-marker": {
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: "12px",
+        height: "12px",
+        lineHeight: 0,
+        cursor: "pointer",
+        color: "var(--td-text-color-placeholder)",
+      },
+      ".cm-fold-marker .t-icon": {
+        display: "block",
       },
       ".cm-svg3dx-error-gutter": {
         width: "1.1em",
@@ -902,6 +935,20 @@ function searchPanelOnlyKeymap(): KeyBinding[] {
   ];
 }
 
+/** Fold chevrons from TDesign icons (same render path as error gutter). */
+function foldMarkerDOM(open: boolean): HTMLElement {
+  const span = document.createElement("span");
+  span.className = open
+    ? "cm-fold-marker cm-fold-marker--open"
+    : "cm-fold-marker cm-fold-marker--closed";
+  span.setAttribute("aria-hidden", "true");
+  render(
+    createVNode(open ? ChevronDownIcon : ChevronRightIcon, { size: "12px" }),
+    span
+  );
+  return span;
+}
+
 /**
  * Like CodeMirror `basicSetup`, but without `history` / `historyKeymap`.
  * Document undo lives in EditView — a private CM stack caused split-brain
@@ -912,7 +959,7 @@ function editorSetupWithoutHistory() {
     lineNumbers(),
     highlightActiveLineGutter(),
     highlightSpecialChars(),
-    foldGutter(),
+    foldGutter({ markerDOM: foldMarkerDOM }),
     drawSelection(),
     dropCursor(),
     EditorState.allowMultipleSelections.of(true),
