@@ -155,6 +155,11 @@ export type CreateInteractOptions = Omit<CreateViewerOptions, "viewHelperClick">
   /** Fired after a TransformControls drag commits a new local matrix. */
   onTransformCommit?: (payload: TransformCommitPayload) => void;
   /**
+   * Fired when transform mode changes (toolbar click or W/E/R), including
+   * coercion to translate for point selections.
+   */
+  onTransformModeChange?: (mode: TransformMode) => void;
+  /**
    * Breadcrumb for the current selection, including the entered level.
    * Empty when nothing is selected and the view is not drilled in.
    */
@@ -169,6 +174,7 @@ export async function createInteract(
     onPick,
     onTransformPreview,
     onTransformCommit,
+    onTransformModeChange,
     onDrillChange,
     ...viewerOptions
   } = options;
@@ -185,6 +191,7 @@ export async function createInteract(
     onPick,
     onTransformPreview,
     onTransformCommit,
+    onTransformModeChange,
     onDrillChange,
   });
 }
@@ -371,6 +378,7 @@ export class InteractViewport {
   private onPick?: (path: string | null) => void;
   private onTransformPreview?: (payload: TransformCommitPayload) => void;
   private onTransformCommit?: (payload: TransformCommitPayload) => void;
+  private onTransformModeChange?: (mode: TransformMode) => void;
   private onDrillChange?: (crumbs: DrillCrumb[]) => void;
   /** Isolated node. Null = whole model, axes at the world origin. */
   private scopePath: string | null = null;
@@ -447,6 +455,7 @@ export class InteractViewport {
       onPick?: (path: string | null) => void;
       onTransformPreview?: (payload: TransformCommitPayload) => void;
       onTransformCommit?: (payload: TransformCommitPayload) => void;
+      onTransformModeChange?: (mode: TransformMode) => void;
       onDrillChange?: (crumbs: DrillCrumb[]) => void;
     } = {}
   ) {
@@ -456,6 +465,7 @@ export class InteractViewport {
     this.onPick = options.onPick;
     this.onTransformPreview = options.onTransformPreview;
     this.onTransformCommit = options.onTransformCommit;
+    this.onTransformModeChange = options.onTransformModeChange;
     this.onDrillChange = options.onDrillChange;
     // Meshes → OutlinePass; curve wires (line/arc/path) get color highlight inside SelectionHighlight.
     this.highlight = new SelectionHighlight((objects) => {
@@ -1150,8 +1160,10 @@ export class InteractViewport {
     if (this.isPointSelection() && mode !== "translate") {
       mode = "translate";
     }
+    const changed = mode !== this.transformMode;
     this.transformMode = mode;
     this.transform.setMode(mode);
+    if (changed) this.onTransformModeChange?.(mode);
   }
 
   /** True when the current highlight is an `<s3dx:point>`. */
@@ -1435,8 +1447,7 @@ export class InteractViewport {
     this.transform.enabled = true;
     // Points: translate only — scale would compound with the billboard size.
     if (path && nodeKindAtPath(this.document, path)?.kind === "point") {
-      this.transformMode = "translate";
-      this.transform.setMode("translate");
+      this.setTransformMode("translate");
     }
     this.attachTransformTarget(target);
     finish();

@@ -235,7 +235,10 @@ export class SectionProxy {
     this.planeHost = new THREE.Group();
     this.planeHost.name = "section-pose-frame";
     this.planeHost.matrixAutoUpdate = false;
-    this.plane = new PlaneHelper(size, SECTION_PLANE_COLOR);
+    // Section pose frame only — world scale lives on the viewer PlaneHelper.
+    this.plane = new PlaneHelper(size, SECTION_PLANE_COLOR, {
+      showScaleBar: false,
+    });
     this.plane.name = "section-xoy-plane";
     // Soft fill — readable but not confused with selection gold.
     const fill = this.plane.children.find(

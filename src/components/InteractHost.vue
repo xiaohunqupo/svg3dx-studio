@@ -92,7 +92,7 @@ function syncGizmoUi(): void {
 }
 
 function onTransformModeChange(mode: TransformMode): void {
-  transformMode.value = mode;
+  // Mode (and coerced point → translate) comes back via onTransformModeChange.
   interact?.setTransformMode(mode);
 }
 
@@ -137,6 +137,9 @@ async function ensureInteract(): Promise<InteractViewport | null> {
     },
     onTransformPreview: (payload) => emit("transformPreview", payload),
     onTransformCommit: (payload) => emit("transform", payload),
+    onTransformModeChange: (mode) => {
+      transformMode.value = mode;
+    },
     onDrillChange: (crumbs: DrillCrumb[]) => {
       drillCrumbs.value = crumbs.map((c) => ({
         path: c.path,
