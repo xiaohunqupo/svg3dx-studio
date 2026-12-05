@@ -417,6 +417,10 @@ for (const name of [
   "texture",
   "animateTransform",
   "animatetransform",
+  "text",
+  "tspan",
+  "svg",
+  "g",
 ]) {
   assert.equal(isKnownDocumentElement(name), true, `known element: ${name}`);
 }

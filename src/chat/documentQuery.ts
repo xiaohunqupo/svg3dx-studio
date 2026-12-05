@@ -217,6 +217,9 @@ const STRUCTURAL_LOCALS = new Set([
   "title",
   "desc",
   "g",
+  // SVG 2D annotation layer (samples + §1.3); not evaluated as 3D.
+  "text",
+  "tspan",
 ]);
 
 /** Lowercased keys of {@link KIND_ATTRS} for case-insensitive open-tag checks. */
