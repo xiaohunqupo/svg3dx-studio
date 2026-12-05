@@ -39,9 +39,16 @@ const VNodeHost = defineComponent({
   },
 });
 
+type ToolbarOptionMeta = DropdownOption & {
+  label?: string;
+  shortcut?: string;
+};
+
 type ToolbarEntry = {
   key: string;
   label: string;
+  /** Hover / aria text; includes shortcut when present. */
+  title: string;
   icon: VNode | null;
   /** Match TDesign dropdown: line after this item (same as tree More). */
   dividerAfter: boolean;
@@ -59,7 +66,17 @@ type ToolbarEntry = {
 );
 
 function optionLabel(opt: DropdownOption): string {
-  return String(opt.content ?? opt.value ?? "");
+  const labeled = opt as ToolbarOptionMeta;
+  if (typeof labeled.label === "string" && labeled.label) return labeled.label;
+  if (typeof opt.content === "string") return opt.content;
+  return String(opt.value ?? "");
+}
+
+/** Tooltip / aria: `复制 (Ctrl+C)` when the option carries a shortcut. */
+function optionTitle(opt: DropdownOption): string {
+  const label = optionLabel(opt);
+  const shortcut = (opt as ToolbarOptionMeta).shortcut?.trim();
+  return shortcut ? `${label} (${shortcut})` : label;
 }
 
 function optionKey(opt: DropdownOption, index: number): string {
@@ -95,10 +112,12 @@ const entries = computed<ToolbarEntry[]>(() => {
     const dividerAfter =
       !!opt.divider && visibleIndex < visible.length - 1;
     if (kids && kids.length) {
+      const label = optionLabel(opt);
       return {
         key: optionKey(opt, index),
         kind: "menu" as const,
-        label: optionLabel(opt),
+        label,
+        title: optionTitle(opt),
         icon,
         options: kids,
         dividerAfter,
@@ -108,6 +127,7 @@ const entries = computed<ToolbarEntry[]>(() => {
       key: optionKey(opt, index),
       kind: "leaf" as const,
       label: optionLabel(opt),
+      title: optionTitle(opt),
       disabled: !!opt.disabled,
       danger: opt.theme === "error",
       icon,
@@ -184,8 +204,8 @@ function onMenuClick(item: DropdownOption): void {
               variant="text"
               shape="rectangle"
               size="small"
-              :title="entry.label"
-              :aria-label="entry.label"
+              :title="entry.title"
+              :aria-label="entry.title"
             >
               <span class="smart-tool-face">
                 <span class="smart-tool-glyph">
@@ -204,8 +224,8 @@ function onMenuClick(item: DropdownOption): void {
             shape="square"
             size="small"
             :disabled="entry.disabled"
-            :title="entry.label"
-            :aria-label="entry.label"
+            :title="entry.title"
+            :aria-label="entry.title"
             @click="onLeafClick(entry.option)"
           >
             <VNodeHost v-if="entry.icon" :node="entry.icon" />

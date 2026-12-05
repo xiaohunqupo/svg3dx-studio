@@ -18,6 +18,21 @@ export function menuPrefixIcon(icon: Component): () => VNode {
 }
 
 /**
+ * Label + right-aligned shortcut for dropdown `content`.
+ * Pair with a plain `label` string on the option for SmartNodeToolbar titles.
+ */
+export function menuContentWithShortcut(
+  label: string,
+  shortcut: string
+): () => VNode {
+  return () =>
+    h("span", { class: "menu-item-row" }, [
+      h("span", label),
+      h("span", { class: "menu-shortcut" }, shortcut),
+    ]);
+}
+
+/**
  * TDesign `divider: true` means “draw a line after this item”, not “this row
  * is a divider”. Prefer marking the previous real option instead of inserting
  * an empty `{ content: "", divider: true }` row (that leaves a blank ~6px li).

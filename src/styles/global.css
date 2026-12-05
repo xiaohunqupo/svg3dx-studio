@@ -103,6 +103,33 @@ a {
   font-size: 16px;
 }
 
+/* Label + trailing shortcut (head-menu + dropdown). */
+.menu-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.t-dropdown__menu .t-dropdown__item > .menu-item-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.menu-shortcut {
+  margin-left: auto;
+  flex-shrink: 0;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--td-text-color-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
 /*
  * Filled segment controls (tree tabs, settings, transform mode, …): TDesign
  * defaults the sliding block to neutral `--td-bg-color-container-select`.

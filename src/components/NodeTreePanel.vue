@@ -152,8 +152,16 @@ import {
 import {
   MENU_ICON_SIZE,
   markLastDivider,
+  menuContentWithShortcut,
   menuPrefixIcon,
 } from "@/utils/menuIcon";
+import {
+  copyShortcut,
+  cutShortcut,
+  deleteShortcut,
+  duplicateShortcut,
+  pasteShortcut,
+} from "@/utils/menuShortcuts";
 import {
   canDuplicateAt,
   canWrapSelectionAt,
@@ -1505,6 +1513,19 @@ function pasteDisabledAt(path: string): boolean {
   return !(props.canPasteAtPath?.(path) ?? false);
 }
 
+/** Delete row with Del shortcut hint (`label`/`shortcut` for smart toolbar titles). */
+function deleteNodeOption(): DropdownOption {
+  const label = t("app.deleteNode");
+  return {
+    content: menuContentWithShortcut(label, deleteShortcut),
+    label,
+    shortcut: deleteShortcut,
+    value: "delete",
+    theme: "error",
+    prefixIcon: menuPrefixIcon(DeleteIcon),
+  };
+}
+
 /** Duplicate / copy / cut / paste rows (paste always listed; may be disabled). */
 function clipboardActionOptions(
   path: string,
@@ -1516,29 +1537,41 @@ function clipboardActionOptions(
   const content = props.content ?? "";
   // Duplicate only when the parent can host another of this kind (nsdef mount).
   if (includeCopyCut && content && canDuplicateAt(path, content)) {
+    const dupLabel = t("app.duplicate");
     rows.push({
-      content: t("app.duplicate"),
+      content: menuContentWithShortcut(dupLabel, duplicateShortcut),
+      label: dupLabel,
+      shortcut: duplicateShortcut,
       value: "duplicate",
       prefixIcon: menuPrefixIcon(FileAddIcon),
       divider: true,
     });
   }
   if (includeCopyCut) {
+    const copyLabel = t("app.copy");
+    const cutLabel = t("app.cut");
     rows.push(
       {
-        content: t("app.copy"),
+        content: menuContentWithShortcut(copyLabel, copyShortcut),
+        label: copyLabel,
+        shortcut: copyShortcut,
         value: "copy",
         prefixIcon: menuPrefixIcon(FileCopyIcon),
       },
       {
-        content: t("app.cut"),
+        content: menuContentWithShortcut(cutLabel, cutShortcut),
+        label: cutLabel,
+        shortcut: cutShortcut,
         value: "cut",
         prefixIcon: menuPrefixIcon(CutIcon),
       }
     );
   }
+  const pasteLabel = t("app.paste");
   rows.push({
-    content: t("app.paste"),
+    content: menuContentWithShortcut(pasteLabel, pasteShortcut),
+    label: pasteLabel,
+    shortcut: pasteShortcut,
     value: "paste",
     disabled: pasteDisabledAt(path),
     prefixIcon: menuPrefixIcon(FilePasteIcon),
@@ -1601,6 +1634,7 @@ function sectionRootMoreOptions(
   addIcon: Component = AddIcon
 ): DropdownOption[] {
   void props.clipboardEpoch;
+  const pasteLabel = t("app.paste");
   return [
     {
       content: t(addLabelKey),
@@ -1609,7 +1643,9 @@ function sectionRootMoreOptions(
       divider: true,
     },
     {
-      content: t("app.paste"),
+      content: menuContentWithShortcut(pasteLabel, pasteShortcut),
+      label: pasteLabel,
+      shortcut: pasteShortcut,
       value: "paste",
       disabled: pasteDisabledAt(section),
       prefixIcon: menuPrefixIcon(FilePasteIcon),
@@ -1750,12 +1786,7 @@ function groupMoreOptionsFor(path: string): DropdownOption[] {
     prefixIcon: menuPrefixIcon(Link1Icon),
     children: modelUseTargetOptions(),
   });
-  opts.push({
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  });
+  opts.push(deleteNodeOption());
   return withClipboardActions(path, opts);
 }
 
@@ -1767,12 +1798,7 @@ function containerMoreOptionsFor(item: TreeItem): DropdownOption[] {
   const parent = containerKindOf(item);
   if (!parent) return geomMoreOptionsFor(item);
   const opts = assemblyChildCategories(parent);
-  opts.push({
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  });
+  opts.push(deleteNodeOption());
   return withClipboardActions(item.value, opts);
 }
 
@@ -1784,12 +1810,7 @@ function modelMoreOptionsFor(path: string): DropdownOption[] {
       value: "add-use",
       prefixIcon: menuPrefixIcon(Link1Icon),
     },
-    {
-      content: t("app.deleteNode"),
-      value: "delete",
-      theme: "error",
-      prefixIcon: menuPrefixIcon(DeleteIcon),
-    },
+    deleteNodeOption(),
   ]);
 }
 
@@ -1802,25 +1823,13 @@ function useMoreOptions(item: TreeItem): DropdownOption[] {
       disabled: !item.meta.hrefGroupId,
       prefixIcon: menuPrefixIcon(JumpIcon),
     },
-    {
-      content: t("app.deleteNode"),
-      value: "delete",
-      theme: "error",
-      prefixIcon: menuPrefixIcon(DeleteIcon),
-    },
+    deleteNodeOption(),
   ]);
 }
 
 /** Delete + clipboard menu for animation leaves (no nested children). */
 function animLeafMoreOptionsFor(path: string): DropdownOption[] {
-  return withClipboardActions(path, [
-    {
-      content: t("app.deleteNode"),
-      value: "delete",
-      theme: "error",
-      prefixIcon: menuPrefixIcon(DeleteIcon),
-    },
-  ]);
+  return withClipboardActions(path, [deleteNodeOption()]);
 }
 
 /**
@@ -1841,12 +1850,7 @@ function geomMoreOptionsFor(item: TreeItem): DropdownOption[] {
       categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
     );
   }
-  opts.push({
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  });
+  opts.push(deleteNodeOption());
   return withClipboardActions(item.value, opts);
 }
 
@@ -1886,12 +1890,7 @@ function constructMoreOptions(
       });
     }
   }
-  opts.push({
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  });
+  opts.push(deleteNodeOption());
   return withClipboardActions(path, opts);
 }
 
@@ -1910,25 +1909,13 @@ function sectionMoreOptionsFor(path: string): DropdownOption[] {
       value: "edit-profile",
       prefixIcon: menuPrefixIcon(EditIcon),
     },
-    {
-      content: t("app.deleteNode"),
-      value: "delete",
-      theme: "error",
-      prefixIcon: menuPrefixIcon(DeleteIcon),
-    },
+    deleteNodeOption(),
   ]);
 }
 
 /** Material row “more” menu: clipboard / delete. */
 function materialMoreOptionsFor(path: string): DropdownOption[] {
-  return withClipboardActions(path, [
-    {
-      content: t("app.deleteNode"),
-      value: "delete",
-      theme: "error",
-      prefixIcon: menuPrefixIcon(DeleteIcon),
-    },
-  ]);
+  return withClipboardActions(path, [deleteNodeOption()]);
 }
 
 const standardMoreOptions = computed<DropdownOption[]>(() => [
@@ -2084,14 +2071,7 @@ function onStandardMoreClick(
 }
 
 /** Style category row “more” menu: delete. */
-const styleMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  },
-]);
+const styleMoreOptions = computed<DropdownOption[]>(() => [deleteNodeOption()]);
 
 function labelOf(inst: GeometryInstruction, useId?: string): string {
   switch (inst.type) {
@@ -3250,12 +3230,7 @@ function pathMoreOptionsFor(item: TreeItem): DropdownOption[] {
       categoryOption("app.addAnim", "__add-anim", AnimateIcon, animItems)
     );
   }
-  opts.push({
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  });
+  opts.push(deleteNodeOption());
   return withClipboardActions(item.value, opts);
 }
 
@@ -3304,14 +3279,7 @@ function onMaterialMoreClick(
 }
 
 function textureMoreOptionsFor(path: string): DropdownOption[] {
-  return withClipboardActions(path, [
-    {
-      content: t("app.deleteNode"),
-      value: "delete",
-      theme: "error",
-      prefixIcon: menuPrefixIcon(DeleteIcon),
-    },
-  ]);
+  return withClipboardActions(path, [deleteNodeOption()]);
 }
 
 function onTextureMoreClick(
@@ -3392,29 +3360,41 @@ function multiSelectMoreOptions(paths: string[]): DropdownOption[] {
   const pasteAnchor = commonClipboardParent(paths) ?? primary;
   const clip: DropdownOption[] = [];
   if (paths.every((p) => !!slotFromPath(p) && canDuplicateAt(p, content))) {
+    const dupLabel = t("app.duplicate");
     clip.push({
-      content: t("app.duplicate"),
+      content: menuContentWithShortcut(dupLabel, duplicateShortcut),
+      label: dupLabel,
+      shortcut: duplicateShortcut,
       value: "duplicate",
       prefixIcon: menuPrefixIcon(FileAddIcon),
       divider: true,
     });
   }
   if (paths.every((p) => !!slotFromPath(p))) {
+    const copyLabel = t("app.copy");
+    const cutLabel = t("app.cut");
     clip.push(
       {
-        content: t("app.copy"),
+        content: menuContentWithShortcut(copyLabel, copyShortcut),
+        label: copyLabel,
+        shortcut: copyShortcut,
         value: "copy",
         prefixIcon: menuPrefixIcon(FileCopyIcon),
       },
       {
-        content: t("app.cut"),
+        content: menuContentWithShortcut(cutLabel, cutShortcut),
+        label: cutLabel,
+        shortcut: cutShortcut,
         value: "cut",
         prefixIcon: menuPrefixIcon(CutIcon),
       }
     );
   }
+  const pasteLabel = t("app.paste");
   clip.push({
-    content: t("app.paste"),
+    content: menuContentWithShortcut(pasteLabel, pasteShortcut),
+    label: pasteLabel,
+    shortcut: pasteShortcut,
     value: "paste",
     disabled: pasteDisabledAt(pasteAnchor),
     prefixIcon: menuPrefixIcon(FilePasteIcon),
@@ -3423,12 +3403,7 @@ function multiSelectMoreOptions(paths: string[]): DropdownOption[] {
   if (opts.length) markLastDivider(opts);
   opts.push(...clip);
   markLastDivider(opts);
-  opts.push({
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  });
+  opts.push(deleteNodeOption());
   return opts;
 }
 
@@ -3836,7 +3811,7 @@ defineExpose({
       </div>
       <t-dropdown
         :options="panelMoreOptions"
-        :max-column-width="160"
+        :max-column-width="200"
         :min-column-width="120"
         trigger="click"
         placement="bottom-right"
@@ -3959,7 +3934,7 @@ defineExpose({
         <t-dropdown
           v-if="(node.data as TreeItem | undefined)?.meta?.action === 'add-group'"
           :options="sectionRootMoreOptions('defs', 'app.addGroup', 'add', GroupIcon)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -3984,7 +3959,7 @@ defineExpose({
             (node.data as TreeItem | undefined)?.meta?.action === 'add-model'
           "
           :options="sectionRootMoreOptions('models', 'app.addModel', 'add', ModelIcon)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4009,7 +3984,7 @@ defineExpose({
             (node.data as TreeItem | undefined)?.meta?.action === 'add-texture'
           "
           :options="sectionRootMoreOptions('textures', 'app.addTexture', 'add', TextureIcon)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4034,7 +4009,7 @@ defineExpose({
             (node.data as TreeItem | undefined)?.meta?.action === 'add-material'
           "
           :options="sectionRootMoreOptions('materials', 'app.addMaterial', 'add', MaterialIcon)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4059,7 +4034,7 @@ defineExpose({
             (node.data as TreeItem | undefined)?.meta?.action === 'add-animate'
           "
           :options="sectionRootMoreOptions('animations', 'app.addRootAnimate', 'add', AnimateIcon)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4114,7 +4089,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'model-more'"
           :options="modelMoreOptionsFor((node.data as TreeItem).value)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4137,7 +4112,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'use-more'"
           :options="useMoreOptions(node.data as TreeItem)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4184,7 +4159,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'revolve-more'"
           :options="revolveMoreOptionsFor((node.data as TreeItem).value)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4207,7 +4182,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'sweep-more'"
           :options="sweepMoreOptionsFor((node.data as TreeItem).value)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4254,7 +4229,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'path-more'"
           :options="pathMoreOptionsFor(node.data as TreeItem)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4301,7 +4276,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'geom-more'"
           :options="geomMoreOptionsFor(node.data as TreeItem)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4324,7 +4299,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'material-more'"
           :options="materialMoreOptionsFor((node.data as TreeItem).value)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4347,7 +4322,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'texture-more'"
           :options="textureMoreOptionsFor((node.data as TreeItem).value)"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4370,7 +4345,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'style-more'"
           :options="styleMoreOptions"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"
@@ -4393,7 +4368,7 @@ defineExpose({
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'standard-more'"
           :options="standardMoreOptions"
-          :max-column-width="160"
+          :max-column-width="200"
           :min-column-width="120"
           trigger="click"
           placement="bottom-right"

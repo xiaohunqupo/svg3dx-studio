@@ -304,6 +304,17 @@ const canPasteSelection = computed(() => {
   const path = selected.value?.path;
   return !!path && canPasteAt(path, undefined, draftContent.value);
 });
+/** Paths the Del / Edit→Delete actions can remove (clipboard slots + style cats). */
+const canDeleteSelection = computed(() => {
+  const paths = selectedPaths.value;
+  if (paths.length > 1) {
+    return paths.every((p) => !!slotFromPath(p));
+  }
+  const path = selected.value?.path ?? paths[0];
+  if (!path) return false;
+  if (path.startsWith("style:")) return true;
+  return !!slotFromPath(path);
+});
 function canPasteAtPath(path: string): boolean {
   void clipboardEpoch.value;
   return canPasteAt(path, undefined, draftContent.value);
@@ -1685,6 +1696,29 @@ async function onFormatMenu(): Promise<void> {
 }
 
 function onEditKeydown(e: KeyboardEvent): void {
+  const target = e.target as HTMLElement | null;
+  const inField =
+    !!target?.closest?.(
+      "input, textarea, select, [contenteditable='true']"
+    ) && !target.closest(".cm-editor");
+  const inSource = !!target?.closest?.(".cm-editor");
+
+  // Delete selected nodes (Del). Skip text fields and the source editor.
+  if (
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    e.key === "Delete"
+  ) {
+    if (inField || inSource) return;
+    if (!canDeleteSelection.value) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    void onDeleteSelection();
+    return;
+  }
+
   const mod = e.ctrlKey || e.metaKey;
   if (!mod || e.altKey) return;
   const key = e.key.toLowerCase();
@@ -1698,17 +1732,9 @@ function onEditKeydown(e: KeyboardEvent): void {
     return;
   }
 
-  const target = e.target as HTMLElement | null;
   // Keep native undo in inspector / dialog fields; CM is contenteditable and
   // must use the document stack instead.
-  if (
-    target?.closest?.(
-      "input, textarea, select, [contenteditable='true']"
-    ) &&
-    !target.closest(".cm-editor")
-  ) {
-    return;
-  }
+  if (inField) return;
   if (key === "z" && !e.shiftKey) {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -1718,13 +1744,13 @@ function onEditKeydown(e: KeyboardEvent): void {
     e.stopImmediatePropagation();
     void onRedo();
   } else if (!e.shiftKey && key === "d") {
-    if (target?.closest?.(".cm-editor")) return;
+    if (inSource) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     void onDuplicateNode();
   } else if (!e.shiftKey && (key === "c" || key === "x" || key === "v")) {
     // Source editor keeps native text clipboard; node clipboard is for the tree.
-    if (target?.closest?.(".cm-editor")) return;
+    if (inSource) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (key === "c") onCopyNode();
@@ -2380,6 +2406,23 @@ async function onDeleteNodes(paths: string[]): Promise<void> {
   await nextTick();
   treePanel.value?.syncAfterEdit(selectPath, { select: "self" });
   MessagePlugin.success(t("app.deletedNode"));
+}
+
+/** Delete the current selection (Edit menu / Del). */
+async function onDeleteSelection(): Promise<void> {
+  if (!file.value) return;
+  if (selectedPaths.value.length > 1) {
+    await onDeleteNodes(selectedPaths.value);
+    return;
+  }
+  const path = selected.value?.path ?? selectedPaths.value[0];
+  if (!path) return;
+  if (path.startsWith("style:")) {
+    const name = path.slice("style:".length).replace(/^\./, "");
+    await onDeleteStyleCategory({ path, name });
+    return;
+  }
+  await onDeleteNodes([path]);
 }
 
 /**
@@ -3234,6 +3277,7 @@ onBeforeUnmount(() => {
           :can-copy="canCopySelection"
           :can-cut="canCopySelection"
           :can-paste="canPasteSelection"
+          :can-delete="canDeleteSelection"
           @save="onSave"
           @save-as="onSaveAs"
           @export="onDownload"
@@ -3245,6 +3289,7 @@ onBeforeUnmount(() => {
           @copy="() => onCopyNode()"
           @cut="() => onCutNode()"
           @paste="() => onPasteNode()"
+          @delete="() => onDeleteSelection()"
           @optimize="onOptimize"
           @toggle-model="setShowModel(!showModel)"
           @toggle-source="setShowSource(!showSource)"

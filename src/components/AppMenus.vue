@@ -4,6 +4,7 @@ import {
   CheckIcon,
   CodeIcon,
   CutIcon,
+  DeleteIcon,
   DownloadIcon,
   EditIcon,
   FileAddIcon,
@@ -20,6 +21,22 @@ import {
 import type { HeadMenuProps, PopupProps } from "tdesign-vue-next";
 import { AnimateIcon } from "@/components/icons/lucideIcons";
 import { useI18n } from "@/i18n";
+import {
+  copyShortcut,
+  cutShortcut,
+  deleteShortcut,
+  duplicateShortcut,
+  pasteShortcut,
+  redoShortcut,
+  saveAsShortcut,
+  saveShortcut,
+  undoShortcut,
+  viewAnimToolsShortcut,
+  viewModelShortcut,
+  viewNodeParamsShortcut,
+  viewSmartToolbarShortcut,
+  viewSourceShortcut,
+} from "@/utils/menuShortcuts";
 
 const props = withDefaults(
   defineProps<{
@@ -34,6 +51,7 @@ const props = withDefaults(
     canCopy?: boolean;
     canCut?: boolean;
     canPaste?: boolean;
+    canDelete?: boolean;
   }>(),
   {
     showModel: true,
@@ -47,6 +65,7 @@ const props = withDefaults(
     canCopy: false,
     canCut: false,
     canPaste: false,
+    canDelete: false,
   }
 );
 
@@ -62,6 +81,7 @@ const emit = defineEmits<{
   copy: [];
   cut: [];
   paste: [];
+  delete: [];
   optimize: [];
   "toggle-model": [];
   "toggle-source": [];
@@ -71,24 +91,6 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-
-const isMac =
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-const modKey = isMac ? "⌘" : "Ctrl+";
-const undoShortcut = `${modKey}Z`;
-const redoShortcut = `${modKey}Y`;
-const duplicateShortcut = `${modKey}D`;
-const copyShortcut = `${modKey}C`;
-const cutShortcut = `${modKey}X`;
-const pasteShortcut = `${modKey}V`;
-const saveShortcut = `${modKey}S`;
-const saveAsShortcut = isMac ? "⇧⌘S" : "Ctrl+Shift+S";
-const viewNodeParamsShortcut = `${modKey}1`;
-const viewModelShortcut = `${modKey}2`;
-const viewSourceShortcut = `${modKey}3`;
-const viewAnimToolsShortcut = `${modKey}4`;
-const viewSmartToolbarShortcut = `${modKey}5`;
 
 /**
  * Submenu already owns hover open/close on the <li>. Popup defaults to
@@ -117,6 +119,8 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
     if (props.canCut) emit("cut");
   } else if (key === "paste") {
     if (props.canPaste) emit("paste");
+  } else if (key === "delete") {
+    if (props.canDelete) emit("delete");
   } else if (key === "optimize") emit("optimize");
   else if (key === "view-model") emit("toggle-model");
   else if (key === "view-source") emit("toggle-source");
@@ -219,6 +223,13 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
         <span class="menu-item-row">
           <span>{{ t("app.paste") }}</span>
           <span class="menu-shortcut">{{ pasteShortcut }}</span>
+        </span>
+      </t-menu-item>
+      <t-menu-item value="delete" :disabled="!canDelete">
+        <template #icon><DeleteIcon /></template>
+        <span class="menu-item-row">
+          <span>{{ t("app.deleteNode") }}</span>
+          <span class="menu-shortcut">{{ deleteShortcut }}</span>
         </span>
       </t-menu-item>
       <li class="app-menu-divider" role="separator" />
@@ -434,24 +445,7 @@ const onChange: HeadMenuProps["onChange"] = (active) => {
 }
 
 .t-popup.t-is-head-menu .menu-item-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 28px;
-  width: 100%;
   min-width: 168px;
-  box-sizing: border-box;
-}
-
-.t-popup.t-is-head-menu .menu-shortcut {
-  margin-left: auto;
-  flex-shrink: 0;
-  text-align: right;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 1;
-  color: var(--td-text-color-placeholder);
-  font-variant-numeric: tabular-nums;
 }
 
 /*
