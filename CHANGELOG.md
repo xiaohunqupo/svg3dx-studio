@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-05
+
+Requires `svg3dx-viewer@^0.2.6`.
+
+### Added
+
+- Smart node toolbar (cut / copy / paste / duplicate / texture actions) with view toggle
+- Node tree section tabs and inline `id` rename (rewrites `ref(#…)` / id references)
+- Document asset source tracking (package vs sidecar vs official shared); import images / binary sidecars; chat upload into document resources
+- Animation `ease` (`in` / `out` / `inOut`) editing for blend / calcMode, aligned with viewer / core 0.2.5+
+- Required-attribute commit path (`normalizeAttrCommit`) so nsdef-required attrs write scaffold defaults
+- About menu (replaces repos menu)
+
+### Changed
+
+- Appearance preview anisotropy control; inspector / preview layout polish
+- Depends on `svg3dx-ffi-wasm@^0.2.5`
+
 ## [0.2.5] - 2026-12-03
 
 Requires `svg3dx-viewer@^0.2.5`.
@@ -106,6 +124,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.6]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.2...v0.2.3
