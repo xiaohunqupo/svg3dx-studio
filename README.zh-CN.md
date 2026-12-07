@@ -10,6 +10,8 @@
 
 渲染与参数面板复用 [svg3dx-viewer](https://github.com/xiaohunqupo/svg3dx-viewer)。
 
+需求与宿主主题兼容契约见 [docs/requirements.zh-CN.md](docs/requirements.zh-CN.md)（[English](docs/requirements.md)）。
+
 | 层 | 用途 |
 |----|------|
 | `ViewerHost` + `svg3dx-viewer` | 浏览预览（无点击选中） |
@@ -120,6 +122,8 @@ npm run copilot   # 默认 :8200
 **Edit 插槽**：`topbar-start` · `topbar-end` · `toolbar-extra` · `tree` · `source` · `viewport-chrome` · `inspector`
 
 ### 样式（嵌入岛）
+
+完整需求条目见 [docs/requirements.zh-CN.md §3](docs/requirements.zh-CN.md#3-嵌入与主题兼容厂商宿主)。摘要如下：
 
 Studio 样式收在 **`.graphics-studio-page`** 岛内（`STUDIO_PAGE_ISLAND_CLASS`）。Browse/Edit 根节点会自动加上。若只拼面板积木，请自行包一层带该 class 的容器。
 

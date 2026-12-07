@@ -15,6 +15,7 @@
   "files": [
     "dist-lib",
     "src",
+    "docs",
     "README.md",
     "CHANGELOG.md",
     "README.zh-CN.md",

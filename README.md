@@ -10,6 +10,8 @@
 
 Rendering and the params panel reuse [svg3dx-viewer](https://github.com/xiaohunqupo/svg3dx-viewer).
 
+Requirements and the host theme-compatibility contract: [docs/requirements.md](docs/requirements.md) ([中文](docs/requirements.zh-CN.md)).
+
 | Layer | Role |
 |-------|------|
 | `ViewerHost` + `svg3dx-viewer` | Browse preview (no click-to-select) |
@@ -120,6 +122,8 @@ Health check: `GET /api/health` on the Worker host.
 **Edit slots**: `topbar-start` · `topbar-end` · `toolbar-extra` · `tree` · `source` · `viewport-chrome` · `inspector`
 
 ### Styling (embed island)
+
+Full requirements: [docs/requirements.md §3](docs/requirements.md#3-embedding-and-theme-compatibility-vendor-hosts). Summary:
 
 Studio styles are scoped to the **`.graphics-studio-page`** island (`STUDIO_PAGE_ISLAND_CLASS`). Browse/Edit roots add it automatically. When composing panels alone, wrap them in an element with that class.
 

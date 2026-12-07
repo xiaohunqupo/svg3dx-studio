@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Product / embedding requirements docs (`docs/requirements.md`, `docs/requirements.zh-CN.md`), including host theme-compatibility contract (tokens / shared TDesign / shell CSS / embed island)
+
 ## [0.2.8] - 2026-12-07
 
 Requires `svg3dx-viewer@^0.2.8`.
