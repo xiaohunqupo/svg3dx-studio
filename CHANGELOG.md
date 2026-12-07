@@ -9,9 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-07
+
+Requires `svg3dx-viewer@^0.2.9` and `svg3dx-ffi-wasm@^0.2.7`.
+
 ### Added
 
 - Product / embedding requirements docs (`docs/requirements.md`, `docs/requirements.zh-CN.md`), including host theme-compatibility contract (tokens / shared TDesign / shell CSS / embed island)
+
+### Changed
+
+- Inspector expression preview re-expands nested `var(--*)` and bare param names, and reports cycles
+- Depends on `svg3dx-viewer@^0.2.9` and `svg3dx-ffi-wasm@^0.2.7`
 
 ## [0.2.8] - 2026-12-07
 
@@ -157,6 +166,8 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.9]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.8...v0.2.9
+[0.2.8]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.4...v0.2.5
