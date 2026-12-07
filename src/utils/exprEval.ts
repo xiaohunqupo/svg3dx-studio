@@ -16,29 +16,59 @@ function formatPreviewNum(n: number): string {
     .replace(/\.$/, "");
 }
 
-/** Substitute `var(--name)` / bare param names. */
+/** Recursively expand `var(--*)` with a call-stack cycle guard (DAG-safe). */
+function expandVarParams(
+  raw: string,
+  params: ReadonlyMap<string, string>,
+  stack: string[]
+): string {
+  return raw.replace(
+    /var\(\s*--([A-Za-z_][\w-]*)\s*\)/gi,
+    (_, name: string) => {
+      if (stack.includes(name)) return "NaN";
+      const v = params.get(name);
+      if (v == null || String(v).trim() === "") return "NaN";
+      stack.push(name);
+      const out = expandVarParams(`(${String(v).trim()})`, params, stack);
+      stack.pop();
+      return out;
+    }
+  );
+}
+
+/**
+ * Expand editor-simplified bare param names (`(2 * D)`).
+ * Must run on text that has no unresolved `var(--*)`, or after vars inside
+ * a substituted value — never rewrite `P2` inside `var(--P2)`.
+ */
+function expandBareParams(
+  raw: string,
+  params: ReadonlyMap<string, string>,
+  stack: string[]
+): string {
+  return raw.replace(/\b([A-Za-z_][\w-]*)\b/g, (id) => {
+    if (EXPR_RESERVED.has(id.toLowerCase())) return id;
+    if (!params.has(id)) return id;
+    if (stack.includes(id)) return "NaN";
+    const v = params.get(id)!;
+    if (v.trim() === "") return "NaN";
+    stack.push(id);
+    let out = `(${v.trim()})`;
+    out = expandVarParams(out, params, stack);
+    out = expandBareParams(out, params, stack);
+    stack.pop();
+    return out;
+  });
+}
+
+/** Substitute `var(--name)` / bare param names (nested derived props too). */
 function substituteParams(
   raw: string,
   params: ReadonlyMap<string, string>
 ): string {
-  let expr = raw;
-  expr = expr.replace(
-    /var\(\s*--([A-Za-z_][\w-]*)\s*\)/gi,
-    (_, name: string) => {
-      const v = params.get(name);
-      return v != null && String(v).trim() !== ""
-        ? `(${String(v).trim()})`
-        : "NaN";
-    }
-  );
-  expr = expr.replace(/\b([A-Za-z_][\w-]*)\b/g, (id) => {
-    if (EXPR_RESERVED.has(id.toLowerCase())) return id;
-    if (params.has(id)) {
-      const v = params.get(id)!;
-      return v.trim() !== "" ? `(${v.trim()})` : "NaN";
-    }
-    return id;
-  });
+  const stack: string[] = [];
+  let expr = expandVarParams(raw, params, stack);
+  expr = expandBareParams(expr, params, stack);
   return expr;
 }
 
