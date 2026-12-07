@@ -183,4 +183,16 @@ export declare function ingestPackageAssets(
   assets: Array<{ path: string; bytes: Uint8Array | ArrayBuffer | Blob }>
 ): Promise<void>;
 
+/** Root class for the Studio embed island (Browse / Edit pages). */
+export declare const STUDIO_PAGE_ISLAND_CLASS: "graphics-studio-page";
+export type ColorScheme = "light" | "dark";
+export declare function initTheme(): void;
+export declare function setColorScheme(next: ColorScheme): void;
+export declare function syncIslandTheme(el: Element | null | undefined): void;
+export declare function useTheme(): {
+  colorScheme: { readonly value: ColorScheme };
+  setColorScheme: (next: ColorScheme) => void;
+  isDark: { readonly value: boolean };
+};
+
 export {};

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Embed styling scoped to `.graphics-studio-page` island; removed published global `html` / `body` / `#app` / bare `button` / `a` resets (demo SPA uses `demo-shell.css` only)
+- Theme (`theme-mode` / `data-theme` / `.dark`) syncs to island roots as well as `<html>`; export `STUDIO_PAGE_ISLAND_CLASS`, `initTheme`, `syncIslandTheme`
+- `tdesign-vue-next` / `tdesign-icons-vue-next` are peer (+ dev) only so hosts share one TDesign copy
+
 ## [0.2.7] - 2026-12-07
 
 Requires `svg3dx-viewer@^0.2.7`.

@@ -8,6 +8,7 @@ import { installStudio } from "./lib/installStudio";
 import { router } from "./router";
 import { initTheme } from "./theme";
 import { installMessageDefaults } from "./utils/messageDefaults";
+import "./styles/demo-shell.css";
 import "./styles/global.css";
 
 initTheme();

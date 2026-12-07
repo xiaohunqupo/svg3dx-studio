@@ -84,3 +84,12 @@ export {
   normalizeAssetPath,
   type DocumentAssetEntry,
 } from "@/utils/documentAssets";
+
+export {
+  STUDIO_PAGE_ISLAND_CLASS,
+  initTheme,
+  setColorScheme,
+  syncIslandTheme,
+  useTheme,
+  type ColorScheme,
+} from "@/theme";

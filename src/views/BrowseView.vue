@@ -36,6 +36,7 @@ import {
 } from "@/utils/officialSamples";
 import { isSvg3dxzFileName } from "@/utils/svg3dxz";
 import { clearGltfCache } from "svg3dx-viewer";
+import { STUDIO_PAGE_ISLAND_CLASS, syncIslandTheme } from "@/theme";
 
 const props = withDefaults(
   defineProps<{
@@ -226,6 +227,7 @@ watch(
 );
 
 onMounted(async () => {
+  syncIslandTheme(browsePageEl.value);
   window.addEventListener("pointermove", onResizeMove);
   window.addEventListener("pointerup", stopResize);
   window.addEventListener("pointercancel", stopResize);
@@ -409,7 +411,10 @@ async function onMainDrop(e: DragEvent): Promise<void> {
   <div
     ref="browsePageEl"
     class="browse-page"
-    :class="{ 'browse-page--ai-open': aiDockOpen, resizing: resizing === 'ai' }"
+    :class="[
+      STUDIO_PAGE_ISLAND_CLASS,
+      { 'browse-page--ai-open': aiDockOpen, resizing: resizing === 'ai' },
+    ]"
     :style="browsePageStyle"
   >
     <div class="browse-shell">

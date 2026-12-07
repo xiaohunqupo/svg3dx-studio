@@ -1,13 +1,19 @@
 /*
- * Shell colors follow TDesign tokens (`theme-mode` on <html>).
- * Avoid a parallel brand palette — less to maintain for this open-source app.
+ * Embed island styles for svg3dx Studio.
+ *
+ * Host contract:
+ * - Own TDesign CSS + `--td-*` tokens (e.g. theme.td.css); do not restyle `.t-*`
+ * - Share one `tdesign-vue-next` (keep default `.t-` prefix)
+ * - Shell CSS only on host business classes — never bare `span` / `label` / `li`
+ * - Mount Browse/Edit under `.graphics-studio-page` (pages add this class themselves)
+ *
+ * Demo SPA document height lives in `demo-shell.css` (not shipped via style.css).
  */
 
-/*
- * Thin aliases for svg3dx-viewer overlay chrome (maps to official TDesign tokens).
- * Hosts may override layout tokens below when embedding.
- */
-:root {
+/* Island + :root so hosts can override layout tokens on either. */
+:root,
+.graphics-studio-page {
+  /* Thin aliases for svg3dx-viewer overlay chrome → official TDesign tokens. */
   --svg3dx-chrome-bg: var(--td-bg-color-container);
   --svg3dx-chrome-fg: var(--td-text-color-primary);
   --svg3dx-chrome-border: var(--td-component-border);
@@ -24,35 +30,36 @@
   --svg3dx-studio-inspector-width: 280px;
 }
 
-* {
+.graphics-studio-page {
   box-sizing: border-box;
-}
-
-html,
-body,
-#app {
-  margin: 0;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   background: var(--td-bg-color-page);
   color: var(--td-text-color-primary);
 }
 
-button {
+.graphics-studio-page *,
+.graphics-studio-page *::before,
+.graphics-studio-page *::after {
+  box-sizing: border-box;
+}
+
+.graphics-studio-page button {
   font: inherit;
 }
 
-a {
+.graphics-studio-page a {
   color: inherit;
 }
 
 /*
  * CopilotKit v2 chat tokens → TDesign (same palette as Studio shell).
- * Dark/light switch via html.dark (see theme/applyScheme) + theme-mode tokens.
+ * Values are `--td-*` aliases, so light/dark follows theme-mode without
+ * duplicate `.dark` selectors. Docked chat mounts under the island.
  */
-[data-copilotkit],
-.dark [data-copilotkit],
-[data-copilotkit].dark {
+.graphics-studio-page [data-copilotkit] {
   --background: var(--td-bg-color-container);
   --foreground: var(--td-text-color-primary);
   --card: var(--td-bg-color-container);
@@ -84,6 +91,7 @@ a {
 /*
  * Dropdown leading icons (TDesign + Lucide) share the same 16px track as
  * AppMenus head-menu popups — Lucide defaults to 24px otherwise.
+ * Teleported menus leave the island; keep these on shared TDesign classes.
  */
 .t-dropdown__menu .t-dropdown__item-icon {
   display: inline-flex;
@@ -133,19 +141,19 @@ a {
 /*
  * Filled segment controls (tree tabs, settings, transform mode, …): TDesign
  * defaults the sliding block to neutral `--td-bg-color-container-select`.
- * Studio uses brand for the selected option everywhere.
+ * Studio uses brand for the selected option inside the island.
  */
-.t-radio-group.t-radio-group--filled .t-radio-group__bg-block {
+.graphics-studio-page .t-radio-group.t-radio-group--filled .t-radio-group__bg-block {
   background-color: var(--td-brand-color);
 }
 
-.t-radio-group.t-radio-group--filled .t-radio-button.t-is-checked {
+.graphics-studio-page .t-radio-group.t-radio-group--filled .t-radio-button.t-is-checked {
   color: var(--td-text-color-anti);
 }
 
 /* Keep click slide animation; kill it only while a Studio panel is being dragged. */
-.workspace.resizing .t-radio-group.t-radio-group--filled .t-radio-group__bg-block,
-.edit-page.resizing .t-radio-group.t-radio-group--filled .t-radio-group__bg-block {
+.graphics-studio-page .workspace.resizing .t-radio-group.t-radio-group--filled .t-radio-group__bg-block,
+.graphics-studio-page.resizing .t-radio-group.t-radio-group--filled .t-radio-group__bg-block {
   transition: none;
 }
 

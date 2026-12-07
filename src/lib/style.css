@@ -1,5 +1,8 @@
 /**
  * Public CSS entry for embedders: `import "svg3dx-studio/style.css"`.
- * Layout tokens are overridable; colors follow TDesign `--td-*`.
+ *
+ * Scope: styles target `.graphics-studio-page` (plus shared TDesign tweaks for
+ * teleported menus/toasts). Hosts supply TDesign CSS + `--td-*`; do not import
+ * demo-shell.css into a host app.
  */
 @import "../styles/global.css";

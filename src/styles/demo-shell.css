@@ -1,0 +1,10 @@
+/**
+ * Demo SPA document shell only — not part of `svg3dx-studio/style.css`.
+ * Keeps html/body/#app full-height without leaking into host apps.
+ */
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+}

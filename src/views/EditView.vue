@@ -56,6 +56,7 @@ import {
   type DropdownSubmenuDirection,
 } from "@/utils/dropdownSubmenuDirection";
 import { useStandardsStore } from "@/stores/standards";
+import { STUDIO_PAGE_ISLAND_CLASS, syncIslandTheme } from "@/theme";
 import type { AddChildKind } from "@/types/file";
 import {
   introduceVendorStandard,
@@ -849,6 +850,7 @@ async function applyBridgeSource(
 }
 
 onMounted(async () => {
+  syncIslandTheme(editPageEl.value);
   window.addEventListener("pointermove", onResizeMove);
   window.addEventListener("pointerup", stopResize);
   window.addEventListener("pointercancel", stopResize);
@@ -3253,7 +3255,10 @@ onBeforeUnmount(() => {
   <div
     ref="editPageEl"
     class="edit-page"
-    :class="{ 'edit-page--ai-open': aiDockOpen, resizing: resizing === 'ai' }"
+    :class="[
+      STUDIO_PAGE_ISLAND_CLASS,
+      { 'edit-page--ai-open': aiDockOpen, resizing: resizing === 'ai' },
+    ]"
     :style="editPageStyle"
   >
     <div class="edit-shell">

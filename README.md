@@ -119,11 +119,23 @@ Health check: `GET /api/health` on the Worker host.
 **Browse slots**: `topbar-start` · `topbar-end` · `sidebar` · `empty` · `viewport-chrome`  
 **Edit slots**: `topbar-start` · `topbar-end` · `toolbar-extra` · `tree` · `source` · `viewport-chrome` · `inspector`
 
-### Styling
+### Styling (embed island)
 
-- `import "svg3dx-studio/style.css"`
-- Override layout tokens: `--svg3dx-studio-topbar-height`, `--svg3dx-studio-sidebar-width`, … (see `src/styles/global.css`)
-- Colors follow TDesign `--td-*` / `theme-mode`
+Studio styles are scoped to the **`.graphics-studio-page`** island (`STUDIO_PAGE_ISLAND_CLASS`). Browse/Edit roots add it automatically. When composing panels alone, wrap them in an element with that class.
+
+Host / Studio split:
+
+| Layer | Owner | Rules |
+| --- | --- | --- |
+| Tokens | Host (`theme.td.css` or equivalent) | Change only `--td-*`; do not restyle `.t-*` |
+| Components | One shared `tdesign-vue-next` | No second copy; keep default `.t-` prefix |
+| Shell CSS | Host | Scope to business classes (e.g. `.platform-shell`); no bare `span` / `label` / `li` |
+| Island | Studio | `import "svg3dx-studio/style.css"`; island uses TDesign + studio CSS + host tokens |
+
+- Load order: host token CSS → `tdesign-vue-next/es/style/index.css` → `svg3dx-studio/style.css`
+- Override layout tokens on `:root` or `.graphics-studio-page`: `--svg3dx-studio-topbar-height`, `--svg3dx-studio-sidebar-width`, … (see `src/styles/global.css`)
+- Colors follow TDesign `--td-*` / `theme-mode` (synced on `<html>` and the island). Optional: `initTheme()` from the package if the host does not already drive `theme-mode`
+- TDesign popups/dialogs teleport to `body` — host shell CSS must not style bare tags or those portals will still clash
 
 ## Develop
 

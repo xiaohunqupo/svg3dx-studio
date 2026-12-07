@@ -119,11 +119,23 @@ npm run copilot   # 默认 :8200
 **Browse 插槽**：`topbar-start` · `topbar-end` · `sidebar` · `empty` · `viewport-chrome`  
 **Edit 插槽**：`topbar-start` · `topbar-end` · `toolbar-extra` · `tree` · `source` · `viewport-chrome` · `inspector`
 
-### 样式
+### 样式（嵌入岛）
 
-- `import "svg3dx-studio/style.css"`
-- 覆盖布局变量：`--svg3dx-studio-topbar-height`、`--svg3dx-studio-sidebar-width` 等（见 `src/styles/global.css`）
-- 颜色沿用 TDesign `--td-*` / `theme-mode`
+Studio 样式收在 **`.graphics-studio-page`** 岛内（`STUDIO_PAGE_ISLAND_CLASS`）。Browse/Edit 根节点会自动加上。若只拼面板积木，请自行包一层带该 class 的容器。
+
+宿主 / Studio 分工：
+
+| 层 | 负责方 | 规则 |
+| --- | --- | --- |
+| 令牌 | 宿主（`theme.td.css` 等） | 只改 `--td-*`，不改 `.t-*` 组件 class |
+| 组件 | 共享一份 `tdesign-vue-next` | 禁止第二份；保持默认 `.t-` 前缀 |
+| 壳层样式 | 宿主 | 只挂业务壳 class（如 `.platform-shell`）；禁止裸 `span` / `label` / `li` |
+| 嵌入岛 | Studio | `import "svg3dx-studio/style.css"`；岛内靠 TDesign + studio CSS + 宿主令牌 |
+
+- 加载顺序：宿主令牌 CSS → `tdesign-vue-next/es/style/index.css` → `svg3dx-studio/style.css`
+- 布局变量可在 `:root` 或 `.graphics-studio-page` 上覆盖：`--svg3dx-studio-topbar-height`、`--svg3dx-studio-sidebar-width` 等（见 `src/styles/global.css`）
+- 颜色沿用 TDesign `--td-*` / `theme-mode`（同步写在 `<html>` 与岛根）。若宿主未驱动 `theme-mode`，可调用包内的 `initTheme()`
+- TDesign 弹层会 teleport 到 `body`——宿主壳样式若写裸标签，弹层仍会被打到
 
 ## 开发
 
