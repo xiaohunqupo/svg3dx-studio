@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.7] - 2026-12-07
+
+Requires `svg3dx-viewer@^0.2.7`.
+
+### Added
+
+- Node delete in menus / tree with keyboard shortcuts; shared menu shortcut layout helpers
+- Multi-select toast / path handling in InteractHost and inspector / tree
+- `onTransformModeChange` on Interact (`CreateInteractOptions`) for host transform-mode sync
+- Document query / structural recognition for SVG `text` / `tspan` / `svg`
+- Source editor custom fold markers; tree icons for external assets / textures / materials
+
+### Changed
+
+- Line / arc form visibility and required attrs in inspector schema (aligned with viewer 0.2.7)
+- Tree section roots / ancestor paths / viewport highlight so model breadcrumbs stay stable
+- Depends on `svg3dx-viewer@^0.2.7`
+
 ## [0.2.6] - 2026-12-05
 
 Requires `svg3dx-viewer@^0.2.6`.
@@ -124,6 +142,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.7]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.3...v0.2.4
