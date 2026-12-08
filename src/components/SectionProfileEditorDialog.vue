@@ -62,8 +62,20 @@ const canvasSize = ref({ w: 640, h: 480 });
 let suppressCanvasSync = false;
 let shapeSeq = 0;
 let resizeObs: ResizeObserver | null = null;
+/** True after t-dialog `@opened` — host exists under destroy-on-close. */
+const dialogOpened = ref(false);
 
-let canvas: InstanceType<typeof SvgCanvas> | null = null;
+type SvgCanvasHost = InstanceType<typeof SvgCanvas> & {
+  updateCanvas?: (cw: number, ch: number) => void;
+  setBackground?: (color: string, url?: string) => void;
+  setBBoxZoom?: (
+    type: string | { width: number; height: number; x?: number; y?: number },
+    editorW: number,
+    editorH: number
+  ) => unknown;
+};
+
+let canvas: SvgCanvasHost | null = null;
 
 type TreeRow = {
   value: string;
@@ -149,25 +161,63 @@ function destroyCanvas(): void {
   if (hostRef.value) hostRef.value.innerHTML = "";
 }
 
-function measureHost(): { w: number; h: number } {
+function measureStage(): HTMLElement | null {
   const host = hostRef.value;
-  if (!host) return canvasSize.value;
-  const w = Math.max(120, Math.floor(host.clientWidth));
-  const h = Math.max(120, Math.floor(host.clientHeight));
+  if (!host) return null;
+  return (
+    (host.closest(".canvas-stage") as HTMLElement | null) ??
+    host.parentElement
+  );
+}
+
+function measureHost(): { w: number; h: number } {
+  const el = measureStage() ?? hostRef.value;
+  if (!el) return canvasSize.value;
+  const w = Math.max(120, Math.floor(el.clientWidth));
+  const h = Math.max(120, Math.floor(el.clientHeight));
   return { w, h };
+}
+
+/** Wait until destroy-on-close has mounted the dialog body and host has size. */
+async function waitForHost(): Promise<HTMLElement | null> {
+  for (let i = 0; i < 12; i++) {
+    await nextTick();
+    const host = hostRef.value;
+    if (host) {
+      const { w, h } = measureHost();
+      if (w > 0 && h > 0) {
+        canvasSize.value = { w, h };
+        return host;
+      }
+    }
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  }
+  return hostRef.value;
+}
+
+function frameCanvas(w: number, h: number): void {
+  if (!canvas) return;
+  // Do not call setResolution after setSvgString — it replaces the content
+  // viewBox with 0 0 w h and breaks fitted framing / hit-testing.
+  canvas.updateCanvas?.(w, h);
+  canvas.setBackground?.(themeCanvasBg());
+  canvas.setBBoxZoom?.("content", w, h);
+  canvas.updateCanvas?.(w, h);
 }
 
 async function mountCanvas(): Promise<void> {
   destroyCanvas();
   error.value = "";
-  await nextTick();
-  const host = hostRef.value;
+  const host = await waitForHost();
   if (!host) {
     error.value = t("app.shapeEditorLoadFailed");
     return;
   }
   const { w, h } = measureHost();
   canvasSize.value = { w, h };
+  // Explicit pixel host so SvgCanvas layout is not fought by CSS % stretch.
+  host.style.width = `${w}px`;
+  host.style.height = `${h}px`;
   try {
     // Stroke = default solid fill blue; fill none — profiles are contours.
     const strokeHex = DEFAULT_FILL_HEX.replace(/^#/, "");
@@ -177,7 +227,7 @@ async function mountCanvas(): Promise<void> {
       initOpacity: 1,
       dimensions: [w, h],
       baseUnit: "px",
-    });
+    }) as SvgCanvasHost;
     if (textRef.value) {
       canvas.textActions?.setInputElem?.(textRef.value);
     }
@@ -191,13 +241,7 @@ async function mountCanvas(): Promise<void> {
       destroyCanvas();
       return;
     }
-    const withUpdate = canvas as InstanceType<typeof SvgCanvas> & {
-      updateCanvas?: (cw: number, ch: number) => void;
-      setBackground?: (color: string, url?: string) => void;
-    };
-    canvas.setResolution(w, h);
-    withUpdate.updateCanvas?.(w, h);
-    withUpdate.setBackground?.(themeCanvasBg());
+    frameCanvas(w, h);
     applyProfilePresentation();
     canvas.setMode(mode.value || "select");
     canvas.bind("changed", onCanvasChanged);
@@ -493,30 +537,42 @@ function loadFromProps(): void {
 function bindResizeObserver(): void {
   resizeObs?.disconnect();
   resizeObs = null;
-  const host = hostRef.value;
-  if (!host || typeof ResizeObserver === "undefined") return;
+  const target = measureStage() ?? hostRef.value;
+  if (!target || typeof ResizeObserver === "undefined") return;
   let timer: ReturnType<typeof setTimeout> | null = null;
   resizeObs = new ResizeObserver(() => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
-      if (!props.visible || !canvas) return;
+      if (!props.visible || !dialogOpened.value || !canvas || !hostRef.value) {
+        return;
+      }
       const { w, h } = measureHost();
       if (w === canvasSize.value.w && h === canvasSize.value.h) return;
       canvasSize.value = { w, h };
-      void remountFromDrafts();
+      hostRef.value.style.width = `${w}px`;
+      hostRef.value.style.height = `${h}px`;
+      frameCanvas(w, h);
     }, 80);
   });
-  resizeObs.observe(host);
+  resizeObs.observe(target);
+}
+
+function onDialogOpened(): void {
+  dialogOpened.value = true;
+  void (async () => {
+    await remountFromDrafts();
+    bindResizeObserver();
+  })();
 }
 
 watch(
   () => props.visible,
-  async (open) => {
+  (open) => {
     if (open) {
       loadFromProps();
-      await remountFromDrafts();
-      bindResizeObserver();
+      // Mount happens on t-dialog `@opened` so hostRef exists with destroy-on-close.
     } else {
+      dialogOpened.value = false;
       resizeObs?.disconnect();
       resizeObs = null;
       destroyCanvas();
@@ -540,6 +596,7 @@ onBeforeUnmount(() => {
     :footer="false"
     destroy-on-close
     placement="center"
+    @opened="onDialogOpened"
     @update:visible="emit('update:visible', $event)"
   >
     <div class="section-profile">
@@ -622,7 +679,16 @@ onBeforeUnmount(() => {
 
       <section class="panel panel--canvas">
         <p v-if="error" class="error">{{ error }}</p>
-        <div ref="hostRef" class="canvas-host" />
+        <!--
+          Y-up is display-only (CSS scaleY on #svgroot). Path numbers stay SVG
+          user space and match section (u,v) → +X/+Y with no flip on eval.
+        -->
+        <div class="canvas-stage">
+          <div ref="hostRef" class="canvas-host canvas-host--y-up" />
+          <div class="axis-hint" aria-hidden="true">
+            {{ t("app.sectionProfileAxisHint") }}
+          </div>
+        </div>
         <input ref="textRef" class="hidden-text" aria-hidden="true" />
       </section>
 
@@ -796,6 +862,7 @@ onBeforeUnmount(() => {
   padding: 0;
   overflow: hidden;
   background: var(--td-bg-color-container);
+  position: relative;
 }
 .panel--props {
   padding: 8px 10px;
@@ -823,19 +890,30 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   margin-left: auto;
 }
-.canvas-host {
+.canvas-stage {
   flex: 1;
   min-height: 0;
   width: 100%;
-  height: 100%;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--td-bg-color-container);
+}
+.canvas-host {
   background: var(--td-bg-color-container);
   overflow: hidden;
+  /* Pixel size set in mountCanvas — do not stretch inner SVGs with %. */
 }
-.canvas-host :deep(#svgroot),
-.canvas-host :deep(svg) {
+.canvas-host :deep(#svgroot) {
   display: block;
-  width: 100% !important;
-  height: 100% !important;
+  overflow: hidden;
+}
+/* Display-only CAD frame: x right, y up. Does not rewrite path numbers. */
+.canvas-host--y-up :deep(#svgroot) {
+  transform: scaleY(-1);
+  transform-origin: center center;
 }
 /* SvgCanvas paints a white #canvasBackground rect — keep it on theme. */
 .canvas-host :deep(#canvasBackground > rect) {
@@ -843,6 +921,20 @@ onBeforeUnmount(() => {
 }
 .canvas-host :deep(#canvasBackground) {
   fill: var(--td-bg-color-container);
+}
+.axis-hint {
+  position: absolute;
+  left: 10px;
+  bottom: 8px;
+  z-index: 2;
+  pointer-events: none;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--td-text-color-placeholder);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: color-mix(in srgb, var(--td-bg-color-container) 88%, transparent);
+  padding: 2px 6px;
+  border-radius: var(--td-radius-small);
 }
 .hidden-text {
   position: absolute;

@@ -282,58 +282,83 @@ export function extractShapeAttrUpdates(
   return updates;
 }
 
+type Bounds2D = { minX: number; minY: number; maxX: number; maxY: number };
+
+function boundsFromShapeEl(el: Element): Bounds2D | null {
+  const local = localTagName(el.tagName);
+  if (local === "path") return boundsFromPathD(el.getAttribute("d") ?? "");
+  if (local === "circle") {
+    const cx = num(el.getAttribute("cx"));
+    const cy = num(el.getAttribute("cy"));
+    const r = Math.max(num(el.getAttribute("r"), 1), 1);
+    return { minX: cx - r, minY: cy - r, maxX: cx + r, maxY: cy + r };
+  }
+  if (local === "ellipse") {
+    const cx = num(el.getAttribute("cx"));
+    const cy = num(el.getAttribute("cy"));
+    const rx = Math.max(num(el.getAttribute("rx"), 1), 1);
+    const ry = Math.max(num(el.getAttribute("ry"), rx), 1);
+    return { minX: cx - rx, minY: cy - ry, maxX: cx + rx, maxY: cy + ry };
+  }
+  if (local === "rect") {
+    const x = num(el.getAttribute("x"));
+    const y = num(el.getAttribute("y"));
+    const w = Math.max(num(el.getAttribute("width"), 1), 1);
+    const h = Math.max(num(el.getAttribute("height"), 1), 1);
+    return { minX: x, minY: y, maxX: x + w, maxY: y + h };
+  }
+  if (local === "polygon" || local === "polyline") {
+    return boundsFromPoints(el.getAttribute("points") ?? "");
+  }
+  return null;
+}
+
+function unionBounds(boxes: Bounds2D[]): Bounds2D | null {
+  if (!boxes.length) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const b of boxes) {
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { minX, minY, maxX, maxY };
+}
+
+/** Content-fitted viewBox; numbers stay SVG user space (no Y flip). */
 function estimateViewBox(elementXml: string): string {
   const doc = new DOMParser().parseFromString(
     `<svg xmlns="http://www.w3.org/2000/svg">${elementXml}</svg>`,
     "image/svg+xml"
   );
-  const el = doc.documentElement?.firstElementChild;
-  if (!el) return `0 0 ${CANVAS_W} ${CANVAS_H}`;
+  const root = doc.documentElement;
+  if (!root) return `0 0 ${CANVAS_W} ${CANVAS_H}`;
 
-  const local = localTagName(el.tagName);
-  let minX = 0;
-  let minY = 0;
-  let maxX = 100;
-  let maxY = 100;
-
-  if (local === "path") {
-    const box = boundsFromPathD(el.getAttribute("d") ?? "");
-    if (box) ({ minX, minY, maxX, maxY } = box);
-  } else if (local === "circle") {
-    const cx = num(el.getAttribute("cx"));
-    const cy = num(el.getAttribute("cy"));
-    const r = Math.max(num(el.getAttribute("r"), 1), 1);
-    minX = cx - r;
-    minY = cy - r;
-    maxX = cx + r;
-    maxY = cy + r;
-  } else if (local === "ellipse") {
-    const cx = num(el.getAttribute("cx"));
-    const cy = num(el.getAttribute("cy"));
-    const rx = Math.max(num(el.getAttribute("rx"), 1), 1);
-    const ry = Math.max(num(el.getAttribute("ry"), rx), 1);
-    minX = cx - rx;
-    minY = cy - ry;
-    maxX = cx + rx;
-    maxY = cy + ry;
-  } else if (local === "rect") {
-    const x = num(el.getAttribute("x"));
-    const y = num(el.getAttribute("y"));
-    const w = Math.max(num(el.getAttribute("width"), 1), 1);
-    const h = Math.max(num(el.getAttribute("height"), 1), 1);
-    minX = x;
-    minY = y;
-    maxX = x + w;
-    maxY = y + h;
-  } else if (local === "polygon" || local === "polyline") {
-    const box = boundsFromPoints(el.getAttribute("points") ?? "");
-    if (box) ({ minX, minY, maxX, maxY } = box);
+  const boxes: Bounds2D[] = [];
+  for (const child of Array.from(root.children)) {
+    if (!SECTION_SHAPE_EDIT_TAGS.has(localTagName(child.tagName))) continue;
+    const box = boundsFromShapeEl(child);
+    if (box) boxes.push(box);
   }
+  const united =
+    unionBounds(boxes) ??
+    (root.firstElementChild
+      ? boundsFromShapeEl(root.firstElementChild)
+      : null) ?? {
+      minX: 0,
+      minY: 0,
+      maxX: 100,
+      maxY: 100,
+    };
 
   const pad = VIEW_PAD;
-  const w = Math.max(maxX - minX, 1) + pad * 2;
-  const h = Math.max(maxY - minY, 1) + pad * 2;
-  return `${minX - pad} ${minY - pad} ${w} ${h}`;
+  const w = Math.max(united.maxX - united.minX, 1) + pad * 2;
+  const h = Math.max(united.maxY - united.minY, 1) + pad * 2;
+  return `${united.minX - pad} ${united.minY - pad} ${w} ${h}`;
 }
 
 function num(raw: string | null, fallback = 0): number {
