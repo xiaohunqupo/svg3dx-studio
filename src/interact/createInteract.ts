@@ -294,40 +294,6 @@ function isPointBillboard(obj: THREE.Object3D): boolean {
   return Boolean(obj.userData?.pointBillboard);
 }
 
-/**
- * Local-space visual center of a drawable whose geometry was baked away from
- * the Object3D origin (e.g. `line`/`arc` ends form with absolute points).
- * Groups / empties keep the gizmo on the node origin so container transforms
- * stay editable.
- *
- * Frame-first curves (`line` form=length, `arc` form=angles) start at the
- * local origin — bbox center would put the gizmo mid-segment and make a
- * 0→length stick look like ±half about the handle. Skip the pivot then.
- */
-function visualLocalCenter(obj: THREE.Object3D): THREE.Vector3 | null {
-  const mesh = obj as THREE.Mesh;
-  if (mesh.isMesh && mesh.geometry) {
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    const bb = mesh.geometry.boundingBox;
-    if (!bb || bb.isEmpty()) return null;
-    const c = new THREE.Vector3();
-    bb.getCenter(c);
-    return c.lengthSq() > 1e-8 ? c : null;
-  }
-  const line = obj as THREE.Line;
-  if (line.isLine && line.geometry) {
-    if (!line.geometry.boundingBox) line.geometry.computeBoundingBox();
-    const bb = line.geometry.boundingBox;
-    if (!bb || bb.isEmpty()) return null;
-    // Geometry anchored at local origin (0 → +X length, angles-arc, …).
-    if (bb.min.lengthSq() < 1e-12) return null;
-    const c = new THREE.Vector3();
-    bb.getCenter(c);
-    return c.lengthSq() > 1e-8 ? c : null;
-  }
-  return null;
-}
-
 /** Loop copies drawn faded are marked so picks pass through them. */
 function isGhost(obj: THREE.Object3D): boolean {
   // Profile wires stay pickable even when the parent solid is ghosted.
@@ -446,13 +412,6 @@ export class InteractViewport {
   /** True while TransformControls owns the current left-button gesture. */
   private gizmoGesture = false;
   private transformMode: TransformMode = "translate";
-  /**
-   * When geometry is baked off-origin (ref-based cylinder/line/…), TransformControls
-   * attaches to this pivot at the visual center; the real node is reparented under it.
-   */
-  private gizmoPivot: THREE.Object3D | null = null;
-  private gizmoPivotHost: THREE.Object3D | null = null;
-  private gizmoPivotParent: THREE.Object3D | null = null;
   /** Light-green XOY plane proxies for visible `<s3dx:section>` nodes. */
   private sectionProxies = new Map<string, SectionProxy>();
 
@@ -681,7 +640,6 @@ export class InteractViewport {
       resetExtraDefs?: boolean;
     } = {}
   ): Promise<EvaluationResult> {
-    this.releaseGizmoPivot();
     this.transform.detach();
     this.clearSectionProxies();
     this.restoreGhosts();
@@ -709,7 +667,6 @@ export class InteractViewport {
       documentAssetUrls?: Record<string, string>;
     } = {}
   ): Promise<EvaluationResult> {
-    this.releaseGizmoPivot();
     this.transform.detach();
     this.clearSectionProxies();
     this.restoreGhosts();
@@ -724,7 +681,6 @@ export class InteractViewport {
   }
 
   async setParams(params: ParamMap): Promise<EvaluationResult | null> {
-    this.releaseGizmoPivot();
     this.transform.detach();
     this.clearSectionProxies();
     this.restoreGhosts();
@@ -1188,7 +1144,6 @@ export class InteractViewport {
     el.removeEventListener("contextmenu", this.onContextMenu);
     window.removeEventListener("keydown", this.onKeyDown);
     this.clearSectionProxies();
-    this.releaseGizmoPivot();
     this.transform.detach();
     this.transform.dispose();
     this.overlayScene.remove(this.transformHelper);
@@ -1299,74 +1254,16 @@ export class InteractViewport {
     for (const path of want) this.ensureSectionProxy(path, true);
   }
 
-  /** Drop a visual-center pivot and restore the host under its original parent. */
-  private releaseGizmoPivot(): void {
-    if (!this.gizmoPivot) return;
-    const host = this.gizmoPivotHost;
-    const parent = this.gizmoPivotParent;
-    const pivot = this.gizmoPivot;
-    if (this.transform.object === pivot) this.transform.detach();
-    if (host && parent) {
-      // Preserve world pose while collapsing the pivot out of the graph.
-      parent.attach(host);
-    }
-    pivot.removeFromParent();
-    this.gizmoPivot = null;
-    this.gizmoPivotHost = null;
-    this.gizmoPivotParent = null;
-  }
-
   /**
-   * Attach TransformControls to `target`, or to a pivot at the drawable's
-   * visual center when geometry is baked far from the local origin (ref pts).
+   * Attach TransformControls to the node's local-frame origin.
+   * Pose feedback must match `s3dx:transform`, not the mesh bbox center.
    */
   private attachTransformTarget(target: THREE.Object3D): void {
-    this.releaseGizmoPivot();
-    const center = visualLocalCenter(target);
-    const parent = target.parent;
-    if (!center || !parent) {
-      this.transform.attach(target);
-      return;
-    }
-    target.updateWorldMatrix(true, true);
-    const worldCenter = center.clone().applyMatrix4(target.matrixWorld);
-    parent.updateWorldMatrix(true, false);
-    const localCenter = worldCenter.clone();
-    localCenter.applyMatrix4(parent.matrixWorld.clone().invert());
-
-    const pivot = new THREE.Object3D();
-    pivot.name = "studio-gizmo-pivot";
-    parent.add(pivot);
-    pivot.position.copy(localCenter);
-    pivot.quaternion.identity();
-    pivot.scale.set(1, 1, 1);
-    pivot.updateMatrixWorld(true);
-
-    this.gizmoPivot = pivot;
-    this.gizmoPivotHost = target;
-    this.gizmoPivotParent = parent;
-    // Keep the host's world pose; gizmo now rotates/translates about the visual center.
-    pivot.attach(target);
-    this.transform.attach(pivot);
+    this.transform.attach(target);
   }
 
-  /**
-   * Local matrix of the edited node under its document parent — even when the
-   * gizmo is attached to a visual-center pivot.
-   */
+  /** Local matrix of the edited node under its document parent. */
   private matrixForTransformCommit(obj: THREE.Object3D): THREE.Matrix4 {
-    if (
-      this.gizmoPivot &&
-      obj === this.gizmoPivot &&
-      this.gizmoPivotHost &&
-      this.gizmoPivotParent
-    ) {
-      const host = this.gizmoPivotHost;
-      const parent = this.gizmoPivotParent;
-      host.updateWorldMatrix(true, false);
-      parent.updateWorldMatrix(true, false);
-      return parent.matrixWorld.clone().invert().multiply(host.matrixWorld);
-    }
     obj.updateMatrix();
     return obj.matrix.clone();
   }
@@ -1381,7 +1278,6 @@ export class InteractViewport {
       this.viewer.invalidate();
     };
     if (!isTransformablePath(path)) {
-      this.releaseGizmoPivot();
       this.transform.detach();
       this.transform.enabled = false;
       finish();
@@ -1390,7 +1286,6 @@ export class InteractViewport {
 
     // Section has no evaluated mesh — attach gizmo to its XOY plane proxy.
     if (isSectionPath(this.document, path)) {
-      this.releaseGizmoPivot();
       const proxy =
         this.sectionProxies.get(path!)?.root ??
         this.ensureSectionProxy(path!, false);
@@ -1410,7 +1305,6 @@ export class InteractViewport {
 
     // Section 2D children are attr-driven overlays — no Object3D transform gizmo.
     if (sectionAncestorPath(this.document, path)) {
-      this.releaseGizmoPivot();
       this.transform.detach();
       this.transform.enabled = false;
       finish();
@@ -1444,7 +1338,6 @@ export class InteractViewport {
       if (target && !isShown(target)) target = null;
     }
     if (!target) {
-      this.releaseGizmoPivot();
       this.transform.detach();
       this.transform.enabled = false;
       finish();
@@ -1479,8 +1372,7 @@ export class InteractViewport {
     // the gizmo to the use clone (`matrix ≈ use × group`). Strip the use
     // placement before writing the named group's `s3dx:transform`, or the
     // next bind applies use again and the solid flies away / vanishes.
-    const host = this.gizmoPivotHost ?? obj;
-    const pick = getPickData(host);
+    const pick = getPickData(obj);
     if (
       isBareDefsGroupPath(path) &&
       pick?.treePath?.startsWith("model:") &&
@@ -2045,14 +1937,9 @@ export class InteractViewport {
       }
 
       // Prefer the live scene-graph parent of the gizmo target.
-      // When a visual-center pivot is active, skip it — helpers follow the
-      // document parent, not the temporary pivot.
       const target =
         this.objectFor(sel) ?? findTransformTarget(root, sel);
-      let frameParent = target?.parent ?? null;
-      if (frameParent && this.gizmoPivot && frameParent === this.gizmoPivot) {
-        frameParent = this.gizmoPivotParent;
-      }
+      const frameParent = target?.parent ?? null;
       if (frameParent && frameParent !== root) {
         return frameParent;
       }
