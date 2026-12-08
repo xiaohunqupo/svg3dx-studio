@@ -445,7 +445,8 @@ export class InteractViewport {
       this.viewer.renderer.domElement
     );
     this.transform.setMode(this.transformMode);
-    this.transform.setSpace("world");
+    // Local axes so the gizmo matches the entity pose (s3dx:transform).
+    this.transform.setSpace("local");
     // Default size 1 reads large in CAD views; keep handles usable but less dominant.
     this.transform.setSize(0.65);
     this.transform.enabled = false;
@@ -1343,7 +1344,8 @@ export class InteractViewport {
       finish();
       return;
     }
-    this.transform.setSpace("world");
+    // Local space: RGB handles follow the node's own axes after rotate/scale.
+    this.transform.setSpace("local");
     this.transform.enabled = true;
     // Points: translate only — scale would compound with the billboard size.
     if (path && nodeKindAtPath(this.document, path)?.kind === "point") {

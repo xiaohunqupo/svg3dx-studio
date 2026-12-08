@@ -19,15 +19,22 @@ import {
   type PathInsertMenuItem,
 } from "@/utils/svgEdit";
 import {
+  buildEditorFrame,
   buildShapeXml,
   extractShapesFromSvg,
   geomAttrsForTag,
   parseElementAttrs,
   parseSectionShapeDrafts,
+  SECTION_AXES_GROUP_ID,
+  SECTION_SHAPE_EDIT_TAGS,
+  sectionAxesMarkupForFrame,
   serializeSectionShapeDrafts,
+  type EditorFrame,
   type SectionShapeDraft,
   wrapShapesInSvg,
 } from "@/utils/shapeSvgEditor";
+
+const SHAPE_ID_ATTR = "data-svg3dx-shape-id";
 import {
   applyPathSegXyPairs,
   parsePathD,
@@ -64,15 +71,40 @@ let shapeSeq = 0;
 let resizeObs: ResizeObserver | null = null;
 /** True after t-dialog `@opened` — host exists under destroy-on-close. */
 const dialogOpened = ref(false);
+/**
+ * SvgCanvas-native camera: viewBox stays `0 0 contentW contentH` so grips
+ * (user×zoom) align. Zoom/pan adjust zoom level + content x/y offset.
+ */
+let editorFrame: EditorFrame | null = null;
+let navZoom = 1;
+let navPanX = 0;
+let navPanY = 0;
+let panActive = false;
+let panStartClient: { x: number; y: number } | null = null;
+let panStartPan: { x: number; y: number } | null = null;
+let navBoundHost: HTMLElement | null = null;
+
+const ZOOM_MIN = 0.05;
+const ZOOM_MAX = 64;
+/** Orbit-like wheel factor (~same feel as Three OrbitControls dolly). */
+const ZOOM_WHEEL_FACTOR = 1.08;
 
 type SvgCanvasHost = InstanceType<typeof SvgCanvas> & {
-  updateCanvas?: (cw: number, ch: number) => void;
+  updateCanvas?: (cw: number, ch: number) => {
+    x: number;
+    y: number;
+  } | void;
   setBackground?: (color: string, url?: string) => void;
-  setBBoxZoom?: (
-    type: string | { width: number; height: number; x?: number; y?: number },
-    editorW: number,
-    editorH: number
-  ) => unknown;
+  getZoom?: () => number;
+  setZoom?: (z: number) => void;
+  setCurrentZoom?: (z: number) => void;
+  getSelectedElements?: () => Array<Element | null>;
+  selectorManager?: {
+    requestSelector: (el: Element) => { resize: () => void } | null;
+    selectorParentGroup?: SVGGElement | null;
+  };
+  contentW?: number;
+  contentH?: number;
 };
 
 let canvas: SvgCanvasHost | null = null;
@@ -156,9 +188,20 @@ function nextShapeId(): string {
 }
 
 function destroyCanvas(): void {
+  unbindCanvasNavigation();
   canvas = null;
   ready.value = false;
-  if (hostRef.value) hostRef.value.innerHTML = "";
+  editorFrame = null;
+  navZoom = 1;
+  navPanX = 0;
+  navPanY = 0;
+  panActive = false;
+  panStartClient = null;
+  panStartPan = null;
+  if (hostRef.value) {
+    hostRef.value.classList.remove("is-panning");
+    hostRef.value.innerHTML = "";
+  }
 }
 
 function measureStage(): HTMLElement | null {
@@ -195,14 +238,219 @@ async function waitForHost(): Promise<HTMLElement | null> {
   return hostRef.value;
 }
 
-function frameCanvas(w: number, h: number): void {
-  if (!canvas) return;
-  // Do not call setResolution after setSvgString — it replaces the content
-  // viewBox with 0 0 w h and breaks fitted framing / hit-testing.
-  canvas.updateCanvas?.(w, h);
-  canvas.setBackground?.(themeCanvasBg());
-  canvas.setBBoxZoom?.("content", w, h);
-  canvas.updateCanvas?.(w, h);
+function ensureSectionAxes(root: Element, frame: EditorFrame): void {
+  root.querySelector(`#${SECTION_AXES_GROUP_ID}`)?.remove();
+  const doc = root.ownerDocument;
+  if (!doc) return;
+  const tmp = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+  tmp.innerHTML = sectionAxesMarkupForFrame(frame);
+  const axes = tmp.firstElementChild;
+  if (!axes) return;
+  root.insertBefore(axes, root.firstChild);
+}
+
+function resizeSelectors(): void {
+  if (!canvas?.selectorManager) return;
+  for (const el of canvas.getSelectedElements?.() ?? []) {
+    if (!el) continue;
+    try {
+      canvas.selectorManager.requestSelector(el)?.resize();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
+ * Apply zoom + pan with SvgCanvas-native viewBox `0 0 contentW contentH`.
+ * Grips use user×zoom in the same space — stay glued to geometry.
+ */
+function applyCamera(hostW: number, hostH: number): void {
+  if (!canvas || !editorFrame) return;
+  const root = canvas.getSvgContent?.() as SVGSVGElement | null;
+  if (!root) return;
+
+  const { contentW, contentH } = editorFrame;
+  canvas.contentW = contentW;
+  canvas.contentH = contentH;
+  root.setAttribute("width", String(contentW));
+  root.setAttribute("height", String(contentH));
+  root.setAttribute("viewBox", `0 0 ${contentW} ${contentH}`);
+
+  ensureSectionAxes(root, editorFrame);
+
+  const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, navZoom));
+  navZoom = z;
+  // setZoom only stores the factor (grips use user×zoom). Avoid setCurrentZoom —
+  // it rewrites viewBox to 0 0 W/z H/z and breaks alignment.
+  canvas.setZoom?.(z);
+
+  const laid = canvas.updateCanvas?.(hostW, hostH);
+  // updateCanvas centers content; add user pan in screen pixels.
+  const baseX =
+    typeof laid === "object" && laid
+      ? laid.x
+      : (hostW - contentW * z) / 2;
+  const baseY =
+    typeof laid === "object" && laid
+      ? laid.y
+      : (hostH - contentH * z) / 2;
+  const x = baseX + navPanX;
+  const y = baseY + navPanY;
+  const pw = contentW * z;
+  const ph = contentH * z;
+  root.setAttribute("width", String(pw));
+  root.setAttribute("height", String(ph));
+  root.setAttribute("viewBox", `0 0 ${contentW} ${contentH}`);
+  // Requirement: profile editor is CAD-like — X right, Y up.
+  // Apply the *same* parent-space transform to #svgcontent and
+  // #selectorParentGroup (do not mix svg x/y with a partial flip — that
+  // desyncs the selection box from the shape).
+  const placeAndYUp = `translate(${x} ${y}) translate(0 ${ph}) scale(1 -1)`;
+  root.setAttribute("x", "0");
+  root.setAttribute("y", "0");
+  root.setAttribute("transform", placeAndYUp);
+
+  const sel = canvas.selectorManager?.selectorParentGroup;
+  sel?.setAttribute("transform", placeAndYUp);
+
+  // Background stays upright under the flipped drawing.
+  const bg = root.ownerDocument?.getElementById("canvasBackground");
+  if (bg) {
+    bg.setAttribute("x", String(x));
+    bg.setAttribute("y", String(y));
+    bg.setAttribute("width", String(pw));
+    bg.setAttribute("height", String(ph));
+    bg.removeAttribute("transform");
+  }
+
+  resizeSelectors();
+}
+
+function resetCameraToFit(hostW: number, hostH: number): void {
+  if (!editorFrame) return;
+  const { contentW, contentH } = editorFrame;
+  // Fit content into host with a little margin (like setBBoxZoom 0.85).
+  const fit = Math.min(hostW / contentW, hostH / contentH) * 0.92;
+  navZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, fit));
+  navPanX = 0;
+  navPanY = 0;
+  applyCamera(hostW, hostH);
+}
+
+function onCanvasWheel(ev: WheelEvent): void {
+  if (!canvas || !ready.value || !editorFrame) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const goingIn = ev.deltaY < 0;
+  const factor = goingIn ? ZOOM_WHEEL_FACTOR : 1 / ZOOM_WHEEL_FACTOR;
+  const next = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, navZoom * factor));
+  if (next === navZoom) return;
+
+  // Zoom about cursor: keep the editor-user point under the pointer fixed.
+  const root = canvas.getSvgContent?.() as SVGSVGElement | null;
+  if (!root) {
+    navZoom = next;
+    applyCamera(canvasSize.value.w, canvasSize.value.h);
+    return;
+  }
+  const ctm = root.getScreenCTM();
+  if (!ctm) {
+    navZoom = next;
+    applyCamera(canvasSize.value.w, canvasSize.value.h);
+    return;
+  }
+  const pt = root.createSVGPoint();
+  pt.x = ev.clientX;
+  pt.y = ev.clientY;
+  const user = pt.matrixTransform(ctm.inverse());
+  const oldZ = navZoom;
+  navZoom = next;
+  // After zoom, content pixel size changes; adjust pan so `user` stays under cursor.
+  const ox = Number(root.getAttribute("x")) || 0;
+  const oy = Number(root.getAttribute("y")) || 0;
+  const newOx = ev.clientX - user.x * next;
+  const newOy = ev.clientY - user.y * next;
+  // convert absolute content x/y into pan offsets relative to centered layout
+  const { contentW, contentH } = editorFrame;
+  const { w: hostW, h: hostH } = canvasSize.value;
+  const baseX = (hostW - contentW * next) / 2;
+  const baseY = (hostH - contentH * next) / 2;
+  navPanX = newOx - baseX;
+  navPanY = newOy - baseY;
+  void oldZ;
+  void ox;
+  void oy;
+  applyCamera(hostW, hostH);
+}
+
+function onCanvasPointerDown(ev: PointerEvent): void {
+  if (!canvas || !ready.value) return;
+  if (ev.button !== 1) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  panActive = true;
+  panStartClient = { x: ev.clientX, y: ev.clientY };
+  panStartPan = { x: navPanX, y: navPanY };
+  hostRef.value?.classList.add("is-panning");
+  try {
+    (ev.currentTarget as HTMLElement).setPointerCapture(ev.pointerId);
+  } catch {
+    /* ignore */
+  }
+}
+
+function onCanvasPointerMove(ev: PointerEvent): void {
+  if (!panActive || !panStartClient || !panStartPan) return;
+  ev.preventDefault();
+  navPanX = panStartPan.x + (ev.clientX - panStartClient.x);
+  navPanY = panStartPan.y + (ev.clientY - panStartClient.y);
+  applyCamera(canvasSize.value.w, canvasSize.value.h);
+}
+
+function endCanvasPan(ev: PointerEvent): void {
+  if (!panActive) return;
+  if (ev.button !== 1 && ev.type !== "pointercancel") return;
+  panActive = false;
+  panStartClient = null;
+  panStartPan = null;
+  hostRef.value?.classList.remove("is-panning");
+  try {
+    (ev.currentTarget as HTMLElement).releasePointerCapture(ev.pointerId);
+  } catch {
+    /* ignore */
+  }
+}
+
+function onCanvasAuxClick(ev: MouseEvent): void {
+  // Block middle-click autoscroll / default.
+  if (ev.button === 1) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+}
+
+function bindCanvasNavigation(host: HTMLElement): void {
+  unbindCanvasNavigation();
+  navBoundHost = host;
+  host.addEventListener("wheel", onCanvasWheel, { passive: false });
+  host.addEventListener("pointerdown", onCanvasPointerDown);
+  host.addEventListener("pointermove", onCanvasPointerMove);
+  host.addEventListener("pointerup", endCanvasPan);
+  host.addEventListener("pointercancel", endCanvasPan);
+  host.addEventListener("auxclick", onCanvasAuxClick);
+}
+
+function unbindCanvasNavigation(): void {
+  const host = navBoundHost;
+  if (!host) return;
+  host.removeEventListener("wheel", onCanvasWheel);
+  host.removeEventListener("pointerdown", onCanvasPointerDown);
+  host.removeEventListener("pointermove", onCanvasPointerMove);
+  host.removeEventListener("pointerup", endCanvasPan);
+  host.removeEventListener("pointercancel", endCanvasPan);
+  host.removeEventListener("auxclick", onCanvasAuxClick);
+  navBoundHost = null;
 }
 
 async function mountCanvas(): Promise<void> {
@@ -231,9 +479,14 @@ async function mountCanvas(): Promise<void> {
     if (textRef.value) {
       canvas.textActions?.setInputElem?.(textRef.value);
     }
+    const joined =
+      drafts.value.map((d) => d.xml).join("\n") ||
+      '<rect x="0" y="0" width="100" height="100"/>';
+    editorFrame = buildEditorFrame(joined, w / Math.max(h, 1));
     const svg = wrapShapesInSvg(
       drafts.value.map((d) => d.xml),
-      [w, h]
+      [w, h],
+      { frame: editorFrame }
     );
     const ok = canvas.setSvgString(svg, true);
     if (!ok) {
@@ -241,11 +494,13 @@ async function mountCanvas(): Promise<void> {
       destroyCanvas();
       return;
     }
-    frameCanvas(w, h);
+    canvas.setBackground?.(themeCanvasBg());
+    resetCameraToFit(w, h);
     applyProfilePresentation();
     canvas.setMode(mode.value || "select");
     canvas.bind("changed", onCanvasChanged);
     canvas.bind("selected", onCanvasSelected);
+    bindCanvasNavigation(host);
     ready.value = true;
   } catch (e) {
     console.error(e);
@@ -254,20 +509,84 @@ async function mountCanvas(): Promise<void> {
   }
 }
 
+/** Live content shapes in document order (excludes axes chrome). */
+function listContentShapes(root: Element): Element[] {
+  return Array.from(
+    root.querySelectorAll("path,circle,ellipse,rect,polygon,polyline")
+  ).filter((n) => {
+    const node = n as Element;
+    return (
+      node.parentElement?.localName !== "defs" &&
+      !node.closest(`#${SECTION_AXES_GROUP_ID}`)
+    );
+  }) as Element[];
+}
+
+/** Stamp draft ids onto live DOM so selection survives pathedit / grips. */
+function stampShapeIds(): void {
+  const root = canvas?.getSvgContent?.() as Element | null;
+  if (!root) return;
+  const shapes = listContentShapes(root);
+  for (let i = 0; i < shapes.length; i++) {
+    const draft = drafts.value[i];
+    const el = shapes[i]!;
+    if (draft) el.setAttribute(SHAPE_ID_ATTR, draft.id);
+    else el.removeAttribute(SHAPE_ID_ATTR);
+  }
+}
+
+function activateDraft(id: string): void {
+  selectedId.value = id;
+  actived.value = [id];
+}
+
 /** Match Studio / viewer default solid color; no fill (contour only). */
 function applyProfilePresentation(): void {
   const root = canvas?.getSvgContent?.();
   if (!root) return;
-  const shapes = root.querySelectorAll(
-    "path,circle,ellipse,rect,polygon,polyline"
-  );
-  for (const el of Array.from(shapes)) {
+  for (const el of listContentShapes(root)) {
     el.setAttribute("fill", "none");
     el.setAttribute("fill-opacity", "0");
     el.setAttribute("stroke", DEFAULT_FILL_HEX);
     el.setAttribute("stroke-width", "2");
     el.setAttribute("stroke-opacity", "1");
   }
+  stampShapeIds();
+}
+
+function canvasMode(): string {
+  const c = canvas as SvgCanvasHost & {
+    getMode?: () => string;
+    getCurrentMode?: () => string;
+  };
+  return c?.getMode?.() ?? c?.getCurrentMode?.() ?? "";
+}
+
+/** Walk up (or map grips) to a stamped section shape element. */
+function resolveShapeElement(el: Element | null | undefined): Element | null {
+  if (!el) return null;
+  if (el.closest?.(`#${SECTION_AXES_GROUP_ID}`)) return null;
+  let cur: Element | null = el;
+  while (cur) {
+    const tag = (cur.localName || "").toLowerCase();
+    if (SECTION_SHAPE_EDIT_TAGS.has(tag) && !cur.closest(`#${SECTION_AXES_GROUP_ID}`)) {
+      return cur;
+    }
+    const stamped = cur.getAttribute?.(SHAPE_ID_ATTR);
+    if (stamped) return cur;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function draftIdFromShape(el: Element | null): string | null {
+  if (!el) return null;
+  const stamped = el.getAttribute(SHAPE_ID_ATTR);
+  if (stamped && drafts.value.some((d) => d.id === stamped)) return stamped;
+  const root = canvas?.getSvgContent?.() as Element | null;
+  if (!root) return null;
+  const idx = listContentShapes(root).indexOf(el);
+  return idx >= 0 ? drafts.value[idx]?.id ?? null : null;
 }
 
 function themeCanvasBg(): string {
@@ -281,46 +600,68 @@ function onCanvasChanged(): void {
   if (suppressCanvasSync) return;
   applyProfilePresentation();
   syncDraftsFromCanvas();
+  if (editorFrame) {
+    const root = canvas?.getSvgContent?.() as Element | null;
+    if (root) ensureSectionAxes(root, editorFrame);
+  }
+  resizeSelectors();
 }
 
-function onCanvasSelected(elems: Element[]): void {
+function onCanvasSelected(elems: Element[] | Element | null | undefined): void {
   if (suppressCanvasSync) return;
-  const el = elems?.[0] as SVGElement | undefined;
-  if (!el) {
-    selectedId.value = "__section__";
-    actived.value = ["__section__"];
-    return;
+  // SvgCanvas may pass a sparse array; pathedit often passes path grips instead
+  // of the path, and clearSelection passes [] when entering pathedit.
+  const list = Array.isArray(elems)
+    ? elems.filter((e): e is Element => !!e && e.nodeType === 1)
+    : elems && (elems as Element).nodeType === 1
+      ? [elems as Element]
+      : [];
+
+  for (const raw of list) {
+    const shape = resolveShapeElement(raw);
+    const id = draftIdFromShape(shape);
+    if (id) {
+      activateDraft(id);
+      return;
+    }
   }
-  const root: Element | null =
-    canvas?.getSvgContent?.() ?? el.ownerSVGElement ?? null;
-  if (!root) return;
-  const all = Array.from(
-    root.querySelectorAll("path,circle,ellipse,rect,polygon,polyline")
-  ).filter(
-    (n) => (n as Element).parentElement?.localName !== "defs"
-  ) as Element[];
-  const idx = all.indexOf(el);
-  const hit = idx >= 0 ? drafts.value[idx] : null;
-  if (hit) {
-    selectedId.value = hit.id;
-    actived.value = [hit.id];
+
+  const mode = canvasMode();
+  if (mode === "pathedit") {
+    // Keep the last path draft highlighted while node grips are active.
+    if (
+      selectedId.value !== "__section__" &&
+      drafts.value.some((d) => d.id === selectedId.value)
+    ) {
+      actived.value = [selectedId.value];
+      return;
+    }
+    const pathDraft = drafts.value.find((d) => d.tag === "path");
+    if (pathDraft) {
+      activateDraft(pathDraft.id);
+      return;
+    }
   }
+
+  activateDraft("__section__");
 }
 
 function syncDraftsFromCanvas(): void {
   if (!canvas) return;
-  const next = extractShapesFromSvg(canvas.getSvgString());
+  const next = extractShapesFromSvg(canvas.getSvgString(), editorFrame);
   const prev = drafts.value;
   drafts.value = next.map((s, i) => ({
     ...s,
     id: prev[i]?.id ?? nextShapeId(),
   }));
+  stampShapeIds();
   if (
     selectedId.value !== "__section__" &&
     !drafts.value.some((d) => d.id === selectedId.value)
   ) {
-    selectedId.value = "__section__";
-    actived.value = ["__section__"];
+    activateDraft("__section__");
+  } else if (selectedId.value !== "__section__") {
+    actived.value = [selectedId.value];
   }
 }
 
@@ -332,8 +673,29 @@ async function remountFromDrafts(): Promise<void> {
 
 function onTreeActive(vals: Array<string | number | bigint>): void {
   const id = String(vals[0] ?? "__section__");
-  selectedId.value = id;
-  actived.value = [id];
+  activateDraft(id);
+  // Mirror tree → canvas selection when possible.
+  if (!canvas || id === "__section__") return;
+  const root = canvas.getSvgContent?.() as Element | null;
+  if (!root) return;
+  const el = listContentShapes(root).find(
+    (n) => n.getAttribute(SHAPE_ID_ATTR) === id
+  );
+  if (!el) return;
+  try {
+    const c = canvas as SvgCanvasHost & {
+      clearSelection?: () => void;
+      addToSelection?: (els: Element[], showGrips?: boolean) => void;
+      selectOnly?: (els: Element[], showGrips?: boolean) => void;
+    };
+    if (c.selectOnly) c.selectOnly([el], true);
+    else {
+      c.clearSelection?.();
+      c.addToSelection?.([el], true);
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 function addShape(kind: string): void {
@@ -551,7 +913,7 @@ function bindResizeObserver(): void {
       canvasSize.value = { w, h };
       hostRef.value.style.width = `${w}px`;
       hostRef.value.style.height = `${h}px`;
-      frameCanvas(w, h);
+      applyCamera(w, h);
     }, 80);
   });
   resizeObs.observe(target);
@@ -679,15 +1041,8 @@ onBeforeUnmount(() => {
 
       <section class="panel panel--canvas">
         <p v-if="error" class="error">{{ error }}</p>
-        <!--
-          Y-up is display-only (CSS scaleY on #svgroot). Path numbers stay SVG
-          user space and match section (u,v) → +X/+Y with no flip on eval.
-        -->
         <div class="canvas-stage">
-          <div ref="hostRef" class="canvas-host canvas-host--y-up" />
-          <div class="axis-hint" aria-hidden="true">
-            {{ t("app.sectionProfileAxisHint") }}
-          </div>
+          <div ref="hostRef" class="canvas-host" />
         </div>
         <input ref="textRef" class="hidden-text" aria-hidden="true" />
       </section>
@@ -905,15 +1260,15 @@ onBeforeUnmount(() => {
   background: var(--td-bg-color-container);
   overflow: hidden;
   /* Pixel size set in mountCanvas — do not stretch inner SVGs with %. */
+  touch-action: none;
+  cursor: default;
+}
+.canvas-host.is-panning {
+  cursor: grabbing;
 }
 .canvas-host :deep(#svgroot) {
   display: block;
   overflow: hidden;
-}
-/* Display-only CAD frame: x right, y up. Does not rewrite path numbers. */
-.canvas-host--y-up :deep(#svgroot) {
-  transform: scaleY(-1);
-  transform-origin: center center;
 }
 /* SvgCanvas paints a white #canvasBackground rect — keep it on theme. */
 .canvas-host :deep(#canvasBackground > rect) {
@@ -922,19 +1277,17 @@ onBeforeUnmount(() => {
 .canvas-host :deep(#canvasBackground) {
   fill: var(--td-bg-color-container);
 }
-.axis-hint {
-  position: absolute;
-  left: 10px;
-  bottom: 8px;
-  z-index: 2;
+.canvas-host :deep(#svg3dx-section-axes) {
   pointer-events: none;
-  font-size: 11px;
-  letter-spacing: 0.02em;
-  color: var(--td-text-color-placeholder);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  background: color-mix(in srgb, var(--td-bg-color-container) 88%, transparent);
-  padding: 2px 6px;
-  border-radius: var(--td-radius-small);
+}
+.canvas-host :deep(#svg3dx-section-axes .axis-x) {
+  stroke: #ff0000;
+}
+.canvas-host :deep(#svg3dx-section-axes .axis-y) {
+  stroke: #00aa00;
+}
+.canvas-host :deep(#svg3dx-section-axes .axis-origin) {
+  fill: #888888;
 }
 .hidden-text {
   position: absolute;
