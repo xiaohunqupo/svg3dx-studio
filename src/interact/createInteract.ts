@@ -2497,12 +2497,18 @@ export class InteractViewport {
     const objects: THREE.Object3D[] = [];
     this.viewer.viewer.root.traverse((obj) => {
       if (obj.userData?.sectionProxy) return;
+      // Faded drill copies (other loop iterations) must not outline.
+      if (isGhost(obj)) return;
       const chain = this.chainFor(obj);
       const pick = getPickData(obj);
-      const byChain = !!chain.length && this.includeInHighlight(chain, path);
-      // Remapped model uses keep defsPath — catch curves if chain mapping misses.
-      const byPick = !!pick && matchesHighlight(pick, path);
-      if (!byChain && !byPick) return;
+      // A resolved document chain is authoritative. defsPath prefix matching
+      // collides when flattened siblings share a node id, so byPick is only
+      // the fallback for remapped / missing node ids (empty chain).
+      if (chain.length) {
+        if (!this.includeInHighlight(chain, path)) return;
+      } else if (!pick || !matchesHighlight(pick, path)) {
+        return;
+      }
       // Inactive if branch: outline only while revealed (selected ghost).
       if (
         isConditionInactive(obj) &&

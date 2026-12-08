@@ -165,8 +165,9 @@ export function ancestorChain(path: string): DocStep[] {
 /**
  * Document steps from a model use, or from a defs group shown in world space,
  * down to the node `nodeId` names.
- * Uses the same id shape the evaluator writes (`group/loop-points:0/use:0/group/box:1`),
- * so a flattened loop or inlined use still walks one XML element at a time.
+ * Uses the same id shape the evaluator writes
+ * (`group/loop-range:0/loop-range:2/g:0/box:0` — sibling slot, then iteration).
+ * A flattened iteration or inlined use still walks one XML element at a time.
  */
 export function documentChain(
   content: string,
@@ -200,11 +201,16 @@ function matchChildren(content: string, parentPath: string, segs: string[]): Doc
     const childPath = `${parentPath}.${i}`;
     const local = child.local;
     if (local === "loop-points" || local === "loop-range") {
-      const m = new RegExp(`^${local}:(\\d+)$`).exec(segs[0] ?? "");
-      if (!m) continue;
+      // Sibling slot first (`loop-range:0`), then optional iteration
+      // (`loop-range:ITER`). The first matching loop must not swallow later siblings.
+      const n = counters.get(local) ?? 0;
+      counters.set(local, n + 1);
+      if (segs[0] !== `${local}:${n}`) continue;
+      const iter = new RegExp(`^${local}:(\\d+)$`).exec(segs[1] ?? "");
+      if (!iter) return [{ path: childPath }];
       return [
-        { path: childPath, loopIndex: Number(m[1]) },
-        ...matchChildren(content, childPath, segs.slice(1)),
+        { path: childPath, loopIndex: Number(iter[1]) },
+        ...matchChildren(content, childPath, segs.slice(2)),
       ];
     }
     if (local === "use") {
