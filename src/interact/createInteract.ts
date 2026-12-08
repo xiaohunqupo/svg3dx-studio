@@ -2178,10 +2178,18 @@ export class InteractViewport {
     target.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(target);
     if (box.isEmpty()) return;
-    // Already framed enough after a small gizmo nudge — leave the view alone.
-    if (!force && this.objectCenterInView(target)) return;
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
+    // Bad mesh verts must not poison the orbit camera (NaN is sticky).
+    if (
+      ![center.x, center.y, center.z, size.x, size.y, size.z].every(
+        Number.isFinite
+      )
+    ) {
+      return;
+    }
+    // Already framed enough after a small gizmo nudge — leave the view alone.
+    if (!force && this.objectCenterInView(target)) return;
     const radius = Math.max(size.length() * 0.5, 1e-3);
     this.panOrbitTo(center, true, radius);
   }
@@ -2195,20 +2203,36 @@ export class InteractViewport {
     adjustDistance: boolean,
     radius = 0
   ): void {
+    if (![center.x, center.y, center.z].every(Number.isFinite)) return;
     const camera = this.viewer.camera;
     const controls = this.viewer.controls;
+    // Recover from a previously poisoned camera before applying the pan.
+    if (
+      ![camera.position.x, camera.position.y, camera.position.z].every(
+        Number.isFinite
+      ) ||
+      ![controls.target.x, controls.target.y, controls.target.z].every(
+        Number.isFinite
+      )
+    ) {
+      this.viewer.viewer.fitCamera(camera, controls, {
+        object: this.viewer.viewer.root,
+      });
+    }
     const delta = center.clone().sub(controls.target);
+    if (![delta.x, delta.y, delta.z].every(Number.isFinite)) return;
     controls.target.copy(center);
     camera.position.add(delta);
-    if (adjustDistance && radius > 0) {
+    if (adjustDistance && radius > 0 && Number.isFinite(radius)) {
       const offset = camera.position.clone().sub(controls.target);
       const dist = offset.length();
-      if (dist > 1e-6) {
+      if (dist > 1e-6 && Number.isFinite(dist)) {
         const fov = THREE.MathUtils.degToRad(camera.fov);
         const aspect = Math.max(camera.aspect || 1, 1e-4);
         const fitH = radius / Math.tan(fov / 2);
         const fitW = radius / (Math.tan(fov / 2) * aspect);
         const need = Math.max(fitH, fitW) * 1.35;
+        if (!Number.isFinite(need)) return;
         offset.multiplyScalar(need / dist);
         camera.position.copy(controls.target).add(offset);
         camera.near = Math.max(0.1, need / 100);
