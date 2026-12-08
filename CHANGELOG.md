@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-08
+
+Requires `svg3dx-viewer@^0.2.10` and `svg3dx-ffi-wasm@^0.2.7`.
+
+### Changed
+
+- Depends on `svg3dx-viewer@^0.2.10` (revolve/loft normal and soft-edge densify fixes)
+
 ## [0.2.9] - 2026-12-07
 
 Requires `svg3dx-viewer@^0.2.9` and `svg3dx-ffi-wasm@^0.2.7`.
