@@ -359,12 +359,13 @@ export function removeOrphanStandardNodes(content: string): {
   removed: number;
 } {
   const declared = new Set(
-    listRootNamespaceBindings(content).map((b) => b.prefix)
+    listRootNamespaceBindings(content).map((b) => b.prefix.toLowerCase())
   );
   let out = content;
   let removed = 0;
   for (const prefix of collectUsedXmlPrefixes(out)) {
-    if (isReservedXmlPrefix(prefix) || declared.has(prefix)) continue;
+    if (isReservedXmlPrefix(prefix) || declared.has(prefix.toLowerCase()))
+      continue;
     const before = countVendorPrefixedNodes(out, prefix);
     if (before === 0) continue;
     out = stripVendorPrefixedMarkup(out, prefix);

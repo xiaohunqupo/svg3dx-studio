@@ -11,6 +11,10 @@ import {
 } from "@/chat/documentQuery";
 import { t } from "@/i18n";
 import { messages, type MessageTree } from "@/i18n/messages";
+import {
+  isCoreNamespaceBinding,
+  listRootNamespaceBindings,
+} from "@/utils/documentStandards";
 import { findRangeForTreePath } from "@/utils/nodeXmlEdit";
 
 /** Max errors shown / mapped for a single source line. */
@@ -352,6 +356,44 @@ function localOfRawName(rawName: string): string {
   return (i >= 0 ? rawName.slice(i + 1) : rawName).toLowerCase();
 }
 
+function prefixOfRawName(rawName: string): string | null {
+  const i = rawName.indexOf(":");
+  if (i <= 0) return null;
+  return rawName.slice(0, i);
+}
+
+/**
+ * Root `xmlns:prefix` → namespace URI (prefix key lowercased).
+ * Vendor metadata tags are recognized by declaration, not by core KIND_ATTRS.
+ */
+function declaredNamespaceByPrefix(
+  content: string
+): Map<string, { prefix: string; namespace: string }> {
+  const map = new Map<string, { prefix: string; namespace: string }>();
+  for (const binding of listRootNamespaceBindings(content)) {
+    map.set(binding.prefix.toLowerCase(), binding);
+  }
+  return map;
+}
+
+/**
+ * Core SVG / s3dx locals, or foreign elements whose prefix is declared on
+ * `<svg>` and is not a core binding (vendor / OEM nsdef payloads).
+ */
+function isRecognizedOpenTag(
+  tag: OpenTagHit,
+  declared: Map<string, { prefix: string; namespace: string }>
+): boolean {
+  if (isKnownDocumentElement(tag.local)) return true;
+  const prefix = prefixOfRawName(tag.rawName);
+  if (!prefix) return false;
+  const binding = declared.get(prefix.toLowerCase());
+  if (!binding) return false;
+  // Unknown `s3dx:*` / `svg:*` locals must still flag.
+  if (isCoreNamespaceBinding(binding)) return false;
+  return true;
+}
+
 type OpenTagHit = {
   rawName: string;
   local: string;
@@ -456,6 +498,7 @@ function findMalformedAttributes(
 
 function collectBasicSyntaxIssues(content: string): SourceLineIssue[] {
   const issues: SourceLineIssue[] = [];
+  const declared = declaredNamespaceByPrefix(content);
 
   if (typeof DOMParser !== "undefined") {
     try {
@@ -500,7 +543,7 @@ function collectBasicSyntaxIssues(content: string): SourceLineIssue[] {
       });
     }
 
-    if (!isKnownDocumentElement(tag.local)) {
+    if (!isRecognizedOpenTag(tag, declared)) {
       const line = lineAtOffset(content, tag.start);
       issues.push({
         handle: "",

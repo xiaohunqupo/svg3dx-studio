@@ -69,6 +69,8 @@ const META_ATTRS = [
   "opacity",
   "s3dx:transform",
   "transform",
+  /** Pose socket marker on `<g>` (draft 0.2 `role="locator"`). */
+  "role",
 ];
 
 /** Geometry / container attrs the evaluator knows. Meta attrs are added on top. */

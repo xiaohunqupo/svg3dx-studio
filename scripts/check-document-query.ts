@@ -18,6 +18,8 @@ import {
   validateDocument,
 } from "../src/chat/documentQuery.ts";
 import { ensureSnippetId } from "../src/utils/svgEdit.ts";
+import { removeOrphanStandardNodes } from "../src/utils/documentStandards.ts";
+import { collectLineDiagnostics } from "../src/utils/sourceDiagnostics.ts";
 
 const DOC = `<?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
@@ -424,5 +426,67 @@ for (const name of [
 ]) {
   assert.equal(isKnownDocumentElement(name), true, `known element: ${name}`);
 }
+
+const LOCATOR_DOC = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
+  <defs>
+    <g id="pose" role="locator" s3dx:transform="translate(0 0 0)"/>
+  </defs>
+  <s3dx:model id="main" mode="solid" active="true"><s3dx:use href="#pose"/></s3dx:model>
+</svg>`;
+const locatorReport = validateDocument(LOCATOR_DOC);
+assert.equal(
+  locatorReport.issues.filter((i) => i.code === "attr.unknown").length,
+  0,
+  "role=locator must not be attr.unknown"
+);
+
+const OEM_DOC = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:s3dx="urn:s3dx:draft:0.2"
+     xmlns:acme="urn:acme:equipment:1.0">
+  <metadata>
+    <acme:profile version="1.0" spec="namespaces/acme/acme.equipment.1.0.xml"/>
+  </metadata>
+  <defs>
+    <g id="shell">
+      <metadata>
+        <acme:equipment tag="V-101"/>
+        <acme:nozzle tag="N1"/>
+        <acme:note>ok</acme:note>
+      </metadata>
+      <s3dx:cylinder diameter="100" height="200"/>
+    </g>
+  </defs>
+  <s3dx:model id="main" mode="solid" active="true"><s3dx:use href="#shell"/></s3dx:model>
+</svg>`;
+const oemLines = collectLineDiagnostics(OEM_DOC);
+assert.equal(
+  oemLines.flatMap((l) => l.issues).filter((i) => i.code === "xml.unknown-element")
+    .length,
+  0,
+  "declared vendor acme:* elements must not be xml.unknown-element"
+);
+
+const OEM_UNDECLARED = OEM_DOC.replace(
+  /\s*xmlns:acme="urn:acme:equipment:1.0"/,
+  ""
+);
+const undeclaredLines = collectLineDiagnostics(OEM_UNDECLARED);
+assert.ok(
+  undeclaredLines
+    .flatMap((l) => l.issues)
+    .some((i) => i.code === "xml.unknown-element" && /acme:/.test(String(i.params?.name ?? ""))),
+  "undeclared vendor prefixes must still flag unknown-element"
+);
+
+const mixedCase = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:Acme="urn:acme:equipment:1.0">
+  <metadata><acme:profile version="1.0" spec="x"/></metadata>
+</svg>`;
+assert.equal(
+  removeOrphanStandardNodes(mixedCase).removed,
+  0,
+  "xmlns prefix compare is case-insensitive"
+);
 
 console.log("document query checks passed");
