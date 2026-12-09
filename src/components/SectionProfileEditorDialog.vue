@@ -444,42 +444,69 @@ function onPathEditPointerDownArm(ev: PointerEvent): void {
   addNodeFromPatheditArmed = false;
 }
 
+/** Mirror canvas selection → left tree (select mode and after mouseUp). */
+function syncTreeFromCanvasSelection(): void {
+  if (suppressCanvasSync || !canvas) return;
+  if (canvasMode() === "pathedit" || pathEditActive.value) {
+    const el = editingPathElement();
+    const id = el ? draftIdFromShape(el) : null;
+    if (id) activateDraft(id);
+    return;
+  }
+  const live = (canvas.getSelectedElements?.() ?? []).filter(
+    (e): e is Element => !!e && e.nodeType === 1
+  );
+  const id = draftIdFromSelectedElements(live);
+  if (id) activateDraft(id);
+  else if (!live.length) activateDraft("__section__");
+}
+
 /**
  * SvgCanvas leaves pathedit on non-grip mouseUp. After that runs, restore
  * node-edit when the click was on the path / edge / grips; blank stays out.
+ * In select mode, keep the left tree in sync with the dashed selection.
  */
 function onPathEditMouseUpKeep(ev: MouseEvent): void {
   if (ev.button !== 0) return;
-  if (!pathEditActive.value && !pathEditSessionEl && !lastPathEditEl) return;
   lastPointerClient = { x: ev.clientX, y: ev.clientY };
   const { clientX, clientY } = ev;
   const eventTarget = ev.target as Element | null;
-  // After SvgCanvas pathActions.mouseUp → toSelectMode.
+  const hadEditSession =
+    pathEditActive.value || !!pathEditSessionEl || !!lastPathEditEl;
+  // After SvgCanvas mouseUp (select or pathedit).
   window.setTimeout(() => {
-    const hit =
-      document.elementFromPoint(clientX, clientY) || eventTarget;
-    if (isBlankCanvasTarget(hit)) return;
-    const onChrome =
-      isPathEditChrome(hit) || !!resolvePathElement(hit);
-    if (!onChrome) return;
-    const pathEl =
-      resolvePathElement(hit) ??
-      (canvas?.getPathObj?.()?.elem as Element | undefined) ??
-      lastPathEditEl;
-    if (!pathEl || !canvas?.pathActions?.toEditMode) return;
-    if (canvasMode() !== "pathedit") {
-      canvas.pathActions.toEditMode(pathEl);
+    if (hadEditSession) {
+      const hit =
+        document.elementFromPoint(clientX, clientY) || eventTarget;
+      if (!isBlankCanvasTarget(hit)) {
+        const onChrome =
+          isPathEditChrome(hit) || !!resolvePathElement(hit);
+        if (onChrome) {
+          const pathEl =
+            resolvePathElement(hit) ??
+            (canvas?.getPathObj?.()?.elem as Element | undefined) ??
+            lastPathEditEl;
+          if (pathEl && canvas?.pathActions?.toEditMode) {
+            if (canvasMode() !== "pathedit") {
+              canvas.pathActions.toEditMode(pathEl);
+            }
+            lastPathEditEl = pathEl;
+            pathEditSessionEl = pathEl;
+            pathEditActive.value = true;
+            const id = hit?.id || "";
+            if (
+              id.startsWith("segline_") ||
+              (hit?.localName || "").toLowerCase() === "path"
+            ) {
+              highlightEdgeNearPointer(pathEl, hit);
+            }
+            syncTreeFromCanvasSelection();
+            return;
+          }
+        }
+      }
     }
-    lastPathEditEl = pathEl;
-    pathEditSessionEl = pathEl;
-    pathEditActive.value = true;
-    const id = hit?.id || "";
-    if (
-      id.startsWith("segline_") ||
-      (hit?.localName || "").toLowerCase() === "path"
-    ) {
-      highlightEdgeNearPointer(pathEl, hit);
-    }
+    syncTreeFromCanvasSelection();
   }, 0);
 }
 
@@ -1002,30 +1029,52 @@ function canvasMode(): string {
   return c?.getMode?.() ?? c?.getCurrentMode?.() ?? "";
 }
 
-/** Walk up (or map grips) to a stamped section shape element. */
+/** Walk up / down (or map grips) to a stamped section shape element. */
 function resolveShapeElement(el: Element | null | undefined): Element | null {
   if (!el) return null;
   if (el.closest?.(`#${SECTION_AXES_GROUP_ID}`)) return null;
   let cur: Element | null = el;
   while (cur) {
     const tag = (cur.localName || "").toLowerCase();
-    if (SECTION_SHAPE_EDIT_TAGS.has(tag) && !cur.closest(`#${SECTION_AXES_GROUP_ID}`)) {
+    if (
+      SECTION_SHAPE_EDIT_TAGS.has(tag) &&
+      !cur.closest(`#${SECTION_AXES_GROUP_ID}`)
+    ) {
       return cur;
     }
     const stamped = cur.getAttribute?.(SHAPE_ID_ATTR);
     if (stamped) return cur;
     cur = cur.parentElement;
   }
+  // Selection may target a wrapper / content root — look for a child shape.
+  const stampedChild = el.querySelector?.(`[${SHAPE_ID_ATTR}]`);
+  if (stampedChild) return stampedChild;
+  for (const tag of SECTION_SHAPE_EDIT_TAGS) {
+    const found = el.querySelector?.(tag);
+    if (found && !found.closest(`#${SECTION_AXES_GROUP_ID}`)) return found;
+  }
   return null;
 }
 
 function draftIdFromShape(el: Element | null): string | null {
   if (!el) return null;
-  const stamped = el.getAttribute(SHAPE_ID_ATTR);
+  let stamped = el.getAttribute(SHAPE_ID_ATTR);
+  if (stamped && drafts.value.some((d) => d.id === stamped)) return stamped;
+  // Stamps can be missing after SvgCanvas rewrites nodes — refresh and retry.
+  stampShapeIds();
+  stamped = el.getAttribute(SHAPE_ID_ATTR);
   if (stamped && drafts.value.some((d) => d.id === stamped)) return stamped;
   const root = canvas?.getSvgContent?.() as Element | null;
   if (!root) return null;
-  const idx = listContentShapes(root).indexOf(el);
+  const shapes = listContentShapes(root);
+  let idx = shapes.indexOf(el);
+  if (idx < 0) {
+    // Identity may differ after canvas clones; match by stamp or tag+index.
+    idx = shapes.findIndex(
+      (s) => s.getAttribute(SHAPE_ID_ATTR) && s === el
+    );
+  }
+  if (idx < 0 && shapes.length === 1) idx = 0;
   return idx >= 0 ? drafts.value[idx]?.id ?? null : null;
 }
 
@@ -1061,6 +1110,18 @@ function onCanvasChanged(): void {
   syncPathEditActive();
 }
 
+function draftIdFromSelectedElements(
+  elems: Array<Element | null | undefined>
+): string | null {
+  for (const raw of elems) {
+    if (!raw || raw.nodeType !== 1) continue;
+    const shape = resolveShapeElement(raw);
+    const id = draftIdFromShape(shape);
+    if (id) return id;
+  }
+  return null;
+}
+
 function onCanvasSelected(elems: Element[] | Element | null | undefined): void {
   if (suppressCanvasSync) return;
   // SvgCanvas may pass a sparse array; pathedit often passes path grips instead
@@ -1088,19 +1149,27 @@ function onCanvasSelected(elems: Element[] | Element | null | undefined): void {
     }
   }
 
-  for (const raw of list) {
-    const shape = resolveShapeElement(raw);
-    const id = draftIdFromShape(shape);
-    if (id) {
-      if (lastPathEditEl && shape && shape !== lastPathEditEl) {
-        lastPathEditEl = null;
-      }
-      activateDraft(id);
-      return;
+  // Prefer event payload; fall back to live canvas selection (event can be
+  // empty/non-shape while the dashed selector is still on a path).
+  const live = (canvas?.getSelectedElements?.() ?? []).filter(
+    (e): e is Element => !!e && e.nodeType === 1
+  );
+  const id =
+    draftIdFromSelectedElements(list) ?? draftIdFromSelectedElements(live);
+  if (id) {
+    const shape =
+      resolveShapeElement(list[0]) ?? resolveShapeElement(live[0]) ?? null;
+    if (lastPathEditEl && shape && shape !== lastPathEditEl) {
+      lastPathEditEl = null;
     }
+    activateDraft(id);
+    return;
   }
 
-  activateDraft("__section__");
+  // Only clear tree selection when the canvas selection is truly empty.
+  if (!list.length && !live.length) {
+    activateDraft("__section__");
+  }
 }
 
 function syncDraftsFromCanvas(): void {
