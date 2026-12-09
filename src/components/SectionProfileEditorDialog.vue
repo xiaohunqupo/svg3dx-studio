@@ -53,9 +53,11 @@ import {
   buildEditorFrame,
   buildShapeXml,
   extractShapesFromSvg,
-  geomAttrsForTag,
   bakeLiveResizePreview,
+  geomAttrsForTag,
+  isPlainNumberAttr,
   liveGeomAttrsFromElement,
+  mergeShapeXmlPreservingExprs,
   parseElementAttrs,
   parseSectionShapeDrafts,
   readGeomAttrsFromElement,
@@ -63,6 +65,7 @@ import {
   SECTION_SHAPE_EDIT_TAGS,
   sectionAxesMarkupForFrame,
   serializeSectionShapeDrafts,
+  shapeXmlForCanvas,
   unionBounds,
   writeGeomAttrsToElement,
   type Bounds2D,
@@ -70,6 +73,11 @@ import {
   type SectionShapeDraft,
   wrapShapesInSvg,
 } from "@/utils/shapeSvgEditor";
+import { previewExprResult } from "@/utils/exprEval";
+import {
+  collectParamSourceGroups,
+  effectiveBareParamNames,
+} from "@/utils/paramScope";
 
 const SHAPE_ID_ATTR = "data-svg3dx-shape-id";
 import {
@@ -91,10 +99,18 @@ const props = withDefaults(
     visible: boolean;
     /** Full `<s3dx:section>…</s3dx:section>` markup. */
     sectionXml: string;
+    /** Full document — param scope for expression fields. */
+    documentContent?: string;
+    /** Tree path of the section being edited. */
+    sectionPath?: string;
     /** Follow Edit page View → Smart toolbar. */
     showSmartToolbar?: boolean;
   }>(),
-  { showSmartToolbar: true }
+  {
+    documentContent: "",
+    sectionPath: "",
+    showSmartToolbar: true,
+  }
 );
 
 const emit = defineEmits<{
@@ -288,6 +304,50 @@ const scalarAttrNames = computed(() => {
   return simpleAttrNames.value.filter((n) => !paired.has(n));
 });
 
+/** Document :root / class / section-inline params visible to this section. */
+const paramSourceGroups = computed(() => {
+  const content = props.documentContent;
+  const path = props.sectionPath;
+  if (!content || !path) return [];
+  return collectParamSourceGroups(content, path);
+});
+
+const effectiveParamNames = computed(() =>
+  effectiveBareParamNames(paramSourceGroups.value)
+);
+
+const effectiveParamValues = computed(() => {
+  const map = new Map<string, string>();
+  for (const g of paramSourceGroups.value) {
+    for (const it of g.items) {
+      if (!it.overridden) map.set(it.bare, it.value);
+    }
+  }
+  return map;
+});
+
+/** Avoid re-running Function() for the same expression during drag/sync. */
+const evalTokenCache = new Map<string, string | null>();
+
+watch(
+  () => [props.documentContent, props.sectionPath] as const,
+  () => evalTokenCache.clear()
+);
+
+function evalAttrToken(raw: string): string | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (isPlainNumberAttr(s)) return s;
+  if (evalTokenCache.has(s)) return evalTokenCache.get(s)!;
+  const v = previewExprResult(s, effectiveParamValues.value);
+  evalTokenCache.set(s, v);
+  return v;
+}
+
+function draftXmlForCanvas(xml: string): string {
+  return shapeXmlForCanvas(xml, evalAttrToken);
+}
+
 function seedAttrDraft(d: SectionShapeDraft | null): void {
   if (!d) {
     attrDraft.value = {};
@@ -299,7 +359,13 @@ function seedAttrDraft(d: SectionShapeDraft | null): void {
     d.tag === "path" ? parsePathD(attrDraft.value.d ?? "") : [];
 }
 
-watch(selectedDraft, (d) => seedAttrDraft(d), { immediate: true });
+/** Ignore draft-object churn while we rewrite drafts during commit/sync. */
+let suppressAttrSeed = false;
+
+watch(selectedDraft, (d) => {
+  if (suppressAttrSeed) return;
+  seedAttrDraft(d);
+}, { immediate: true });
 
 function close(): void {
   emit("update:visible", false);
@@ -465,10 +531,9 @@ function bakeResizePreviewFromSelection(): void {
   if (!resizeGeomBase || resizeGeomBase.el !== el) {
     // First transition of the gesture — attrs are still the pre-scale base.
     resizeGeomBase = { el, attrs: readGeomAttrsFromElement(el) };
-  } else {
-    // Ensure bake uses the gesture baseline (capture restore already did this).
-    writeGeomAttrsToElement(el, resizeGeomBase.attrs);
   }
+  // Capture-phase mousemove already restored the baseline before SvgCanvas
+  // applied this frame's scale — avoid a second DOM write here.
 
   if (bakeLiveResizePreview(el)) {
     canvas?.selectorManager?.requestSelector(el)?.resize();
@@ -821,12 +886,16 @@ function nextShapeId(): string {
   return `shape-${++shapeSeq}`;
 }
 
-function destroyCanvas(): void {
+function destroyCanvas(opts?: { preserveView?: boolean }): void {
   unbindCanvasNavigation();
   unbindResizeLivePreview();
   if (propsRefreshRaf) {
     window.cancelAnimationFrame(propsRefreshRaf);
     propsRefreshRaf = 0;
+  }
+  if (liveAttrApplyRaf) {
+    window.cancelAnimationFrame(liveAttrApplyRaf);
+    liveAttrApplyRaf = 0;
   }
   canvas = null;
   ready.value = false;
@@ -834,10 +903,12 @@ function destroyCanvas(): void {
   pathEditSessionEl = null;
   lastPathEditEl = null;
   addNodeFromPatheditArmed = false;
-  editorFrame = null;
-  navZoom = 1;
-  navPanX = 0;
-  navPanY = 0;
+  if (!opts?.preserveView) {
+    editorFrame = null;
+    navZoom = 1;
+    navPanX = 0;
+    navPanY = 0;
+  }
   panActive = false;
   panStartClient = null;
   panStartPan = null;
@@ -1312,8 +1383,12 @@ function unbindCanvasNavigation(): void {
   navBoundHost = null;
 }
 
-async function mountCanvas(): Promise<void> {
-  destroyCanvas();
+async function mountCanvas(opts?: { preserveView?: boolean }): Promise<void> {
+  const preserveView = opts?.preserveView === true;
+  const keptZoom = navZoom;
+  const keptPanX = navPanX;
+  const keptPanY = navPanY;
+  destroyCanvas({ preserveView });
   error.value = "";
   const host = await waitForHost();
   if (!host) {
@@ -1340,17 +1415,14 @@ async function mountCanvas(): Promise<void> {
     }
     // Keep one view frame for the session so remount / property edits don't
     // jump the camera (coordinates themselves are never rewritten).
+    const canvasXmls = drafts.value.map((d) => draftXmlForCanvas(d.xml));
     if (!editorFrame) {
       const joined =
-        drafts.value.map((d) => d.xml).join("\n") ||
+        canvasXmls.join("\n") ||
         '<rect x="0" y="0" width="100" height="100"/>';
       editorFrame = buildEditorFrame(joined, w / Math.max(h, 1));
     }
-    const svg = wrapShapesInSvg(
-      drafts.value.map((d) => d.xml),
-      [w, h],
-      { frame: editorFrame }
-    );
+    const svg = wrapShapesInSvg(canvasXmls, [w, h], { frame: editorFrame });
     const ok = canvas.setSvgString(svg, true);
     if (!ok) {
       error.value = t("app.shapeEditorLoadFailed");
@@ -1358,7 +1430,14 @@ async function mountCanvas(): Promise<void> {
       return;
     }
     canvas.setBackground?.(themeCanvasBg());
-    resetCameraToFit(w, h);
+    if (preserveView) {
+      navZoom = keptZoom;
+      navPanX = keptPanX;
+      navPanY = keptPanY;
+      applyCamera(w, h);
+    } else {
+      resetCameraToFit(w, h);
+    }
     applyProfilePresentation();
     installClickSelectPolicy(canvas);
     canvas.setMode("select");
@@ -1529,9 +1608,27 @@ function refreshPropsFromLiveShape(): void {
   }
   let changed = false;
   const next = { ...attrDraft.value };
+  // While resizing, always mirror live numbers (skip expr re-eval cost).
+  const resizing = canvasMode() === "resize";
   for (const name of geomAttrsForTag(tag)) {
     const v = live[name];
     if (v == null) continue;
+    if (!resizing) {
+      const cur = next[name];
+      // Keep authored expressions that still resolve to the live number.
+      if (cur && !isPlainNumberAttr(cur)) {
+        const ev = evalAttrToken(cur);
+        if (
+          ev != null &&
+          Number.isFinite(Number(ev)) &&
+          Number.isFinite(Number(v)) &&
+          Math.abs(Number(ev) - Number(v)) <=
+            1e-6 * Math.max(1, Math.abs(Number(ev)), Math.abs(Number(v)))
+        ) {
+          continue;
+        }
+      }
+    }
     if (next[name] !== v) {
       next[name] = v;
       changed = true;
@@ -1659,10 +1756,16 @@ function syncDraftsFromCanvas(): void {
   if (!canvas) return;
   const next = extractShapesFromSvg(canvas.getSvgString());
   const prev = drafts.value;
-  drafts.value = next.map((s, i) => ({
-    ...s,
-    id: prev[i]?.id ?? nextShapeId(),
-  }));
+  drafts.value = next.map((s, i) => {
+    const prior = prev[i];
+    const id = prior?.id ?? nextShapeId();
+    if (!prior) return { ...s, id };
+    return {
+      id,
+      tag: s.tag,
+      xml: mergeShapeXmlPreservingExprs(prior.xml, s.xml, evalAttrToken),
+    };
+  });
   stampShapeIds();
   if (
     selectedId.value !== "__section__" &&
@@ -1718,10 +1821,40 @@ function syncCanvasSelectionToDraft(id: string): void {
 
 async function remountFromDrafts(): Promise<void> {
   suppressCanvasSync = true;
-  await mountCanvas();
+  await mountCanvas({ preserveView: true });
   suppressCanvasSync = false;
   // Remount clears SvgCanvas selection — restore to match the tree.
   syncCanvasSelectionToDraft(selectedId.value);
+}
+
+/** Push authored shape attrs onto the live canvas element (no full remount). */
+function applyAuthoredXmlToCanvasShape(
+  id: string,
+  authoredXml: string
+): boolean {
+  if (!canvas) return false;
+  const root = canvas.getSvgContent?.() as Element | null;
+  if (!root) return false;
+  const el = listContentShapes(root).find(
+    (n) => n.getAttribute(SHAPE_ID_ATTR) === id
+  );
+  if (!el) return false;
+  const tag = (el.localName || "").toLowerCase();
+  const evaluated = parseElementAttrs(draftXmlForCanvas(authoredXml));
+  for (const name of geomAttrsForTag(tag)) {
+    const v = evaluated[name];
+    if (v != null && v !== "") el.setAttribute(name, v);
+    else el.removeAttribute(name);
+  }
+  el.removeAttribute("transform");
+  el.setAttribute(SHAPE_ID_ATTR, id);
+  applyProfilePresentation();
+  try {
+    canvas.selectorManager?.requestSelector(el)?.resize();
+  } catch {
+    /* ignore */
+  }
+  return true;
 }
 
 function onTreeActive(vals: Array<string | number | bigint>): void {
@@ -1969,25 +2102,59 @@ function onProfileKeydown(e: KeyboardEvent): void {
   }
 }
 
-function commitSelectedAttrs(): void {
+function buildSelectedAttrsXml(): { id: string; xml: string } | null {
   const d = selectedDraft.value;
-  if (!d) return;
+  if (!d) return null;
   const attrs = { ...attrDraft.value };
   if (d.tag === "path") {
     attrs.d = serializePathD(pathSegDraft.value);
   }
-  const xml = buildShapeXml(d.tag, attrs);
-  if (xml === d.xml) return;
+  return { id: d.id, xml: buildShapeXml(d.tag, attrs) };
+}
+
+/** Live canvas paint from the attr panel (no draft sync / remount). */
+let liveAttrApplyRaf = 0;
+function scheduleLiveCanvasFromAttrs(): void {
+  if (liveAttrApplyRaf) return;
+  liveAttrApplyRaf = window.requestAnimationFrame(() => {
+    liveAttrApplyRaf = 0;
+    if (!canvas || suppressCanvasSync) return;
+    const built = buildSelectedAttrsXml();
+    if (!built) return;
+    applyAuthoredXmlToCanvasShape(built.id, built.xml);
+  });
+}
+
+function commitSelectedAttrs(): void {
+  const d = selectedDraft.value;
+  if (!d) return;
+  const built = buildSelectedAttrsXml();
+  if (!built) return;
+  const { id, xml } = built;
+  if (xml === d.xml) {
+    // Still push to canvas — live draft may already match while DOM lags.
+    applyAuthoredXmlToCanvasShape(id, xml);
+    return;
+  }
   // Keep sibling poses that still sit on canvas drag transforms.
-  syncDraftsFromCanvas();
-  drafts.value = drafts.value.map((row) =>
-    row.id === d.id ? { ...row, xml } : row
-  );
-  void remountFromDrafts();
+  suppressAttrSeed = true;
+  try {
+    syncDraftsFromCanvas();
+    drafts.value = drafts.value.map((row) =>
+      row.id === id ? { ...row, xml } : row
+    );
+  } finally {
+    suppressAttrSeed = false;
+  }
+  // Prefer in-place update — full remount after every blur made grip drags janky.
+  if (!applyAuthoredXmlToCanvasShape(id, xml)) {
+    void remountFromDrafts();
+  }
 }
 
 function setAttrDraft(name: string, value: string): void {
   attrDraft.value = { ...attrDraft.value, [name]: value };
+  scheduleLiveCanvasFromAttrs();
 }
 
 function xyAttrValue(names: [string, string]): string {
@@ -1998,8 +2165,12 @@ function xyAttrValue(names: [string, string]): string {
 
 function setXyAttrValue(names: [string, string], raw: string): void {
   const parts = raw.trim().split(/[\s,]+/);
-  setAttrDraft(names[0], parts[0] ?? "");
-  setAttrDraft(names[1], parts[1] ?? "");
+  attrDraft.value = {
+    ...attrDraft.value,
+    [names[0]]: parts[0] ?? "",
+    [names[1]]: parts[1] ?? "",
+  };
+  scheduleLiveCanvasFromAttrs();
 }
 
 function pathPairValue(segIndex: number, pairIndex: number): string {
@@ -2027,6 +2198,7 @@ function setPathPairValue(
   grouped.pairs[pairIndex] = [parts[0] ?? "", parts[1] ?? ""];
   segs[segIndex] = applyPathSegXyPairs(seg, grouped.pairs, grouped.scalars);
   pathSegDraft.value = segs;
+  scheduleLiveCanvasFromAttrs();
 }
 
 function pathScalarValue(segIndex: number, scalarIndex: number): string {
@@ -2051,6 +2223,7 @@ function setPathScalarValue(
   scalars[scalarIndex] = value;
   segs[segIndex] = applyPathSegXyPairs(seg, grouped.pairs, scalars);
   pathSegDraft.value = segs;
+  scheduleLiveCanvasFromAttrs();
 }
 
 function pathArcScalarLabel(index: number): string {
@@ -2334,6 +2507,9 @@ onBeforeUnmount(() => {
                       :max-components="2"
                       class="value-input"
                       placeholder="rx ry"
+                      :param-groups="paramSourceGroups"
+                      :effective-names="effectiveParamNames"
+                      :param-values="effectiveParamValues"
                       @update:model-value="setPathPairValue(si, 0, $event)"
                       @blur="commitSelectedAttrs"
                       @enter="commitSelectedAttrs"
@@ -2349,7 +2525,9 @@ onBeforeUnmount(() => {
                       <ExprAttrInput
                         :model-value="pathScalarValue(si, sci)"
                         class="value-input"
-                        :show-result="false"
+                        :param-groups="paramSourceGroups"
+                        :effective-names="effectiveParamNames"
+                        :param-values="effectiveParamValues"
                         @update:model-value="
                           setPathScalarValue(si, sci, $event)
                         "
@@ -2362,6 +2540,9 @@ onBeforeUnmount(() => {
                       :max-components="2"
                       class="value-input"
                       placeholder="x y"
+                      :param-groups="paramSourceGroups"
+                      :effective-names="effectiveParamNames"
+                      :param-values="effectiveParamValues"
                       @update:model-value="setPathPairValue(si, 1, $event)"
                       @blur="commitSelectedAttrs"
                       @enter="commitSelectedAttrs"
@@ -2378,7 +2559,9 @@ onBeforeUnmount(() => {
                       :key="`sc-${si}-${sci}`"
                       :model-value="pathScalarValue(si, sci)"
                       class="value-input"
-                      :show-result="false"
+                      :param-groups="paramSourceGroups"
+                      :effective-names="effectiveParamNames"
+                      :param-values="effectiveParamValues"
                       @update:model-value="setPathScalarValue(si, sci, $event)"
                       @blur="commitSelectedAttrs"
                       @enter="commitSelectedAttrs"
@@ -2392,6 +2575,9 @@ onBeforeUnmount(() => {
                       :max-components="2"
                       class="value-input"
                       placeholder="x y"
+                      :param-groups="paramSourceGroups"
+                      :effective-names="effectiveParamNames"
+                      :param-values="effectiveParamValues"
                       @update:model-value="setPathPairValue(si, pi, $event)"
                       @blur="commitSelectedAttrs"
                       @enter="commitSelectedAttrs"
@@ -2416,6 +2602,9 @@ onBeforeUnmount(() => {
                     :max-components="2"
                     class="value-input"
                     :placeholder="`${group.names[0]} ${group.names[1]}`"
+                    :param-groups="paramSourceGroups"
+                    :effective-names="effectiveParamNames"
+                    :param-values="effectiveParamValues"
                     @update:model-value="setXyAttrValue(group.names, $event)"
                     @blur="commitSelectedAttrs"
                     @enter="commitSelectedAttrs"
@@ -2432,8 +2621,10 @@ onBeforeUnmount(() => {
                   <ExprAttrInput
                     :model-value="attrDraft[name] ?? ''"
                     class="value-input"
-                    :show-result="false"
                     :placeholder="t('app.unsetHint')"
+                    :param-groups="paramSourceGroups"
+                    :effective-names="effectiveParamNames"
+                    :param-values="effectiveParamValues"
                     @update:model-value="setAttrDraft(name, $event)"
                     @blur="commitSelectedAttrs"
                     @enter="commitSelectedAttrs"

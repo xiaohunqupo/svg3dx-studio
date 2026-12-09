@@ -896,6 +896,91 @@ function escapeAttr(value: string): string {
     .replace(/</g, "&lt;");
 }
 
+const PLAIN_NUMBER_RE =
+  /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+
+/** True when the token is a bare number (not an expression / param). */
+export function isPlainNumberAttr(raw: string): boolean {
+  return PLAIN_NUMBER_RE.test(raw.trim());
+}
+
+function numsClose(a: string, b: string): boolean {
+  const na = Number(a);
+  const nb = Number(b);
+  if (Number.isFinite(na) && Number.isFinite(nb)) {
+    return Math.abs(na - nb) <= 1e-6 * Math.max(1, Math.abs(na), Math.abs(nb));
+  }
+  return a.trim() === b.trim();
+}
+
+function tagFromShapeXml(xml: string): string {
+  const m = /^<\s*([A-Za-z_][\w:.-]*)/.exec(xml.trim());
+  return m ? localTagName(m[1]!) : "";
+}
+
+/**
+ * Evaluate geometric attrs for SvgCanvas (numbers only). Leaves `d` / `points`
+ * and non-geom attrs intact. `evalToken` should return a number string or null.
+ */
+export function shapeXmlForCanvas(
+  xml: string,
+  evalToken: (raw: string) => string | null
+): string {
+  const tag = tagFromShapeXml(xml);
+  if (!tag) return xml;
+  const attrs = parseElementAttrs(xml);
+  const names = GEOM_ATTRS[tag] ?? [];
+  let changed = false;
+  const next = { ...attrs };
+  for (const name of names) {
+    if (name === "d" || name === "points") continue;
+    const raw = next[name];
+    if (raw == null || !raw.trim() || isPlainNumberAttr(raw)) continue;
+    const ev = evalToken(raw.trim());
+    if (ev == null || !isPlainNumberAttr(ev)) continue;
+    if (next[name] !== ev) {
+      next[name] = ev;
+      changed = true;
+    }
+  }
+  return changed ? buildShapeXml(tag, next) : xml;
+}
+
+/**
+ * Merge live canvas geometry onto authored shape XML while keeping expression
+ * attrs that still evaluate to the live number.
+ */
+export function mergeShapeXmlPreservingExprs(
+  authoredXml: string,
+  liveXml: string,
+  evalToken: (raw: string) => string | null
+): string {
+  const tag = tagFromShapeXml(liveXml) || tagFromShapeXml(authoredXml);
+  if (!tag) return liveXml;
+  const authored = parseElementAttrs(authoredXml);
+  const live = parseElementAttrs(liveXml);
+  const out = { ...live };
+  for (const name of GEOM_ATTRS[tag] ?? []) {
+    if (name === "d" || name === "points") continue;
+    const a = authored[name];
+    if (a == null || !a.trim() || isPlainNumberAttr(a)) continue;
+    const liveVal = live[name];
+    if (liveVal == null) {
+      out[name] = a;
+      continue;
+    }
+    const ev = evalToken(a.trim()) ?? a.trim();
+    if (numsClose(ev, liveVal)) out[name] = a;
+  }
+  for (const [name, value] of Object.entries(authored)) {
+    if (name in out) continue;
+    if (PROFILE_PRESENTATION_ATTRS.has(name)) continue;
+    if (name.startsWith("data-")) continue;
+    out[name] = value;
+  }
+  return buildShapeXml(tag, out);
+}
+
 export function canvasDimensions(): [number, number] {
   return [CANVAS_W, CANVAS_H];
 }
