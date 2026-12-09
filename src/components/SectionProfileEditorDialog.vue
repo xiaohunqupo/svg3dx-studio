@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import SvgCanvas from "@svgedit/svgcanvas";
 import {
-  CursorIcon,
   DeleteIcon,
   LayersIcon,
   MoreIcon,
@@ -23,8 +22,11 @@ import {
   buildShapeXml,
   extractShapesFromSvg,
   geomAttrsForTag,
+  offsetPathDByTranslate,
+  offsetPointsByTranslate,
   parseElementAttrs,
   parseSectionShapeDrafts,
+  readEphemeralTranslate,
   SECTION_AXES_GROUP_ID,
   SECTION_SHAPE_EDIT_TAGS,
   sectionAxesMarkupForFrame,
@@ -63,7 +65,6 @@ const emit = defineEmits<{
 const { t, elementLabel } = useI18n();
 const hostRef = ref<HTMLElement | null>(null);
 const textRef = ref<HTMLInputElement | null>(null);
-const mode = ref("select");
 /** True while SvgCanvas is in path node-edit (`pathedit`) mode. */
 const pathEditActive = ref(false);
 const error = ref("");
@@ -212,12 +213,6 @@ watch(selectedDraft, (d) => seedAttrDraft(d), { immediate: true });
 
 function close(): void {
   emit("update:visible", false);
-}
-
-function setMode(next: string): void {
-  mode.value = next;
-  canvas?.setMode(next);
-  syncPathEditActive();
 }
 
 function syncPathEditActive(): void {
@@ -642,6 +637,10 @@ function nextShapeId(): string {
 
 function destroyCanvas(): void {
   unbindCanvasNavigation();
+  if (propsRefreshRaf) {
+    window.cancelAnimationFrame(propsRefreshRaf);
+    propsRefreshRaf = 0;
+  }
   canvas = null;
   ready.value = false;
   pathEditActive.value = false;
@@ -856,12 +855,21 @@ function onCanvasPointerDown(ev: PointerEvent): void {
 }
 
 function onCanvasPointerMove(ev: PointerEvent): void {
-  if (!panActive || !panStartClient || !panStartPan) return;
-  ev.preventDefault();
-  navPanX = panStartPan.x + (ev.clientX - panStartClient.x);
-  // CSS Y-up flip inverts attribute-y vs screen-y — invert pan delta.
-  navPanY = panStartPan.y - (ev.clientY - panStartClient.y);
-  applyCamera(canvasSize.value.w, canvasSize.value.h);
+  if (panActive && panStartClient && panStartPan) {
+    ev.preventDefault();
+    navPanX = panStartPan.x + (ev.clientX - panStartClient.x);
+    // CSS Y-up flip inverts attribute-y vs screen-y — invert pan delta.
+    navPanY = panStartPan.y - (ev.clientY - panStartClient.y);
+    applyCamera(canvasSize.value.w, canvasSize.value.h);
+    return;
+  }
+  // Path-node drag does not emit `changed` until mouseUp — refresh attrs live.
+  if (
+    ev.buttons === 1 &&
+    (pathEditActive.value || canvasMode() === "pathedit")
+  ) {
+    schedulePropsRefreshFromLive();
+  }
 }
 
 function endCanvasPan(ev: PointerEvent): void {
@@ -964,9 +972,10 @@ async function mountCanvas(): Promise<void> {
     resetCameraToFit(w, h);
     applyProfilePresentation();
     installClickSelectPolicy(canvas);
-    canvas.setMode(mode.value || "select");
+    canvas.setMode("select");
     canvas.bind("changed", onCanvasChanged);
     canvas.bind("selected", onCanvasSelected);
+    canvas.bind("transition", onCanvasTransition);
     bindCanvasNavigation(host);
     ready.value = true;
   } catch (e) {
@@ -1085,10 +1094,88 @@ function themeCanvasBg(): string {
   return raw || "#ffffff";
 }
 
+/** rAF id for live attribute panel refresh while dragging. */
+let propsRefreshRaf = 0;
+
+/**
+ * Push live canvas geometry into the right-hand attribute panel without
+ * calling getSvgString (safe during pathedit grips).
+ */
+function refreshPropsFromLiveShape(): void {
+  if (suppressCanvasSync || !canvas) return;
+  const id = selectedId.value;
+  if (!id || id === "__section__") return;
+
+  const root = canvas.getSvgContent?.() as Element | null;
+  let el =
+    (root &&
+      listContentShapes(root).find(
+        (n) => n.getAttribute(SHAPE_ID_ATTR) === id
+      )) ||
+    null;
+  if (!el && (pathEditActive.value || canvasMode() === "pathedit")) {
+    el = editingPathElement();
+  }
+  if (!el) {
+    const live = (canvas.getSelectedElements?.() ?? []).find(
+      (e): e is Element => !!e && e.nodeType === 1
+    );
+    el = resolveShapeElement(live ?? null);
+  }
+  if (!el) return;
+
+  const tag = (el.localName || "").toLowerCase();
+  // Select-mode drag keeps a temporary translate until mouseUp bakes it.
+  const pan = readEphemeralTranslate(el);
+  if (tag === "path") {
+    let d = el.getAttribute("d") ?? "";
+    if (pan) d = offsetPathDByTranslate(d, pan.tx, pan.ty);
+    if (serializePathD(pathSegDraft.value) === d && attrDraft.value.d === d) {
+      return;
+    }
+    attrDraft.value = { ...attrDraft.value, d };
+    pathSegDraft.value = parsePathD(d);
+    return;
+  }
+  if (!SECTION_SHAPE_EDIT_TAGS.has(tag)) return;
+  const names = geomAttrsForTag(tag);
+  let changed = false;
+  const next = { ...attrDraft.value };
+  for (const name of names) {
+    let v = el.getAttribute(name);
+    if (v == null) continue;
+    if (pan) {
+      if (name === "points") {
+        v = offsetPointsByTranslate(v, pan.tx, pan.ty);
+      } else {
+        const n = Number(v);
+        if (Number.isFinite(n)) {
+          if (name === "x" || name === "cx") v = String(n + pan.tx);
+          else if (name === "y" || name === "cy") v = String(n + pan.ty);
+        }
+      }
+    }
+    if (next[name] !== v) {
+      next[name] = v;
+      changed = true;
+    }
+  }
+  if (changed) attrDraft.value = next;
+}
+
+function schedulePropsRefreshFromLive(): void {
+  if (propsRefreshRaf) return;
+  propsRefreshRaf = window.requestAnimationFrame(() => {
+    propsRefreshRaf = 0;
+    refreshPropsFromLiveShape();
+  });
+}
+
 function onCanvasChanged(): void {
   if (suppressCanvasSync) return;
   // Defer draft sync while grips are live — getSvgString/stamp mid-edit
   // desyncs display from pathedit and caused “ghost add-node” mixed state.
+  // Still refresh the attribute panel from the live path `d`.
   if (canvasMode() === "pathedit") {
     pathEditActive.value = true;
     pathEditSessionEl = editingPathElement() ?? pathEditSessionEl;
@@ -1097,6 +1184,7 @@ function onCanvasChanged(): void {
       ? draftIdFromShape(pathEditSessionEl)
       : null;
     if (id) activateDraft(id);
+    schedulePropsRefreshFromLive();
     return;
   }
   applyProfilePresentation();
@@ -1108,6 +1196,13 @@ function onCanvasChanged(): void {
   }
   resizeSelectors();
   syncPathEditActive();
+  schedulePropsRefreshFromLive();
+}
+
+/** Select-mode drag/resize: attrs bake on mouseUp; refresh during transition too. */
+function onCanvasTransition(): void {
+  if (suppressCanvasSync) return;
+  schedulePropsRefreshFromLive();
 }
 
 function draftIdFromSelectedElements(
@@ -1200,8 +1295,28 @@ async function remountFromDrafts(): Promise<void> {
 function onTreeActive(vals: Array<string | number | bigint>): void {
   const id = String(vals[0] ?? "__section__");
   activateDraft(id);
+  if (!canvas) return;
+  const c = canvas as SvgCanvasHost & {
+    clearSelection?: () => void;
+    addToSelection?: (els: Element[], showGrips?: boolean) => void;
+    selectOnly?: (els: Element[], showGrips?: boolean) => void;
+    setMode?: (mode: string) => void;
+  };
+  // Section root: clear canvas selection so the dashed box matches the tree.
+  if (id === "__section__") {
+    try {
+      if (canvasMode() === "pathedit") {
+        c.pathActions?.toSelectMode?.();
+        c.setMode?.("select");
+        syncPathEditActive();
+      }
+      c.clearSelection?.();
+    } catch {
+      /* ignore */
+    }
+    return;
+  }
   // Mirror tree → canvas selection when possible.
-  if (!canvas || id === "__section__") return;
   const root = canvas.getSvgContent?.() as Element | null;
   if (!root) return;
   const el = listContentShapes(root).find(
@@ -1209,11 +1324,6 @@ function onTreeActive(vals: Array<string | number | bigint>): void {
   );
   if (!el) return;
   try {
-    const c = canvas as SvgCanvasHost & {
-      clearSelection?: () => void;
-      addToSelection?: (els: Element[], showGrips?: boolean) => void;
-      selectOnly?: (els: Element[], showGrips?: boolean) => void;
-    };
     if (c.selectOnly) c.selectOnly([el], true);
     else {
       c.clearSelection?.();
@@ -1228,6 +1338,8 @@ function addShape(kind: string): void {
   const snippet =
     SECTION_SHAPE_SNIPPETS[kind as keyof typeof SECTION_SHAPE_SNIPPETS];
   if (!snippet) return;
+  // Flush live canvas poses (incl. unbaked drag transforms) before remount.
+  syncDraftsFromCanvas();
   const tag = kind.replace(/^svg-/, "");
   const id = nextShapeId();
   drafts.value = [...drafts.value, { id, tag, xml: snippet.trim() }];
@@ -1237,6 +1349,7 @@ function addShape(kind: string): void {
 }
 
 function removeShape(id: string): void {
+  syncDraftsFromCanvas();
   drafts.value = drafts.value.filter((d) => d.id !== id);
   selectedId.value = "__section__";
   actived.value = ["__section__"];
@@ -1251,37 +1364,10 @@ function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
   }));
 }
 
-const DRAW_MODE_VALUES = new Set(["select", "path", "circle", "rect"]);
-
-const sectionRootMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.shapeEditorSelect"),
-    value: "select",
-    prefixIcon: menuPrefixIcon(CursorIcon),
-  },
-  {
-    content: t("app.shapeEditorPath"),
-    value: "path",
-    prefixIcon: menuPrefixIcon(PathIcon),
-  },
-  {
-    content: t("app.shapeEditorCircle"),
-    value: "circle",
-    prefixIcon: menuPrefixIcon(PathIcon),
-  },
-  {
-    content: t("app.shapeEditorRect"),
-    value: "rect",
-    prefixIcon: menuPrefixIcon(PathIcon),
-    divider: true,
-  },
-  {
-    content: t("app.addSectionShape"),
-    value: "__add-section-shape",
-    prefixIcon: menuPrefixIcon(PathIcon),
-    children: pathInsertMenuOptions(SECTION_SHAPE_MENU),
-  },
-]);
+/** Flat insert menu — no nested “2D shapes” group; modes belong on the canvas. */
+const sectionRootMoreOptions = computed<DropdownOption[]>(() =>
+  pathInsertMenuOptions(SECTION_SHAPE_MENU)
+);
 
 const shapeMoreOptions = computed<DropdownOption[]>(() => [
   {
@@ -1295,11 +1381,6 @@ const shapeMoreOptions = computed<DropdownOption[]>(() => [
 function onRootMoreClick(item: { value?: string | number | object }): void {
   const value = item?.value;
   if (typeof value !== "string") return;
-  if (value === "__add-section-shape") return;
-  if (DRAW_MODE_VALUES.has(value)) {
-    setMode(value);
-    return;
-  }
   if (value.startsWith("svg-")) addShape(value);
 }
 
@@ -1319,6 +1400,8 @@ function commitSelectedAttrs(): void {
   }
   const xml = buildShapeXml(d.tag, attrs);
   if (xml === d.xml) return;
+  // Keep sibling poses that still sit on canvas drag transforms.
+  syncDraftsFromCanvas();
   drafts.value = drafts.value.map((row) =>
     row.id === d.id ? { ...row, xml } : row
   );
@@ -1419,7 +1502,6 @@ function loadFromProps(): void {
   }));
   selectedId.value = "__section__";
   actived.value = ["__section__"];
-  mode.value = "select";
   // New open → new frame from the document section (matches 3D).
   editorFrame = null;
   navZoom = 1;
@@ -1530,56 +1612,62 @@ onBeforeUnmount(() => {
               <span class="tree-label__text">{{
                 (node as TreeNodeModel).label
               }}</span>
-              <t-dropdown
-                v-if="(node as TreeNodeModel).value === '__section__'"
-                :options="sectionRootMoreOptions"
-                :max-column-width="200"
-                :min-column-width="120"
-                :max-height="420"
-                trigger="click"
-                placement="bottom-right"
-                @click="onRootMoreClick"
-              >
-                <t-button
-                  class="tree-action"
-                  theme="default"
-                  shape="square"
-                  variant="text"
-                  size="small"
-                  :title="t('app.moreActions')"
-                  @mousedown.stop
-                  @click.stop
-                >
-                  <template #icon><MoreIcon /></template>
-                </t-button>
-              </t-dropdown>
-              <t-dropdown
-                v-else
-                :options="shapeMoreOptions"
-                trigger="click"
-                placement="bottom-right"
-                @click="
-                  (item) =>
-                    onShapeMoreClick(
-                      String((node as TreeNodeModel).value),
-                      item
-                    )
-                "
-              >
-                <t-button
-                  class="tree-action"
-                  theme="default"
-                  shape="square"
-                  variant="text"
-                  size="small"
-                  :title="t('app.moreActions')"
-                  @mousedown.stop
-                  @click.stop
-                >
-                  <template #icon><MoreIcon /></template>
-                </t-button>
-              </t-dropdown>
             </div>
+          </template>
+          <template #operations="{ node }">
+            <t-dropdown
+              v-if="(node as TreeNodeModel).value === '__section__'"
+              :options="sectionRootMoreOptions"
+              :max-column-width="200"
+              :min-column-width="120"
+              :max-height="420"
+              trigger="click"
+              placement="bottom-right"
+              @click="onRootMoreClick"
+            >
+              <t-button
+                class="tree-action"
+                theme="default"
+                shape="square"
+                variant="text"
+                size="small"
+                :title="t('app.moreActions')"
+                :aria-label="t('app.moreActions')"
+                @mousedown.stop
+                @click.stop
+              >
+                <template #icon><MoreIcon /></template>
+              </t-button>
+            </t-dropdown>
+            <t-dropdown
+              v-else
+              :options="shapeMoreOptions"
+              :max-column-width="200"
+              :min-column-width="120"
+              trigger="click"
+              placement="bottom-right"
+              @click="
+                (item) =>
+                  onShapeMoreClick(
+                    String((node as TreeNodeModel).value),
+                    item
+                  )
+              "
+            >
+              <t-button
+                class="tree-action"
+                theme="default"
+                shape="square"
+                variant="text"
+                size="small"
+                :title="t('app.moreActions')"
+                :aria-label="t('app.moreActions')"
+                @mousedown.stop
+                @click.stop
+              >
+                <template #icon><MoreIcon /></template>
+              </t-button>
+            </t-dropdown>
           </template>
         </t-tree>
       </aside>
@@ -1787,7 +1875,6 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
   min-width: 0;
 }
 .tree-label__icon {
@@ -1802,9 +1889,30 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Match NodeTreePanel: actions live in t-tree #operations. */
+:deep(.t-tree__label) {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  min-width: 0;
+}
+:deep(.t-tree__operations) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  user-select: none;
+}
+:deep(.t-tree__operations .tree-action.t-button .t-icon) {
+  color: inherit;
+}
+:deep(.t-tree__operations .t-dropdown),
+:deep(.t-tree__operations .t-popup__reference) {
+  display: inline-flex;
+  align-items: center;
+}
 .tree-action {
   flex-shrink: 0;
-  margin-left: auto;
 }
 .canvas-stage {
   flex: 1;

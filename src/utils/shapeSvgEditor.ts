@@ -5,6 +5,11 @@ import {
   localTagName,
   nodeKindAtPath,
 } from "@/utils/nodeXmlEdit";
+import {
+  parsePathD,
+  pathCmdArity,
+  serializePathD,
+} from "@/utils/pathDEdit";
 
 /** 2D leaves under `<s3dx:section>` that the SVG canvas can edit. */
 export const SECTION_SHAPE_EDIT_TAGS = new Set([
@@ -300,9 +305,150 @@ export function serializeSectionShapeDrafts(
 }
 
 /**
+ * Temporary SvgCanvas drag translate (`translate` / translation-only `matrix`)
+ * before bake-on-mouseup. Non-translate matrices return null.
+ */
+export function readEphemeralTranslate(
+  el: Element
+): { tx: number; ty: number } | null {
+  const transform = el.getAttribute("transform");
+  if (!transform) return null;
+  const matrix = /matrix\(\s*([^)]+)\)/i.exec(transform);
+  if (matrix) {
+    const parts = matrix[1]
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number);
+    if (parts.length >= 6) {
+      const [a, b, c, d, e, f] = parts;
+      if (
+        Math.abs((a ?? 0) - 1) < 1e-6 &&
+        Math.abs(b ?? 0) < 1e-6 &&
+        Math.abs(c ?? 0) < 1e-6 &&
+        Math.abs((d ?? 0) - 1) < 1e-6
+      ) {
+        return { tx: e ?? 0, ty: f ?? 0 };
+      }
+    }
+    return null;
+  }
+  const translate = /translate\(\s*([-\d.eE+]+)(?:[\s,]+([-\d.eE+]+))?\s*\)/i.exec(
+    transform
+  );
+  if (!translate) return null;
+  return {
+    tx: Number(translate[1]) || 0,
+    ty: Number(translate[2] ?? 0) || 0,
+  };
+}
+
+/** Offset absolute path commands by a canvas drag translate. */
+export function offsetPathDByTranslate(d: string, tx: number, ty: number): string {
+  if (!tx && !ty) return d;
+  const segs = parsePathD(d);
+  const next = segs.map((seg) => {
+    const cmd = seg.cmd;
+    const upper = cmd.toUpperCase();
+    const abs = cmd === upper;
+    if (!abs || upper === "Z") return seg;
+    const values = [...seg.values];
+    const arity = pathCmdArity(cmd);
+    if (arity <= 0) return seg;
+    if (upper === "H") {
+      for (let i = 0; i < values.length; i++) {
+        const n = Number(values[i]);
+        if (Number.isFinite(n)) values[i] = String(n + tx);
+      }
+    } else if (upper === "V") {
+      for (let i = 0; i < values.length; i++) {
+        const n = Number(values[i]);
+        if (Number.isFinite(n)) values[i] = String(n + ty);
+      }
+    } else if (upper === "A") {
+      for (let i = 0; i + 6 < values.length; i += 7) {
+        const x = Number(values[i + 5]);
+        const y = Number(values[i + 6]);
+        if (Number.isFinite(x)) values[i + 5] = String(x + tx);
+        if (Number.isFinite(y)) values[i + 6] = String(y + ty);
+      }
+    } else {
+      for (let i = 0; i + 1 < values.length; i += 2) {
+        const x = Number(values[i]);
+        const y = Number(values[i + 1]);
+        if (Number.isFinite(x)) values[i] = String(x + tx);
+        if (Number.isFinite(y)) values[i + 1] = String(y + ty);
+      }
+    }
+    return { cmd, values };
+  });
+  return serializePathD(next);
+}
+
+export function offsetPointsByTranslate(
+  points: string,
+  tx: number,
+  ty: number
+): string {
+  if (!tx && !ty) return points;
+  const nums = points.trim().split(/[\s,]+/).filter(Boolean);
+  if (nums.length < 2) return points;
+  const out: string[] = [];
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    const x = Number(nums[i]);
+    const y = Number(nums[i + 1]);
+    out.push(
+      Number.isFinite(x) ? String(x + tx) : nums[i]!,
+      Number.isFinite(y) ? String(y + ty) : nums[i + 1]!
+    );
+  }
+  if (nums.length % 2 === 1) out.push(nums[nums.length - 1]!);
+  return out.join(" ");
+}
+
+/**
+ * Bake a pure translate into geometric attrs so remount/export keep the move.
+ * Leaves non-translate transforms intact.
+ */
+function bakeEphemeralTranslate(el: Element): void {
+  const pan = readEphemeralTranslate(el);
+  if (!pan) return;
+  el.removeAttribute("transform");
+  if (!pan.tx && !pan.ty) return;
+  const tag = localTagName(el.tagName);
+  if (tag === "path") {
+    el.setAttribute(
+      "d",
+      offsetPathDByTranslate(el.getAttribute("d") ?? "", pan.tx, pan.ty)
+    );
+    return;
+  }
+  if (tag === "circle" || tag === "ellipse") {
+    const cx = Number(el.getAttribute("cx"));
+    const cy = Number(el.getAttribute("cy"));
+    if (Number.isFinite(cx)) el.setAttribute("cx", String(cx + pan.tx));
+    if (Number.isFinite(cy)) el.setAttribute("cy", String(cy + pan.ty));
+    return;
+  }
+  if (tag === "rect") {
+    const x = Number(el.getAttribute("x"));
+    const y = Number(el.getAttribute("y"));
+    if (Number.isFinite(x)) el.setAttribute("x", String(x + pan.tx));
+    if (Number.isFinite(y)) el.setAttribute("y", String(y + pan.ty));
+    return;
+  }
+  if (tag === "polygon" || tag === "polyline") {
+    el.setAttribute(
+      "points",
+      offsetPointsByTranslate(el.getAttribute("points") ?? "", pan.tx, pan.ty)
+    );
+  }
+}
+
+/**
  * Pull editable shape elements from an SvgCanvas SVG string (document order).
  * Keeps only supported section tags; drops canvas chrome.
  * Coordinates are left as authored (SVG / section space) — no unbake.
+ * Pure drag translates are baked into attrs so remount keeps the pose.
  */
 export function extractShapesFromSvg(svgString: string): SectionShapeDraft[] {
   const doc = new DOMParser().parseFromString(svgString, "image/svg+xml");
@@ -322,9 +468,8 @@ export function extractShapesFromSvg(svgString: string): SectionShapeDraft[] {
         continue;
       }
       if (SECTION_SHAPE_EDIT_TAGS.has(tag)) {
-        // Drop ephemeral SvgCanvas move transforms; keep geometric attrs as SVG.
         const clone = child.cloneNode(true) as Element;
-        clone.removeAttribute("transform");
+        bakeEphemeralTranslate(clone);
         out.push({
           id: `shape-${i++}`,
           tag,
