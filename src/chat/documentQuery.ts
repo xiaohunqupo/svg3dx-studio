@@ -339,8 +339,14 @@ const KIND_NOTES: Record<
     params: { angle: "Sweep in degrees.", solid: "true closes the volume." },
   },
   loft: {
-    coords: "Skins ordered section planes. blend=linear between them.",
+    coords:
+      "Skins ordered section planes. blend is the shape approach law only (when the profile morphs); it does not change side vertex normals. Circles/arcs shade smooth; arc↔line joins stay hard.",
     children: "Two or more s3dx:section nodes; each section pose is s3dx:transform.",
+    params: {
+      blend:
+        "Approach law f(t) for profile morph between adjacent sections: linear|sine|cosine|tan|cotan. Centers still advance uniformly in t.",
+      solid: "true closes with flat end caps.",
+    },
   },
   sweep: {
     coords:

@@ -159,7 +159,7 @@ export const ATTR_LABELS = {
   role: { zh: "角色", en: "role" },
   dir: { zh: "方向", en: "dir" },
   solid: { zh: "实体", en: "solid" },
-  blend: { zh: "混合", en: "blend" },
+  blend: { zh: "趋近律", en: "blend" },
   orient: { zh: "姿态", en: "orient" },
   refDir: { zh: "参考方向", en: "refDir" },
   outerCorner: { zh: "外角", en: "outerCorner" },
