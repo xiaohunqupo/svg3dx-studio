@@ -1698,6 +1698,19 @@ async function onFormatMenu(): Promise<void> {
 }
 
 function onEditKeydown(e: KeyboardEvent): void {
+  // Modal editors (section profile, …) own C/X/V/Del — don't steal them here.
+  // Only Save remains page-level while a dialog is open.
+  if (sectionEditorOpen.value || optimizeDialogVisible.value) {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.altKey && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.shiftKey) void onSaveAs();
+      else void onSave();
+    }
+    return;
+  }
+
   const target = e.target as HTMLElement | null;
   const inField =
     !!target?.closest?.(

@@ -304,6 +304,131 @@ export function serializeSectionShapeDrafts(
   return drafts.map((d) => d.xml.trim()).join("\n");
 }
 
+type Mat2 = {
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+};
+
+const IDENTITY_MAT: Mat2 = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+
+function multiplyMat(m1: Mat2, m2: Mat2): Mat2 {
+  return {
+    a: m1.a * m2.a + m1.c * m2.b,
+    b: m1.b * m2.a + m1.d * m2.b,
+    c: m1.a * m2.c + m1.c * m2.d,
+    d: m1.b * m2.c + m1.d * m2.d,
+    e: m1.a * m2.e + m1.c * m2.f + m1.e,
+    f: m1.b * m2.e + m1.d * m2.f + m1.f,
+  };
+}
+
+function isIdentityMat(m: Mat2): boolean {
+  return (
+    Math.abs(m.a - 1) < 1e-9 &&
+    Math.abs(m.b) < 1e-9 &&
+    Math.abs(m.c) < 1e-9 &&
+    Math.abs(m.d - 1) < 1e-9 &&
+    Math.abs(m.e) < 1e-9 &&
+    Math.abs(m.f) < 1e-9
+  );
+}
+
+function fmtGeomNum(n: number): string {
+  if (!Number.isFinite(n)) return "0";
+  const rounded = Math.round(n * 1e4) / 1e4;
+  return String(rounded);
+}
+
+function mapPoint(m: Mat2, x: number, y: number): { x: number; y: number } {
+  return {
+    x: m.a * x + m.c * y + m.e,
+    y: m.b * x + m.d * y + m.f,
+  };
+}
+
+function mapDelta(m: Mat2, dx: number, dy: number): { x: number; y: number } {
+  return {
+    x: m.a * dx + m.c * dy,
+    y: m.b * dx + m.d * dy,
+  };
+}
+
+/**
+ * Live SVG transform list → matrix (does not consolidate / mutate the element).
+ * Falls back to parsing the `transform` attribute for detached clones.
+ */
+export function readElementTransformMatrix(el: Element): Mat2 | null {
+  const g = el as SVGGraphicsElement;
+  const list = g.transform?.baseVal;
+  if (list && list.numberOfItems > 0) {
+    let m: Mat2 = { ...IDENTITY_MAT };
+    for (let i = 0; i < list.numberOfItems; i++) {
+      const item = list.getItem(i).matrix;
+      m = multiplyMat(m, {
+        a: item.a,
+        b: item.b,
+        c: item.c,
+        d: item.d,
+        e: item.e,
+        f: item.f,
+      });
+    }
+    return isIdentityMat(m) ? null : m;
+  }
+
+  const transform = el.getAttribute("transform");
+  if (!transform) return null;
+  let m: Mat2 = { ...IDENTITY_MAT };
+  const re =
+    /(matrix|translate|scale|rotate)\s*\(\s*([^)]*)\s*\)/gi;
+  let match: RegExpExecArray | null;
+  let any = false;
+  while ((match = re.exec(transform))) {
+    any = true;
+    const kind = match[1]!.toLowerCase();
+    const parts = match[2]!
+      .trim()
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .map(Number);
+    if (kind === "matrix" && parts.length >= 6) {
+      m = multiplyMat(m, {
+        a: parts[0]!,
+        b: parts[1]!,
+        c: parts[2]!,
+        d: parts[3]!,
+        e: parts[4]!,
+        f: parts[5]!,
+      });
+    } else if (kind === "translate") {
+      m = multiplyMat(m, {
+        ...IDENTITY_MAT,
+        e: parts[0] || 0,
+        f: parts[1] || 0,
+      });
+    } else if (kind === "scale") {
+      const sx = parts[0] ?? 1;
+      const sy = parts[1] ?? sx;
+      m = multiplyMat(m, { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 });
+    } else if (kind === "rotate" && parts.length >= 1) {
+      const rad = ((parts[0] || 0) * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const cx = parts[1] || 0;
+      const cy = parts[2] || 0;
+      m = multiplyMat(m, { ...IDENTITY_MAT, e: cx, f: cy });
+      m = multiplyMat(m, { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 });
+      m = multiplyMat(m, { ...IDENTITY_MAT, e: -cx, f: -cy });
+    }
+  }
+  if (!any || isIdentityMat(m)) return null;
+  return m;
+}
+
 /**
  * Temporary SvgCanvas drag translate (`translate` / translation-only `matrix`)
  * before bake-on-mouseup. Non-translate matrices return null.
@@ -311,35 +436,184 @@ export function serializeSectionShapeDrafts(
 export function readEphemeralTranslate(
   el: Element
 ): { tx: number; ty: number } | null {
-  const transform = el.getAttribute("transform");
-  if (!transform) return null;
-  const matrix = /matrix\(\s*([^)]+)\)/i.exec(transform);
-  if (matrix) {
-    const parts = matrix[1]
-      .trim()
-      .split(/[\s,]+/)
-      .map(Number);
-    if (parts.length >= 6) {
-      const [a, b, c, d, e, f] = parts;
-      if (
-        Math.abs((a ?? 0) - 1) < 1e-6 &&
-        Math.abs(b ?? 0) < 1e-6 &&
-        Math.abs(c ?? 0) < 1e-6 &&
-        Math.abs((d ?? 0) - 1) < 1e-6
-      ) {
-        return { tx: e ?? 0, ty: f ?? 0 };
+  const m = readElementTransformMatrix(el);
+  if (!m) return null;
+  if (
+    Math.abs(m.a - 1) < 1e-6 &&
+    Math.abs(m.b) < 1e-6 &&
+    Math.abs(m.c) < 1e-6 &&
+    Math.abs(m.d - 1) < 1e-6
+  ) {
+    return { tx: m.e, ty: m.f };
+  }
+  return null;
+}
+
+function offsetPathDByMatrix(d: string, m: Mat2): string {
+  const segs = parsePathD(d);
+  const next = segs.map((seg) => {
+    const cmd = seg.cmd;
+    const upper = cmd.toUpperCase();
+    const abs = cmd === upper;
+    if (upper === "Z") return seg;
+    const values = [...seg.values];
+    const arity = pathCmdArity(cmd);
+    if (arity <= 0) return seg;
+    const map = abs
+      ? (x: number, y: number) => mapPoint(m, x, y)
+      : (x: number, y: number) => mapDelta(m, x, y);
+    if (upper === "H") {
+      for (let i = 0; i < values.length; i++) {
+        const n = Number(values[i]);
+        if (!Number.isFinite(n)) continue;
+        // Approximate H as (x, 0) delta / point — keep y from matrix shear.
+        const p = abs ? mapPoint(m, n, 0) : mapDelta(m, n, 0);
+        values[i] = fmtGeomNum(p.x);
+      }
+    } else if (upper === "V") {
+      for (let i = 0; i < values.length; i++) {
+        const n = Number(values[i]);
+        if (!Number.isFinite(n)) continue;
+        const p = abs ? mapPoint(m, 0, n) : mapDelta(m, 0, n);
+        values[i] = fmtGeomNum(p.y);
+      }
+    } else if (upper === "A") {
+      for (let i = 0; i + 6 < values.length; i += 7) {
+        const rx = Number(values[i]);
+        const ry = Number(values[i + 1]);
+        const x = Number(values[i + 5]);
+        const y = Number(values[i + 6]);
+        if (Number.isFinite(rx)) values[i] = fmtGeomNum(Math.abs(rx * m.a));
+        if (Number.isFinite(ry)) values[i + 1] = fmtGeomNum(Math.abs(ry * m.d));
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          const p = map(x, y);
+          values[i + 5] = fmtGeomNum(p.x);
+          values[i + 6] = fmtGeomNum(p.y);
+        }
+      }
+    } else {
+      for (let i = 0; i + 1 < values.length; i += 2) {
+        const x = Number(values[i]);
+        const y = Number(values[i + 1]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const p = map(x, y);
+        values[i] = fmtGeomNum(p.x);
+        values[i + 1] = fmtGeomNum(p.y);
       }
     }
-    return null;
+    return { cmd, values };
+  });
+  return serializePathD(next);
+}
+
+function offsetPointsByMatrix(points: string, m: Mat2): string {
+  const nums = points.trim().split(/[\s,]+/).filter(Boolean);
+  if (nums.length < 2) return points;
+  const out: string[] = [];
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    const x = Number(nums[i]);
+    const y = Number(nums[i + 1]);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      out.push(nums[i]!, nums[i + 1]!);
+      continue;
+    }
+    const p = mapPoint(m, x, y);
+    out.push(fmtGeomNum(p.x), fmtGeomNum(p.y));
   }
-  const translate = /translate\(\s*([-\d.eE+]+)(?:[\s,]+([-\d.eE+]+))?\s*\)/i.exec(
-    transform
-  );
-  if (!translate) return null;
-  return {
-    tx: Number(translate[1]) || 0,
-    ty: Number(translate[2] ?? 0) || 0,
-  };
+  if (nums.length % 2 === 1) out.push(nums[nums.length - 1]!);
+  return out.join(" ");
+}
+
+/**
+ * Geometry attrs as currently drawn (base attrs + ephemeral move/resize transform).
+ * Used for the live attribute panel while SvgCanvas has not yet baked on mouseup.
+ */
+export function liveGeomAttrsFromElement(
+  el: Element
+): Record<string, string> {
+  const tag = localTagName(el.tagName);
+  const names = GEOM_ATTRS[tag] ?? [];
+  const base: Record<string, string> = {};
+  for (const name of names) {
+    const v = el.getAttribute(name);
+    if (v != null) base[name] = v;
+  }
+  const m = readElementTransformMatrix(el);
+  if (!m) return base;
+
+  if (tag === "path") {
+    return {
+      ...base,
+      d: offsetPathDByMatrix(base.d ?? "", m),
+    };
+  }
+  if (tag === "circle") {
+    const cx = Number(base.cx);
+    const cy = Number(base.cy);
+    const r = Number(base.r);
+    const out = { ...base };
+    if (Number.isFinite(cx) && Number.isFinite(cy)) {
+      const c = mapPoint(m, cx, cy);
+      out.cx = fmtGeomNum(c.x);
+      out.cy = fmtGeomNum(c.y);
+    }
+    if (Number.isFinite(r)) {
+      // Match SvgCanvas remap: r = min of scaled bbox half-axes.
+      const w = Math.abs(m.a) * 2 * r;
+      const h = Math.abs(m.d) * 2 * r;
+      out.r = fmtGeomNum(Math.min(w, h) / 2);
+    }
+    return out;
+  }
+  if (tag === "ellipse") {
+    const cx = Number(base.cx);
+    const cy = Number(base.cy);
+    const rx = Number(base.rx);
+    const ry = Number(base.ry);
+    const out = { ...base };
+    if (Number.isFinite(cx) && Number.isFinite(cy)) {
+      const c = mapPoint(m, cx, cy);
+      out.cx = fmtGeomNum(c.x);
+      out.cy = fmtGeomNum(c.y);
+    }
+    if (Number.isFinite(rx)) out.rx = fmtGeomNum(Math.abs(rx * m.a));
+    if (Number.isFinite(ry)) out.ry = fmtGeomNum(Math.abs(ry * m.d));
+    return out;
+  }
+  if (tag === "rect") {
+    const x = Number(base.x);
+    const y = Number(base.y);
+    const w = Number(base.width);
+    const h = Number(base.height);
+    const out = { ...base };
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      const p = mapPoint(m, x, y);
+      let nw = Number.isFinite(w) ? w * m.a : 0;
+      let nh = Number.isFinite(h) ? h * m.d : 0;
+      let nx = p.x;
+      let ny = p.y;
+      if (nw < 0) {
+        nx += nw;
+        nw = -nw;
+      }
+      if (nh < 0) {
+        ny += nh;
+        nh = -nh;
+      }
+      out.x = fmtGeomNum(nx);
+      out.y = fmtGeomNum(ny);
+      if (Number.isFinite(w)) out.width = fmtGeomNum(nw);
+      if (Number.isFinite(h)) out.height = fmtGeomNum(nh);
+    }
+    return out;
+  }
+  if (tag === "polygon" || tag === "polyline") {
+    return {
+      ...base,
+      points: offsetPointsByMatrix(base.points ?? "", m),
+    };
+  }
+  return base;
 }
 
 /** Offset absolute path commands by a canvas drag translate. */

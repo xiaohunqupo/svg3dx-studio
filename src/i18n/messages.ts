@@ -254,8 +254,6 @@ export const messages: Record<Locale, MessageTree> = {
       sectionProfileEmpty: "截面至少需要一个二维图形",
       sectionProfilePickShape: "选中左侧图形以编辑属性",
       sectionProfilePreview: "轮廓预览",
-      sectionProfilePathHint:
-        "单击选择图形；双击进入节点编辑。编辑中：单击边切换高亮边，双击边加点；拖动夹点改形，双击夹点切换直线/曲线；点空白处退出。",
       sectionProfileDeleteNode: "删除节点",
       paramDefs: "参数定义",
       paramDefGroup: "参数定义组",
@@ -697,8 +695,6 @@ export const messages: Record<Locale, MessageTree> = {
       sectionProfileEmpty: "Section needs at least one 2D shape",
       sectionProfilePickShape: "Select a shape on the left to edit attributes",
       sectionProfilePreview: "Profile preview",
-      sectionProfilePathHint:
-        "Click to select a shape; double-click to enter node edit. While editing: click an edge to highlight it, double-click an edge to add a node; drag grips to reshape, double-click a grip to toggle straight/curve; click empty space to leave.",
       sectionProfileDeleteNode: "Delete node",
       paramDefs: "Param definitions",
       paramDefGroup: "Param group",

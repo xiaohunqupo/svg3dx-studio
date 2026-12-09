@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import SvgCanvas from "@svgedit/svgcanvas";
 import {
+  CutIcon,
   DeleteIcon,
+  FileCopyIcon,
+  FilePasteIcon,
   LayersIcon,
   MoreIcon,
 } from "tdesign-icons-vue-next";
@@ -11,7 +14,17 @@ import { useI18n, locale } from "@/i18n";
 import ExprAttrInput from "@/components/ExprAttrInput.vue";
 import VecRgbInput from "@/components/VecRgbInput.vue";
 import { PathIcon } from "@/components/icons/lucideIcons";
-import { menuPrefixIcon } from "@/utils/menuIcon";
+import {
+  markLastDivider,
+  menuContentWithShortcut,
+  menuPrefixIcon,
+} from "@/utils/menuIcon";
+import {
+  copyShortcut,
+  cutShortcut,
+  deleteShortcut,
+  pasteShortcut,
+} from "@/utils/menuShortcuts";
 import {
   SECTION_SHAPE_MENU,
   SECTION_SHAPE_SNIPPETS,
@@ -22,11 +35,9 @@ import {
   buildShapeXml,
   extractShapesFromSvg,
   geomAttrsForTag,
-  offsetPathDByTranslate,
-  offsetPointsByTranslate,
+  liveGeomAttrsFromElement,
   parseElementAttrs,
   parseSectionShapeDrafts,
-  readEphemeralTranslate,
   SECTION_AXES_GROUP_ID,
   SECTION_SHAPE_EDIT_TAGS,
   sectionAxesMarkupForFrame,
@@ -306,6 +317,44 @@ function isBlankCanvasTarget(el: Element | null | undefined): boolean {
  * Disable SvgCanvas “second click → pathedit”, and stop leaving node-edit
  * when the click is on the path / edge / grips (only blank exits).
  */
+/**
+ * SvgCanvas free-resize scales circles non-uniformly (looks elliptical), then
+ * mouseup remaps with `r = min(w,h)/2` — preview ≠ result. Force Shift-lock
+ * aspect (sx=sy) while a circle grip is dragged.
+ */
+let circleAspectLockHost: HTMLElement | null = null;
+
+function forceCircleResizeAspect(ev: Event): void {
+  if (!(ev instanceof MouseEvent) || ev.shiftKey) return;
+  if (canvasMode() !== "resize") return;
+  const sel = (canvas?.getSelectedElements?.() ?? []).find(
+    (e): e is Element => !!e && e.nodeType === 1
+  );
+  if (!sel || (sel.localName || "").toLowerCase() !== "circle") return;
+  try {
+    Object.defineProperty(ev, "shiftKey", {
+      configurable: true,
+      get: () => true,
+    });
+  } catch {
+    /* ignore — older engines may reject redefine */
+  }
+}
+
+function bindCircleResizeAspectLock(host: HTMLElement): void {
+  unbindCircleResizeAspectLock();
+  circleAspectLockHost = host;
+  // Capture before SvgCanvas's bubble listeners on the same container.
+  host.addEventListener("mousemove", forceCircleResizeAspect, true);
+}
+
+function unbindCircleResizeAspectLock(): void {
+  const host = circleAspectLockHost;
+  if (!host) return;
+  host.removeEventListener("mousemove", forceCircleResizeAspect, true);
+  circleAspectLockHost = null;
+}
+
 function installClickSelectPolicy(c: SvgCanvasHost): void {
   const pa = c.pathActions as
     | (NonNullable<SvgCanvasHost["pathActions"]> & {
@@ -637,6 +686,7 @@ function nextShapeId(): string {
 
 function destroyCanvas(): void {
   unbindCanvasNavigation();
+  unbindCircleResizeAspectLock();
   if (propsRefreshRaf) {
     window.cancelAnimationFrame(propsRefreshRaf);
     propsRefreshRaf = 0;
@@ -977,6 +1027,7 @@ async function mountCanvas(): Promise<void> {
     canvas.bind("selected", onCanvasSelected);
     canvas.bind("transition", onCanvasTransition);
     bindCanvasNavigation(host);
+    bindCircleResizeAspectLock(host);
     ready.value = true;
   } catch (e) {
     console.error(e);
@@ -1125,36 +1176,23 @@ function refreshPropsFromLiveShape(): void {
   if (!el) return;
 
   const tag = (el.localName || "").toLowerCase();
-  // Select-mode drag keeps a temporary translate until mouseUp bakes it.
-  const pan = readEphemeralTranslate(el);
+  if (!SECTION_SHAPE_EDIT_TAGS.has(tag)) return;
+  // Include ephemeral move/resize transforms so the panel tracks grip drags.
+  const live = liveGeomAttrsFromElement(el);
   if (tag === "path") {
-    let d = el.getAttribute("d") ?? "";
-    if (pan) d = offsetPathDByTranslate(d, pan.tx, pan.ty);
+    const d = live.d ?? "";
     if (serializePathD(pathSegDraft.value) === d && attrDraft.value.d === d) {
       return;
     }
-    attrDraft.value = { ...attrDraft.value, d };
+    attrDraft.value = { ...attrDraft.value, ...live, d };
     pathSegDraft.value = parsePathD(d);
     return;
   }
-  if (!SECTION_SHAPE_EDIT_TAGS.has(tag)) return;
-  const names = geomAttrsForTag(tag);
   let changed = false;
   const next = { ...attrDraft.value };
-  for (const name of names) {
-    let v = el.getAttribute(name);
+  for (const name of geomAttrsForTag(tag)) {
+    const v = live[name];
     if (v == null) continue;
-    if (pan) {
-      if (name === "points") {
-        v = offsetPointsByTranslate(v, pan.tx, pan.ty);
-      } else {
-        const n = Number(v);
-        if (Number.isFinite(n)) {
-          if (name === "x" || name === "cx") v = String(n + pan.tx);
-          else if (name === "y" || name === "cy") v = String(n + pan.ty);
-        }
-      }
-    }
     if (next[name] !== v) {
       next[name] = v;
       changed = true;
@@ -1286,15 +1324,8 @@ function syncDraftsFromCanvas(): void {
   }
 }
 
-async function remountFromDrafts(): Promise<void> {
-  suppressCanvasSync = true;
-  await mountCanvas();
-  suppressCanvasSync = false;
-}
-
-function onTreeActive(vals: Array<string | number | bigint>): void {
-  const id = String(vals[0] ?? "__section__");
-  activateDraft(id);
+/** Mirror tree selection onto the SvgCanvas dashed selector / grips. */
+function syncCanvasSelectionToDraft(id: string): void {
   if (!canvas) return;
   const c = canvas as SvgCanvasHost & {
     clearSelection?: () => void;
@@ -1302,7 +1333,6 @@ function onTreeActive(vals: Array<string | number | bigint>): void {
     selectOnly?: (els: Element[], showGrips?: boolean) => void;
     setMode?: (mode: string) => void;
   };
-  // Section root: clear canvas selection so the dashed box matches the tree.
   if (id === "__section__") {
     try {
       if (canvasMode() === "pathedit") {
@@ -1316,7 +1346,6 @@ function onTreeActive(vals: Array<string | number | bigint>): void {
     }
     return;
   }
-  // Mirror tree → canvas selection when possible.
   const root = canvas.getSvgContent?.() as Element | null;
   if (!root) return;
   const el = listContentShapes(root).find(
@@ -1332,6 +1361,20 @@ function onTreeActive(vals: Array<string | number | bigint>): void {
   } catch {
     /* ignore */
   }
+}
+
+async function remountFromDrafts(): Promise<void> {
+  suppressCanvasSync = true;
+  await mountCanvas();
+  suppressCanvasSync = false;
+  // Remount clears SvgCanvas selection — restore to match the tree.
+  syncCanvasSelectionToDraft(selectedId.value);
+}
+
+function onTreeActive(vals: Array<string | number | bigint>): void {
+  const id = String(vals[0] ?? "__section__");
+  activateDraft(id);
+  syncCanvasSelectionToDraft(id);
 }
 
 function addShape(kind: string): void {
@@ -1356,6 +1399,44 @@ function removeShape(id: string): void {
   void remountFromDrafts();
 }
 
+/** In-dialog clipboard for section profile shapes (session-local). */
+type ShapeClipboard = { tag: string; xml: string };
+let shapeClipboard: ShapeClipboard | null = null;
+const shapeClipboardEpoch = ref(0);
+
+function copySelectedShape(): boolean {
+  const id = selectedId.value;
+  if (!id || id === "__section__") return false;
+  syncDraftsFromCanvas();
+  const d = drafts.value.find((row) => row.id === id);
+  if (!d) return false;
+  shapeClipboard = { tag: d.tag, xml: d.xml };
+  shapeClipboardEpoch.value += 1;
+  return true;
+}
+
+function cutSelectedShape(): boolean {
+  const id = selectedId.value;
+  if (!copySelectedShape()) return false;
+  removeShape(id);
+  return true;
+}
+
+function pasteShape(): boolean {
+  if (!shapeClipboard) return false;
+  syncDraftsFromCanvas();
+  const id = nextShapeId();
+  // Flat section tree: always append under the section root (last child).
+  drafts.value = [
+    ...drafts.value,
+    { id, tag: shapeClipboard.tag, xml: shapeClipboard.xml },
+  ];
+  selectedId.value = id;
+  actived.value = [id];
+  void remountFromDrafts();
+  return true;
+}
+
 function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
   return items.map((p) => ({
     content: locale.value === "zh" ? p.labelZh : p.labelEn,
@@ -1364,23 +1445,66 @@ function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
   }));
 }
 
-/** Flat insert menu — no nested “2D shapes” group; modes belong on the canvas. */
-const sectionRootMoreOptions = computed<DropdownOption[]>(() =>
-  pathInsertMenuOptions(SECTION_SHAPE_MENU)
-);
+function pasteMenuOption(): DropdownOption {
+  void shapeClipboardEpoch.value;
+  const label = t("app.paste");
+  return {
+    content: menuContentWithShortcut(label, pasteShortcut),
+    label,
+    value: "paste",
+    disabled: !shapeClipboard,
+    prefixIcon: menuPrefixIcon(FilePasteIcon),
+  };
+}
 
-const shapeMoreOptions = computed<DropdownOption[]>(() => [
-  {
-    content: t("app.deleteNode"),
-    value: "delete",
-    theme: "error",
-    prefixIcon: menuPrefixIcon(DeleteIcon),
-  },
-]);
+/** Flat insert menu — no nested “2D shapes” group; modes belong on the canvas. */
+const sectionRootMoreOptions = computed<DropdownOption[]>(() => {
+  const opts = pathInsertMenuOptions(SECTION_SHAPE_MENU);
+  markLastDivider(opts);
+  opts.push(pasteMenuOption());
+  return opts;
+});
+
+const shapeMoreOptions = computed<DropdownOption[]>(() => {
+  void shapeClipboardEpoch.value;
+  const copyLabel = t("app.copy");
+  const cutLabel = t("app.cut");
+  const deleteLabel = t("app.deleteNode");
+  const clip: DropdownOption[] = [
+    {
+      content: menuContentWithShortcut(copyLabel, copyShortcut),
+      label: copyLabel,
+      value: "copy",
+      prefixIcon: menuPrefixIcon(FileCopyIcon),
+    },
+    {
+      content: menuContentWithShortcut(cutLabel, cutShortcut),
+      label: cutLabel,
+      value: "cut",
+      prefixIcon: menuPrefixIcon(CutIcon),
+    },
+    pasteMenuOption(),
+  ];
+  markLastDivider(clip);
+  return [
+    ...clip,
+    {
+      content: menuContentWithShortcut(deleteLabel, deleteShortcut),
+      label: deleteLabel,
+      value: "delete",
+      theme: "error",
+      prefixIcon: menuPrefixIcon(DeleteIcon),
+    },
+  ];
+});
 
 function onRootMoreClick(item: { value?: string | number | object }): void {
   const value = item?.value;
   if (typeof value !== "string") return;
+  if (value === "paste") {
+    pasteShape();
+    return;
+  }
   if (value.startsWith("svg-")) addShape(value);
 }
 
@@ -1388,7 +1512,59 @@ function onShapeMoreClick(
   shapeId: string,
   item: { value?: string | number | object }
 ): void {
-  if (item?.value === "delete") removeShape(shapeId);
+  const value = item?.value;
+  if (value === "delete") {
+    removeShape(shapeId);
+    return;
+  }
+  // Menu is on a shape row — ensure that shape is active for clipboard ops.
+  if (selectedId.value !== shapeId) {
+    activateDraft(shapeId);
+  }
+  if (value === "copy") copySelectedShape();
+  else if (value === "cut") cutSelectedShape();
+  else if (value === "paste") pasteShape();
+}
+
+function isProfileShortcutFieldTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  return !!el?.closest?.(
+    "input, textarea, select, [contenteditable='true']"
+  );
+}
+
+/** Steal C/X/V/Del from EditView while this dialog is open. */
+function onProfileKeydown(e: KeyboardEvent): void {
+  if (!props.visible) return;
+  if (isProfileShortcutFieldTarget(e.target)) return;
+
+  const mod = e.ctrlKey || e.metaKey;
+  if (!mod && !e.altKey && !e.shiftKey && e.key === "Delete") {
+    if (selectedId.value === "__section__") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    removeShape(selectedId.value);
+    return;
+  }
+
+  if (!mod || e.altKey || e.shiftKey) return;
+  const key = e.key.toLowerCase();
+  if (key === "c") {
+    if (selectedId.value === "__section__") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    copySelectedShape();
+  } else if (key === "x") {
+    if (selectedId.value === "__section__") return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    cutSelectedShape();
+  } else if (key === "v") {
+    if (!shapeClipboard) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    pasteShape();
+  }
 }
 
 function commitSelectedAttrs(): void {
@@ -1559,8 +1735,10 @@ watch(
   () => props.visible,
   (open) => {
     if (open) {
+      window.addEventListener("keydown", onProfileKeydown, true);
       void openAndMount();
     } else {
+      window.removeEventListener("keydown", onProfileKeydown, true);
       dialogOpened.value = false;
       resizeObs?.disconnect();
       resizeObs = null;
@@ -1571,7 +1749,14 @@ watch(
   }
 );
 
+onMounted(() => {
+  if (props.visible) {
+    window.addEventListener("keydown", onProfileKeydown, true);
+  }
+});
+
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onProfileKeydown, true);
   resizeObs?.disconnect();
   destroyCanvas();
 });
@@ -1819,8 +2004,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="actions">
-      <div class="actions-hint" aria-live="polite">
-        <span>{{ t("app.sectionProfilePathHint") }}</span>
+      <div class="actions-spacer">
         <t-button
           v-if="pathEditActive"
           size="small"
@@ -1944,6 +2128,38 @@ onBeforeUnmount(() => {
   transform: scaleY(-1);
   transform-origin: center center;
 }
+/*
+ * scaleY(-1) swaps north/south on screen; SvgCanvas still assigns Y-down
+ * cursors (nw at SVG-min-y, etc.). Remap so corner/edge cursors match what
+ * the user sees. Inline style from SvgCanvas needs !important.
+ */
+.canvas-host--y-up :deep(#selectorGrip_resize_nw) {
+  cursor: sw-resize !important;
+}
+.canvas-host--y-up :deep(#selectorGrip_resize_n) {
+  cursor: s-resize !important;
+}
+.canvas-host--y-up :deep(#selectorGrip_resize_ne) {
+  cursor: se-resize !important;
+}
+.canvas-host--y-up :deep(#selectorGrip_resize_se) {
+  cursor: ne-resize !important;
+}
+.canvas-host--y-up :deep(#selectorGrip_resize_s) {
+  cursor: n-resize !important;
+}
+.canvas-host--y-up :deep(#selectorGrip_resize_sw) {
+  cursor: nw-resize !important;
+}
+/*
+ * SvgCanvas sets `cursor:url(imgPath/rotate.svg)`, but @svgedit/svgcanvas
+ * does not ship that asset — URL fails and falls back to plain auto.
+ */
+.canvas-host :deep(#selectorGrip_rotate) {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%231a1a1a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a9 9 0 1 1-2.6-6.3'/%3E%3Cpolyline points='21 3 21 9 15 9'/%3E%3C/svg%3E")
+      12 12,
+    grab !important;
+}
 /* SvgCanvas paints a white #canvasBackground rect — keep it on theme. */
 .canvas-host :deep(#canvasBackground > rect) {
   fill: var(--td-bg-color-container) !important;
@@ -2047,17 +2263,10 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-top: 12px;
 }
-.actions-hint {
+.actions-spacer {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
-  gap: 8px 12px;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--td-text-color-secondary);
-  text-align: center;
 }
 </style>
