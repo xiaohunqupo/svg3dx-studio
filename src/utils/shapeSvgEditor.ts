@@ -616,6 +616,76 @@ export function liveGeomAttrsFromElement(
   return base;
 }
 
+/**
+ * Snapshot of geometric attrs before a resize gesture (SvgCanvas base).
+ * Used so each mousemove can restore the base, let SvgCanvas re-apply scale,
+ * then bake remapped attrs for a non-stretched live preview.
+ */
+export function readGeomAttrsFromElement(
+  el: Element
+): Record<string, string> {
+  const tag = localTagName(el.tagName);
+  const names = GEOM_ATTRS[tag] ?? [];
+  const out: Record<string, string> = {};
+  for (const name of names) {
+    const v = el.getAttribute(name);
+    if (v != null) out[name] = v;
+  }
+  return out;
+}
+
+export function writeGeomAttrsToElement(
+  el: Element,
+  attrs: Record<string, string>
+): void {
+  for (const [name, v] of Object.entries(attrs)) {
+    el.setAttribute(name, v);
+  }
+}
+
+/**
+ * Remap ephemeral resize/move transform into geometric attrs and reset the
+ * trailing SvgCanvas resize transform triplet to identity. Keeps stroke width
+ * stable and matches mouseup recalculation (esp. circle → min radius).
+ */
+export function bakeLiveResizePreview(el: Element): boolean {
+  const m = readElementTransformMatrix(el);
+  if (!m || isIdentityMat(m)) return false;
+  const live = liveGeomAttrsFromElement(el);
+  const tag = localTagName(el.tagName);
+  const names = GEOM_ATTRS[tag] ?? [];
+  if (!names.length) return false;
+  for (const name of names) {
+    const v = live[name];
+    if (v != null) el.setAttribute(name, v);
+  }
+  resetResizeTransformSlots(el);
+  return true;
+}
+
+/** Keep last 3 transform slots (translate/scale/translate) as identity. */
+function resetResizeTransformSlots(el: Element): void {
+  const svg = el.ownerSVGElement;
+  const list = (el as SVGGraphicsElement).transform?.baseVal;
+  if (!svg || !list) {
+    el.removeAttribute("transform");
+    return;
+  }
+  while (list.numberOfItems < 3) {
+    list.appendItem(svg.createSVGTransform());
+  }
+  const n = list.numberOfItems;
+  const t0 = svg.createSVGTransform();
+  t0.setTranslate(0, 0);
+  const s = svg.createSVGTransform();
+  s.setScale(1, 1);
+  const t1 = svg.createSVGTransform();
+  t1.setTranslate(0, 0);
+  list.replaceItem(t0, n - 3);
+  list.replaceItem(s, n - 2);
+  list.replaceItem(t1, n - 1);
+}
+
 /** Offset absolute path commands by a canvas drag translate. */
 export function offsetPathDByTranslate(d: string, tx: number, ty: number): string {
   if (!tx && !ty) return d;
@@ -874,9 +944,14 @@ export function extractShapeAttrUpdates(
   return updates;
 }
 
-type Bounds2D = { minX: number; minY: number; maxX: number; maxY: number };
+export type Bounds2D = {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+};
 
-function boundsFromShapeEl(el: Element): Bounds2D | null {
+export function boundsFromShapeEl(el: Element): Bounds2D | null {
   const local = localTagName(el.tagName);
   if (local === "path") return boundsFromPathD(el.getAttribute("d") ?? "");
   if (local === "circle") {
@@ -905,7 +980,7 @@ function boundsFromShapeEl(el: Element): Bounds2D | null {
   return null;
 }
 
-function unionBounds(boxes: Bounds2D[]): Bounds2D | null {
+export function unionBounds(boxes: Bounds2D[]): Bounds2D | null {
   if (!boxes.length) return null;
   let minX = Infinity;
   let minY = Infinity;
@@ -919,6 +994,17 @@ function unionBounds(boxes: Bounds2D[]): Bounds2D | null {
   }
   if (!Number.isFinite(minX)) return null;
   return { minX, minY, maxX, maxY };
+}
+
+/** Bounds of a single shape element markup (`<path…/>` etc.) in SVG user space. */
+export function boundsFromShapeXml(elementXml: string): Bounds2D | null {
+  const doc = new DOMParser().parseFromString(
+    `<svg xmlns="http://www.w3.org/2000/svg">${elementXml}</svg>`,
+    "image/svg+xml"
+  );
+  const el = doc.documentElement?.firstElementChild;
+  if (!el) return null;
+  return boundsFromShapeEl(el);
 }
 
 /** Content-fitted viewBox; numbers stay SVG user space (no Y flip). */

@@ -3589,7 +3589,9 @@ onBeforeUnmount(() => {
           <SectionProfileEditorDialog
             v-model:visible="sectionEditorOpen"
             :section-xml="sectionEditorXml"
+            :show-smart-toolbar="showSmartToolbar"
             @confirm="onSectionProfileConfirm"
+            @hide-smart-toolbar="setShowSmartToolbar(false)"
           />
           <OptimizeDialog
             v-model:visible="optimizeDialogVisible"

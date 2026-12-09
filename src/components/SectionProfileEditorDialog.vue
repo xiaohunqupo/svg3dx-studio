@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  type Component,
+} from "vue";
 import SvgCanvas from "@svgedit/svgcanvas";
 import {
   CutIcon,
@@ -13,7 +21,16 @@ import { type DropdownOption, type TreeNodeModel } from "tdesign-vue-next";
 import { useI18n, locale } from "@/i18n";
 import ExprAttrInput from "@/components/ExprAttrInput.vue";
 import VecRgbInput from "@/components/VecRgbInput.vue";
-import { PathIcon } from "@/components/icons/lucideIcons";
+import SmartNodeToolbar from "@/components/SmartNodeToolbar.vue";
+import type { SmartToolbarSpec } from "@/components/NodeTreePanel.vue";
+import {
+  FrameHighlightIcon,
+  PathIcon,
+  SvgCircleIcon,
+  SvgEllipseIcon,
+  SvgPolygonIcon,
+  SvgRectIcon,
+} from "@/components/icons/lucideIcons";
 import {
   markLastDivider,
   menuContentWithShortcut,
@@ -31,17 +48,24 @@ import {
   type PathInsertMenuItem,
 } from "@/utils/svgEdit";
 import {
+  boundsFromShapeEl,
+  boundsFromShapeXml,
   buildEditorFrame,
   buildShapeXml,
   extractShapesFromSvg,
   geomAttrsForTag,
+  bakeLiveResizePreview,
   liveGeomAttrsFromElement,
   parseElementAttrs,
   parseSectionShapeDrafts,
+  readGeomAttrsFromElement,
   SECTION_AXES_GROUP_ID,
   SECTION_SHAPE_EDIT_TAGS,
   sectionAxesMarkupForFrame,
   serializeSectionShapeDrafts,
+  unionBounds,
+  writeGeomAttrsToElement,
+  type Bounds2D,
   type EditorFrame,
   type SectionShapeDraft,
   wrapShapesInSvg,
@@ -62,15 +86,21 @@ import {
 } from "@/utils/pathNodeInsert";
 import { DEFAULT_FILL_HEX } from "@/utils/fillColor";
 
-const props = defineProps<{
-  visible: boolean;
-  /** Full `<s3dx:section>…</s3dx:section>` markup. */
-  sectionXml: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    visible: boolean;
+    /** Full `<s3dx:section>…</s3dx:section>` markup. */
+    sectionXml: string;
+    /** Follow Edit page View → Smart toolbar. */
+    showSmartToolbar?: boolean;
+  }>(),
+  { showSmartToolbar: true }
+);
 
 const emit = defineEmits<{
   "update:visible": [value: boolean];
   confirm: [childrenXml: string];
+  "hide-smart-toolbar": [];
 }>();
 
 const { t, elementLabel } = useI18n();
@@ -107,6 +137,55 @@ const ZOOM_MIN = 0.05;
 const ZOOM_MAX = 64;
 /** Orbit-like wheel factor (~same feel as Three OrbitControls dolly). */
 const ZOOM_WHEEL_FACTOR = 1.08;
+/** On-screen length target for the corner scale bar (px). */
+const SCALE_BAR_TARGET_PX = 96;
+
+/** Live scale-bar overlay (HTML, outside Y-up flip). */
+const scaleBar = ref<{ px: number; label: string } | null>(null);
+/** Same idea as InteractHost: auto pan/zoom to the selected shape. */
+const frameOnHighlight = ref(true);
+/**
+ * Tree→canvas `selectOnly` also fires `selected` — skip a second frame there.
+ * Canvas picks defer framing until pointerup so drag deltas stay correct.
+ */
+let ignoreCanvasSelectionFrame = false;
+let pendingCanvasFrame = false;
+let frameGestureStart: { x: number; y: number } | null = null;
+let frameGestureMoved = false;
+const FRAME_GESTURE_SLOP_PX = 5;
+
+/** Nice 1/2/5×10^n length in SVG user units for ~targetPx at current zoom. */
+function niceScaleUnits(rough: number): number {
+  if (!(rough > 0) || !Number.isFinite(rough)) return 1;
+  const exp = 10 ** Math.floor(Math.log10(rough));
+  const n = rough / exp;
+  const nice = n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10;
+  return nice * exp;
+}
+
+function formatScaleLabel(units: number): string {
+  if (units >= 100) return String(Math.round(units));
+  if (units >= 1) {
+    const r = Math.round(units * 100) / 100;
+    return String(r);
+  }
+  return String(Number(units.toPrecision(2)));
+}
+
+function updateScaleBar(): void {
+  const z = navZoom;
+  if (!(z > 0) || !Number.isFinite(z)) {
+    scaleBar.value = null;
+    return;
+  }
+  // navZoom = screen px per SVG user unit (contentW·z px for contentW units).
+  const units = niceScaleUnits(SCALE_BAR_TARGET_PX / z);
+  const px = units * z;
+  scaleBar.value = {
+    px: Math.max(28, Math.min(px, 220)),
+    label: formatScaleLabel(units),
+  };
+}
 
 type SvgCanvasHost = InstanceType<typeof SvgCanvas> & {
   updateCanvas?: (cw: number, ch: number) => {
@@ -318,11 +397,15 @@ function isBlankCanvasTarget(el: Element | null | undefined): boolean {
  * when the click is on the path / edge / grips (only blank exits).
  */
 /**
- * SvgCanvas free-resize scales circles non-uniformly (looks elliptical), then
- * mouseup remaps with `r = min(w,h)/2` — preview ≠ result. Force Shift-lock
- * aspect (sx=sy) while a circle grip is dragged.
+ * SvgCanvas free-resize scales via transform (stroke scales, circles look
+ * elliptical) then mouseup remaps attrs. Keep a geom baseline so each move can
+ * restore → let SvgCanvas scale → bake remapped attrs for a live preview.
  */
-let circleAspectLockHost: HTMLElement | null = null;
+let resizePreviewHost: HTMLElement | null = null;
+let resizeGeomBase: {
+  el: Element;
+  attrs: Record<string, string>;
+} | null = null;
 
 function forceCircleResizeAspect(ev: Event): void {
   if (!(ev instanceof MouseEvent) || ev.shiftKey) return;
@@ -341,18 +424,72 @@ function forceCircleResizeAspect(ev: Event): void {
   }
 }
 
-function bindCircleResizeAspectLock(host: HTMLElement): void {
-  unbindCircleResizeAspectLock();
-  circleAspectLockHost = host;
-  // Capture before SvgCanvas's bubble listeners on the same container.
-  host.addEventListener("mousemove", forceCircleResizeAspect, true);
+function restoreResizeGeomBase(): void {
+  if (!resizeGeomBase) return;
+  const { el, attrs } = resizeGeomBase;
+  if (!el.isConnected) {
+    resizeGeomBase = null;
+    return;
+  }
+  writeGeomAttrsToElement(el, attrs);
 }
 
-function unbindCircleResizeAspectLock(): void {
-  const host = circleAspectLockHost;
+function clearResizeGeomBase(): void {
+  resizeGeomBase = null;
+}
+
+function onResizePreviewMouseMove(ev: Event): void {
+  forceCircleResizeAspect(ev);
+  if (canvasMode() !== "resize") return;
+  // Restore pre-gesture geometry so SvgCanvas scale applies once per frame.
+  restoreResizeGeomBase();
+}
+
+function onResizePreviewMouseUp(): void {
+  clearResizeGeomBase();
+}
+
+function bakeResizePreviewFromSelection(): void {
+  if (canvasMode() !== "resize") {
+    clearResizeGeomBase();
+    return;
+  }
+  const sel = (canvas?.getSelectedElements?.() ?? []).find(
+    (e): e is Element => !!e && e.nodeType === 1
+  );
+  const el = resolveShapeElement(sel ?? null);
+  if (!el) return;
+  const tag = (el.localName || "").toLowerCase();
+  if (!SECTION_SHAPE_EDIT_TAGS.has(tag)) return;
+
+  if (!resizeGeomBase || resizeGeomBase.el !== el) {
+    // First transition of the gesture — attrs are still the pre-scale base.
+    resizeGeomBase = { el, attrs: readGeomAttrsFromElement(el) };
+  } else {
+    // Ensure bake uses the gesture baseline (capture restore already did this).
+    writeGeomAttrsToElement(el, resizeGeomBase.attrs);
+  }
+
+  if (bakeLiveResizePreview(el)) {
+    canvas?.selectorManager?.requestSelector(el)?.resize();
+  }
+}
+
+function bindResizeLivePreview(host: HTMLElement): void {
+  unbindResizeLivePreview();
+  resizePreviewHost = host;
+  // Capture before SvgCanvas bubble listeners on the same container.
+  host.addEventListener("mousemove", onResizePreviewMouseMove, true);
+  host.addEventListener("mouseup", onResizePreviewMouseUp, true);
+}
+
+function unbindResizeLivePreview(): void {
+  const host = resizePreviewHost;
   if (!host) return;
-  host.removeEventListener("mousemove", forceCircleResizeAspect, true);
-  circleAspectLockHost = null;
+  host.removeEventListener("mousemove", onResizePreviewMouseMove, true);
+  host.removeEventListener("mouseup", onResizePreviewMouseUp, true);
+  resizePreviewHost = null;
+  clearResizeGeomBase();
 }
 
 function installClickSelectPolicy(c: SvgCanvasHost): void {
@@ -686,7 +823,7 @@ function nextShapeId(): string {
 
 function destroyCanvas(): void {
   unbindCanvasNavigation();
-  unbindCircleResizeAspectLock();
+  unbindResizeLivePreview();
   if (propsRefreshRaf) {
     window.cancelAnimationFrame(propsRefreshRaf);
     propsRefreshRaf = 0;
@@ -704,6 +841,7 @@ function destroyCanvas(): void {
   panActive = false;
   panStartClient = null;
   panStartPan = null;
+  scaleBar.value = null;
   if (hostRef.value) {
     hostRef.value.classList.remove("is-panning");
     hostRef.value.innerHTML = "";
@@ -831,6 +969,7 @@ function applyCamera(hostW: number, hostH: number): void {
   }
 
   resizeSelectors();
+  updateScaleBar();
 }
 
 function resetCameraToFit(hostW: number, hostH: number): void {
@@ -842,6 +981,194 @@ function resetCameraToFit(hostW: number, hostH: number): void {
   navPanX = 0;
   navPanY = 0;
   applyCamera(hostW, hostH);
+}
+
+/** Live geometry bounds for one stamped shape element. */
+function boundsFromLiveShape(el: Element): Bounds2D | null {
+  const attrs = liveGeomAttrsFromElement(el);
+  const tag = (el.localName || "").toLowerCase();
+  const fromLive = boundsFromShapeXml(buildShapeXml(tag, attrs));
+  if (fromLive) return fromLive;
+  return boundsFromShapeEl(el);
+}
+
+/** Bounds for the current tree selection (one shape, or all under section). */
+function boundsForSelection(id: string): Bounds2D | null {
+  const root = canvas?.getSvgContent?.() as Element | null;
+  if (id === "__section__") {
+    if (root) {
+      const liveBoxes = listContentShapes(root)
+        .map((el) => boundsFromLiveShape(el))
+        .filter((b): b is Bounds2D => !!b);
+      const united = unionBounds(liveBoxes);
+      if (united) return united;
+    }
+    const boxes = drafts.value
+      .map((d) => boundsFromShapeXml(d.xml))
+      .filter((b): b is Bounds2D => !!b);
+    return unionBounds(boxes);
+  }
+  // Prefer live DOM (attrs may include baked pose); fall back to draft xml.
+  const live = root
+    ? listContentShapes(root).find(
+        (n) => n.getAttribute(SHAPE_ID_ATTR) === id
+      )
+    : null;
+  if (live) {
+    const box = boundsFromLiveShape(live);
+    if (box) return box;
+  }
+  const draft = drafts.value.find((d) => d.id === id);
+  return draft ? boundsFromShapeXml(draft.xml) : null;
+}
+
+/**
+ * Grow the session viewBox so `box` is not clipped (shapes may have moved
+ * outside the open-time frame). Keeps existing coverage; only expands.
+ */
+function ensureFrameContains(box: Bounds2D): void {
+  if (!editorFrame) return;
+  const s = editorFrame.section;
+  const span = Math.max(box.maxX - box.minX, box.maxY - box.minY, 1);
+  const pad = span * 0.08;
+  const minX = Math.min(s.minX, box.minX - pad);
+  const minY = Math.min(s.minY, box.minY - pad);
+  const maxX = Math.max(s.minX + s.width, box.maxX + pad);
+  const maxY = Math.max(s.minY + s.height, box.maxY + pad);
+  const width = Math.max(maxX - minX, 1);
+  const height = Math.max(maxY - minY, 1);
+  if (
+    minX === s.minX &&
+    minY === s.minY &&
+    width === s.width &&
+    height === s.height
+  ) {
+    return;
+  }
+  editorFrame = {
+    section: { minX, minY, width, height },
+    contentW: width,
+    contentH: height,
+  };
+}
+
+/**
+ * Like InteractHost `objectCenterInView`: true when the bounds center already
+ * projects near the host center (NDC-ish ±0.85). Skip auto-frame in that case.
+ */
+function boundsCenterInView(box: Bounds2D): boolean {
+  const host = hostRef.value;
+  const root = canvas?.getSvgContent?.() as SVGSVGElement | null;
+  const ctm = root?.getScreenCTM?.();
+  if (!host || !root || !ctm) return false;
+  const hr = host.getBoundingClientRect();
+  if (hr.width <= 1 || hr.height <= 1) return false;
+
+  const pt = root.createSVGPoint();
+  pt.x = (box.minX + box.maxX) / 2;
+  pt.y = (box.minY + box.maxY) / 2;
+  const screen = pt.matrixTransform(ctm);
+  if (![screen.x, screen.y].every(Number.isFinite)) return false;
+
+  const nx = ((screen.x - hr.left) / hr.width) * 2 - 1;
+  const ny = ((screen.y - hr.top) / hr.height) * 2 - 1;
+  if (![nx, ny].every(Number.isFinite)) return false;
+  return Math.abs(nx) <= 0.85 && Math.abs(ny) <= 0.85;
+}
+
+/**
+ * Fit `box` into the host (margin) and center it. Uses getScreenCTM so CSS
+ * Y-up flip is accounted for when correcting pan.
+ */
+function frameCameraToBounds(box: Bounds2D): void {
+  if (!canvas || !editorFrame || !ready.value) return;
+  const host = hostRef.value;
+  const { w: hostW, h: hostH } = measureHost();
+  if (!host || hostW <= 0 || hostH <= 0) return;
+
+  ensureFrameContains(box);
+
+  const bw = Math.max(box.maxX - box.minX, 1e-3);
+  const bh = Math.max(box.maxY - box.minY, 1e-3);
+  const fit = Math.min(hostW / bw, hostH / bh) * 0.85;
+  navZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, fit));
+  navPanX = 0;
+  navPanY = 0;
+  applyCamera(hostW, hostH);
+
+  const root = canvas.getSvgContent?.() as SVGSVGElement | null;
+  const ctm = root?.getScreenCTM?.();
+  if (!root || !ctm) return;
+
+  const cx = (box.minX + box.maxX) / 2;
+  const cy = (box.minY + box.maxY) / 2;
+  const pt = root.createSVGPoint();
+  pt.x = cx;
+  pt.y = cy;
+  const screen = pt.matrixTransform(ctm);
+  const hr = host.getBoundingClientRect();
+  const wantX = hr.left + hr.width / 2;
+  const wantY = hr.top + hr.height / 2;
+  // Match wheel-zoom / mid-button pan: CSS scaleY(-1) inverts attr-y vs screen-y.
+  navPanX += wantX - screen.x;
+  navPanY -= wantY - screen.y;
+  applyCamera(hostW, hostH);
+}
+
+function frameSelectedIfEnabled(force = false): void {
+  if (!force && !frameOnHighlight.value) return;
+  // Flush live poses so union / single-shape bounds match what is on canvas.
+  if (canvas) syncDraftsFromCanvas();
+  const id = selectedId.value;
+  const box = boundsForSelection(id);
+  if (box) {
+    // Already on-screen enough — leave the camera alone (same as 3D editor).
+    if (!force && boundsCenterInView(box)) return;
+    frameCameraToBounds(box);
+    return;
+  }
+  // Empty section — fall back to the session paper.
+  if (force) {
+    const { w, h } = measureHost();
+    resetCameraToFit(w, h);
+  }
+}
+
+function onFrameOnHighlightToggle(): void {
+  frameOnHighlight.value = !frameOnHighlight.value;
+  if (frameOnHighlight.value) frameSelectedIfEnabled(true);
+}
+
+function onFrameGesturePointerDown(ev: PointerEvent): void {
+  if (ev.button !== 0) return;
+  frameGestureStart = { x: ev.clientX, y: ev.clientY };
+  frameGestureMoved = false;
+}
+
+function onFrameGesturePointerMove(ev: PointerEvent): void {
+  if (!frameGestureStart || (ev.buttons & 1) === 0) return;
+  const dx = ev.clientX - frameGestureStart.x;
+  const dy = ev.clientY - frameGestureStart.y;
+  if (dx * dx + dy * dy > FRAME_GESTURE_SLOP_PX * FRAME_GESTURE_SLOP_PX) {
+    frameGestureMoved = true;
+    // Dragging / resizing — do not frame on release.
+    pendingCanvasFrame = false;
+  }
+}
+
+function onFrameGesturePointerUp(ev: PointerEvent): void {
+  if (ev.button !== 0) return;
+  const shouldFrame = pendingCanvasFrame && !frameGestureMoved;
+  pendingCanvasFrame = false;
+  frameGestureStart = null;
+  frameGestureMoved = false;
+  if (shouldFrame) frameSelectedIfEnabled();
+}
+
+function onFrameGesturePointerCancel(): void {
+  pendingCanvasFrame = false;
+  frameGestureStart = null;
+  frameGestureMoved = false;
 }
 
 function onCanvasWheel(ev: WheelEvent): void {
@@ -956,6 +1283,11 @@ function bindCanvasNavigation(host: HTMLElement): void {
   host.addEventListener("pointerdown", onPathEditPointerDownArm, true);
   host.addEventListener("mouseup", onPathEditMouseUpKeep, false);
   host.addEventListener("dblclick", onPathEditDblClick, true);
+  // Capture before SvgCanvas so we know a press is in progress when `selected` fires.
+  host.addEventListener("pointerdown", onFrameGesturePointerDown, true);
+  host.addEventListener("pointermove", onFrameGesturePointerMove, true);
+  host.addEventListener("pointerup", onFrameGesturePointerUp, true);
+  host.addEventListener("pointercancel", onFrameGesturePointerCancel, true);
 }
 
 function unbindCanvasNavigation(): void {
@@ -970,6 +1302,13 @@ function unbindCanvasNavigation(): void {
   host.removeEventListener("pointerdown", onPathEditPointerDownArm, true);
   host.removeEventListener("mouseup", onPathEditMouseUpKeep, false);
   host.removeEventListener("dblclick", onPathEditDblClick, true);
+  host.removeEventListener("pointerdown", onFrameGesturePointerDown, true);
+  host.removeEventListener("pointermove", onFrameGesturePointerMove, true);
+  host.removeEventListener("pointerup", onFrameGesturePointerUp, true);
+  host.removeEventListener("pointercancel", onFrameGesturePointerCancel, true);
+  pendingCanvasFrame = false;
+  frameGestureStart = null;
+  frameGestureMoved = false;
   navBoundHost = null;
 }
 
@@ -1027,7 +1366,7 @@ async function mountCanvas(): Promise<void> {
     canvas.bind("selected", onCanvasSelected);
     canvas.bind("transition", onCanvasTransition);
     bindCanvasNavigation(host);
-    bindCircleResizeAspectLock(host);
+    bindResizeLivePreview(host);
     ready.value = true;
   } catch (e) {
     console.error(e);
@@ -1240,6 +1579,11 @@ function onCanvasChanged(): void {
 /** Select-mode drag/resize: attrs bake on mouseUp; refresh during transition too. */
 function onCanvasTransition(): void {
   if (suppressCanvasSync) return;
+  // Any live transform means this was not a click — cancel deferred frame.
+  pendingCanvasFrame = false;
+  frameGestureMoved = true;
+  // Remap resize transform → geom attrs each frame (stroke stays stable).
+  bakeResizePreviewFromSelection();
   schedulePropsRefreshFromLive();
 }
 
@@ -1296,12 +1640,18 @@ function onCanvasSelected(elems: Element[] | Element | null | undefined): void {
       lastPathEditEl = null;
     }
     activateDraft(id);
+    if (ignoreCanvasSelectionFrame) return;
+    // While primary button is down, wait for click (pointerup without drag).
+    // Framing on mousedown stacks with move/resize and breaks drag deltas.
+    if (frameGestureStart) pendingCanvasFrame = true;
+    else frameSelectedIfEnabled();
     return;
   }
 
   // Only clear tree selection when the canvas selection is truly empty.
   if (!list.length && !live.length) {
     activateDraft("__section__");
+    pendingCanvasFrame = false;
   }
 }
 
@@ -1352,6 +1702,7 @@ function syncCanvasSelectionToDraft(id: string): void {
     (n) => n.getAttribute(SHAPE_ID_ATTR) === id
   );
   if (!el) return;
+  ignoreCanvasSelectionFrame = true;
   try {
     if (c.selectOnly) c.selectOnly([el], true);
     else {
@@ -1360,6 +1711,8 @@ function syncCanvasSelectionToDraft(id: string): void {
     }
   } catch {
     /* ignore */
+  } finally {
+    ignoreCanvasSelectionFrame = false;
   }
 }
 
@@ -1375,6 +1728,7 @@ function onTreeActive(vals: Array<string | number | bigint>): void {
   const id = String(vals[0] ?? "__section__");
   activateDraft(id);
   syncCanvasSelectionToDraft(id);
+  frameSelectedIfEnabled();
 }
 
 function addShape(kind: string): void {
@@ -1388,7 +1742,7 @@ function addShape(kind: string): void {
   drafts.value = [...drafts.value, { id, tag, xml: snippet.trim() }];
   selectedId.value = id;
   actived.value = [id];
-  void remountFromDrafts();
+  void remountFromDrafts().then(() => frameSelectedIfEnabled());
 }
 
 function removeShape(id: string): void {
@@ -1433,15 +1787,31 @@ function pasteShape(): boolean {
   ];
   selectedId.value = id;
   actived.value = [id];
-  void remountFromDrafts();
+  void remountFromDrafts().then(() => frameSelectedIfEnabled());
   return true;
+}
+
+function sectionShapeIcon(kind: string): Component {
+  switch (kind) {
+    case "svg-circle":
+      return SvgCircleIcon;
+    case "svg-rect":
+      return SvgRectIcon;
+    case "svg-ellipse":
+      return SvgEllipseIcon;
+    case "svg-polygon":
+      return SvgPolygonIcon;
+    case "svg-path":
+    default:
+      return PathIcon;
+  }
 }
 
 function pathInsertMenuOptions(items: PathInsertMenuItem[]): DropdownOption[] {
   return items.map((p) => ({
     content: locale.value === "zh" ? p.labelZh : p.labelEn,
     value: p.kind,
-    prefixIcon: menuPrefixIcon(PathIcon),
+    prefixIcon: menuPrefixIcon(sectionShapeIcon(p.kind)),
   }));
 }
 
@@ -1526,6 +1896,33 @@ function onShapeMoreClick(
   else if (value === "paste") pasteShape();
 }
 
+/** Header smart toolbar: same actions as the tree row “…” menus. */
+const smartToolbarRevision = computed(
+  () =>
+    `${selectedId.value}|${drafts.value.length}|${shapeClipboardEpoch.value}|${locale.value}`
+);
+
+function resolveProfileSmartToolbar(
+  path: string | null
+): SmartToolbarSpec {
+  const id = path ?? selectedId.value;
+  if (id === "__section__") {
+    return {
+      mode: "menu",
+      options: sectionRootMoreOptions.value,
+      onClick: onRootMoreClick,
+    };
+  }
+  if (id && drafts.value.some((d) => d.id === id)) {
+    return {
+      mode: "menu",
+      options: shapeMoreOptions.value,
+      onClick: (item) => onShapeMoreClick(id, item),
+    };
+  }
+  return { mode: "none" };
+}
+
 function isProfileShortcutFieldTarget(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
   return !!el?.closest?.(
@@ -1540,9 +1937,14 @@ function onProfileKeydown(e: KeyboardEvent): void {
 
   const mod = e.ctrlKey || e.metaKey;
   if (!mod && !e.altKey && !e.shiftKey && e.key === "Delete") {
-    if (selectedId.value === "__section__") return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    // Path node-edit: Del removes the highlighted grip, not the whole contour.
+    if (pathEditActive.value || canvasMode() === "pathedit") {
+      deletePathNode();
+      return;
+    }
+    if (selectedId.value === "__section__") return;
     removeShape(selectedId.value);
     return;
   }
@@ -1765,7 +2167,6 @@ onBeforeUnmount(() => {
 <template>
   <t-dialog
     :visible="visible"
-    :header="t('app.sectionProfileTitle')"
     :width="1080"
     :footer="false"
     destroy-on-close
@@ -1773,7 +2174,26 @@ onBeforeUnmount(() => {
     @opened="onDialogOpened"
     @update:visible="emit('update:visible', $event)"
   >
-    <div class="section-profile">
+    <template #header>
+      <div class="profile-dialog-header">
+        <span class="profile-dialog-title">{{
+          t("app.sectionProfileTitle")
+        }}</span>
+        <div
+          v-if="showSmartToolbar"
+          class="profile-dialog-toolbar"
+        >
+          <SmartNodeToolbar
+            :key="selectedId"
+            :path="selectedId"
+            :revision="smartToolbarRevision"
+            :resolve="resolveProfileSmartToolbar"
+            @hide="emit('hide-smart-toolbar')"
+          />
+        </div>
+      </div>
+    </template>
+    <div class="section-profile" @contextmenu.prevent>
       <aside class="panel panel--tree">
         <t-tree
           :data="treeData"
@@ -1865,6 +2285,30 @@ onBeforeUnmount(() => {
             space — never rewritten for storage.
           -->
           <div ref="hostRef" class="canvas-host canvas-host--y-up" />
+          <div
+            v-if="scaleBar"
+            class="canvas-scale"
+            aria-hidden="true"
+          >
+            <span class="canvas-scale__label">{{ scaleBar.label }}</span>
+            <div
+              class="canvas-scale__bar"
+              :style="{ width: `${scaleBar.px}px` }"
+            />
+          </div>
+          <t-button
+            class="frame-toggle"
+            variant="base"
+            shape="square"
+            size="small"
+            :theme="frameOnHighlight ? 'primary' : 'default'"
+            :aria-pressed="frameOnHighlight"
+            :aria-label="t('app.frameOnHighlight')"
+            :title="t('app.frameOnHighlight')"
+            @click="onFrameOnHighlightToggle"
+          >
+            <FrameHighlightIcon :size="16" />
+          </t-button>
         </div>
         <input ref="textRef" class="hidden-text" aria-hidden="true" />
       </section>
@@ -2027,6 +2471,28 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.profile-dialog-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+  padding-right: 8px;
+  box-sizing: border-box;
+}
+.profile-dialog-title {
+  flex-shrink: 0;
+  font: inherit;
+  color: inherit;
+}
+.profile-dialog-toolbar {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: min(520px, 55%);
+  z-index: 1;
+}
 .section-profile {
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr) 260px;
@@ -2109,6 +2575,47 @@ onBeforeUnmount(() => {
   justify-content: center;
   background: var(--td-bg-color-container);
 }
+.canvas-scale {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  user-select: none;
+}
+.canvas-scale__bar {
+  box-sizing: border-box;
+  height: 6px;
+  border-bottom: 2px solid var(--td-text-color-secondary);
+  border-left: 2px solid var(--td-text-color-secondary);
+  border-right: 2px solid var(--td-text-color-secondary);
+}
+.canvas-scale__label {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--td-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+/* Match InteractHost / viewer settings btn (28×28, 16px icon). */
+.frame-toggle {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 2;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+}
+.frame-toggle :deep(svg) {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
 .canvas-host {
   background: var(--td-bg-color-container);
   overflow: hidden;
@@ -2160,9 +2667,14 @@ onBeforeUnmount(() => {
       12 12,
     grab !important;
 }
-/* SvgCanvas paints a white #canvasBackground rect — keep it on theme. */
+/*
+ * SvgCanvas “paper” (#canvasBackground): match the host and drop the default
+ * black stroke — shapes may extend past the initial viewBox; the border is
+ * not a hard clip and only looked like a special forbidden region.
+ */
 .canvas-host :deep(#canvasBackground > rect) {
   fill: var(--td-bg-color-container) !important;
+  stroke: none !important;
 }
 .canvas-host :deep(#canvasBackground) {
   fill: var(--td-bg-color-container);
