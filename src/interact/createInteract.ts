@@ -164,6 +164,11 @@ export type CreateInteractOptions = Omit<CreateViewerOptions, "viewHelperClick">
    * Empty when nothing is selected and the view is not drilled in.
    */
   onDrillChange?: (crumbs: DrillCrumb[]) => void;
+  /**
+   * Double-click on a `<s3dx:section>` — open the profile editor instead of
+   * drilling into SVG shape children (same as the tree leaf).
+   */
+  onEditSection?: (path: string) => void;
 };
 
 export async function createInteract(
@@ -176,6 +181,7 @@ export async function createInteract(
     onTransformCommit,
     onTransformModeChange,
     onDrillChange,
+    onEditSection,
     ...viewerOptions
   } = options;
   const viewer = await createViewer(container, {
@@ -193,6 +199,7 @@ export async function createInteract(
     onTransformCommit,
     onTransformModeChange,
     onDrillChange,
+    onEditSection,
   });
 }
 
@@ -353,6 +360,7 @@ export class InteractViewport {
   private onTransformCommit?: (payload: TransformCommitPayload) => void;
   private onTransformModeChange?: (mode: TransformMode) => void;
   private onDrillChange?: (crumbs: DrillCrumb[]) => void;
+  private onEditSection?: (path: string) => void;
   /** Isolated node. Null = whole model, axes at the world origin. */
   private scopePath: string | null = null;
   /** Document node currently selected. May equal `scopePath` after a double-click. */
@@ -423,6 +431,7 @@ export class InteractViewport {
       onTransformCommit?: (payload: TransformCommitPayload) => void;
       onTransformModeChange?: (mode: TransformMode) => void;
       onDrillChange?: (crumbs: DrillCrumb[]) => void;
+      onEditSection?: (path: string) => void;
     } = {}
   ) {
     this.viewer = viewer;
@@ -433,6 +442,7 @@ export class InteractViewport {
     this.onTransformCommit = options.onTransformCommit;
     this.onTransformModeChange = options.onTransformModeChange;
     this.onDrillChange = options.onDrillChange;
+    this.onEditSection = options.onEditSection;
     // Meshes → OutlinePass; curve wires (line/arc/path) get color highlight inside SelectionHighlight.
     this.highlight = new SelectionHighlight((objects) => {
       this.viewer.setSelectedObjects(objects);
@@ -1479,9 +1489,16 @@ export class InteractViewport {
    *   level (tip `?`) — do not `stepUnder` again or we skip into `main`.
    * - Otherwise enter the selected direct child, or one step under the hit.
    * - Leaf kinds (`gltf`, basic solids/curves) are not enterable.
+   * - `<s3dx:section>` opens the profile editor (tree leaf) — no drill-in.
    */
   private handleDrill(event: PointerEvent): void {
+    // Already inside a section: double-click opens the editor, never children.
+    if (this.scopePath && isSectionPath(this.document, this.scopePath)) {
+      this.onEditSection?.(this.scopePath);
+      return;
+    }
     if (this.selection && this.selection === this.scopePath) {
+      if (this.openSectionEditor(this.selection)) return;
       if (isDrillLeafPath(this.document, this.selection)) return;
       if (!this.entryPath) this.entryPath = this.selection;
       this.enterLevel(this.selection, this.locationChain);
@@ -1493,6 +1510,7 @@ export class InteractViewport {
       (parentTreePath(this.selection) === this.scopePath ||
         this.isUseContentSelection(this.selection, this.scopePath))
     ) {
+      if (this.openSectionEditor(this.selection)) return;
       if (isDrillLeafPath(this.document, this.selection)) return;
       if (!this.entryPath) this.entryPath = this.selection;
       this.enterLevel(
@@ -1512,9 +1530,17 @@ export class InteractViewport {
     if (!chain.length) return;
     const node = this.stepUnder(chain);
     if (!node || node.path === this.scopePath) return;
+    if (this.openSectionEditor(node.path)) return;
     if (isDrillLeafPath(this.document, node.path)) return;
     if (!this.entryPath) this.entryPath = node.path;
     this.enterLevel(node.path, chain);
+  }
+
+  /** Section = profile editor, not a drill level. Returns true when handled. */
+  private openSectionEditor(path: string): boolean {
+    if (!isSectionPath(this.document, path)) return false;
+    this.onEditSection?.(path);
+    return true;
   }
 
   /** `defs:group` tip while scope is the model use that references it. */

@@ -3479,6 +3479,7 @@ onBeforeUnmount(() => {
                 @transform-preview="onViewportTransformPreview"
                 @transform="onViewportTransform"
                 @drill="onDrillCrumbs"
+                @edit-section="onEditSection"
               />
             </slot>
           </main>

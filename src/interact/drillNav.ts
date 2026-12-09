@@ -23,7 +23,7 @@
  * |--------------------|--------|
  * | Click entity       | Select at current level |
  * | Click empty        | Clear selection; keep formal `scopePath` |
- * | Double-click       | Enter child |
+ * | Double-click       | Enter child (`section` → profile editor) |
  * | Right double-click | Up one level |
  * | Escape             | Leave all levels |
  */

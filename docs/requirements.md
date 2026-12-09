@@ -43,7 +43,7 @@ Version line: `0.2.x` (aligned with svg3dx draft 0.2 and the matching `svg3dx-vi
 | E-7 | Animation timeline editing aligned with viewer / core (including ease) | Should |
 | E-8 | Smart node toolbar and view toggles (model / source, …) | Should |
 | E-9 | Slots for top bar / tree / source / viewport / inspector so hosts can re-skin layout | Must |
-| E-10 | **Section profile editor**: 2D canvas uses CAD axes — **X right, Y up**; attribute numbers match on-canvas position; selection box / grips coincide with geometry; origin and positive axis rays visible; wheel zoom and middle-button pan | Must |
+| E-10 | **Section profile editor**: path / profile numbers stay **SVG user space** (same as evaluated section XY — **no flip or rewrite on store**); the drawing UI presents **X right, Y up** to the author (display / hit-testing only); selection box coincides with geometry; origin and positive axis rays visible; wheel zoom and middle-button pan | Must |
 
 ### 2.3 Storage and navigation
 

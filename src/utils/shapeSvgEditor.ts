@@ -1,14 +1,10 @@
 import { isSectionPath, parentTreePath } from "@/interact/sectionProxy";
+import { DEFAULT_FILL_HEX } from "@/utils/fillColor";
 import {
   findRangeForTreePath,
   localTagName,
   nodeKindAtPath,
 } from "@/utils/nodeXmlEdit";
-import {
-  parsePathD,
-  serializePathD,
-  type PathSeg,
-} from "@/utils/pathDEdit";
 
 /** 2D leaves under `<s3dx:section>` that the SVG canvas can edit. */
 export const SECTION_SHAPE_EDIT_TAGS = new Set([
@@ -136,16 +132,11 @@ export function formatViewBox(vb: OriginViewBox): string {
 }
 
 /**
- * SvgCanvas-native editor frame: viewBox is always `0 0 contentW contentH`
- * so selectors / path grips (coord × zoom) stay aligned.
- *
- * Mapping is **translation only** (no Y flip in stored numbers). The profile
- * editor then applies one shared parent-space Y-up flip to both the content
- * SVG and the selector layer so the canvas reads **X right, Y up** while the
- * selection box stays glued to the shape. Draft / document coordinates remain
- * section space (eval: +Y with no flip).
+ * View bounds for the profile editor camera (section / SVG user space).
+ * Path numbers are never rewritten — only the view + display Y-up flip change.
  */
 export type EditorFrame = {
+  /** Origin-centered section viewBox: minX minY width height */
   section: OriginViewBox;
   contentW: number;
   contentH: number;
@@ -163,169 +154,13 @@ export function buildEditorFrame(
   };
 }
 
-/** Section (u,v) → editor SVG user units (translate so frame min → 0,0). */
-export function sectionToEditor(
-  ux: number,
-  uy: number,
-  frame: EditorFrame
-): { x: number; y: number } {
-  const { minX, minY } = frame.section;
-  return {
-    x: ux - minX,
-    y: uy - minY,
-  };
-}
-
-export function editorToSection(
-  ex: number,
-  ey: number,
-  frame: EditorFrame
-): { x: number; y: number } {
-  const { minX, minY } = frame.section;
-  return {
-    x: ex + minX,
-    y: ey + minY,
-  };
-}
-
-function mapNumericToken(
-  raw: string,
-  f: (n: number) => number
-): string {
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return raw;
-  const out = f(n);
-  return Number.isInteger(out) ? String(out) : String(Number(out.toFixed(6)));
-}
-
-/** Map path `d` between section ↔ editor (translation only; relative cmds unchanged). */
-export function transformPathD(
-  d: string,
-  frame: EditorFrame,
-  toEditor: boolean
-): string {
-  const segs = parsePathD(d);
-  const mapX = (n: number) =>
-    toEditor
-      ? sectionToEditor(n, 0, frame).x
-      : editorToSection(n, 0, frame).x;
-  const mapY = (n: number) =>
-    toEditor
-      ? sectionToEditor(0, n, frame).y
-      : editorToSection(0, n, frame).y;
-
-  const out: PathSeg[] = segs.map((seg) => {
-    const upper = seg.cmd.toUpperCase();
-    const rel = seg.cmd === seg.cmd.toLowerCase() && upper !== "Z";
-    const v = [...seg.values];
-    const set = (i: number, f: (n: number) => number) => {
-      if (v[i] !== undefined) v[i] = mapNumericToken(v[i]!, f);
-    };
-
-    if (upper === "Z") return { cmd: seg.cmd, values: v };
-    // Relative operands are deltas — translation does not change them.
-    if (rel) return { cmd: seg.cmd, values: v };
-
-    if (upper === "H") {
-      set(0, mapX);
-      return { cmd: seg.cmd, values: v };
-    }
-    if (upper === "V") {
-      set(0, mapY);
-      return { cmd: seg.cmd, values: v };
-    }
-    if (upper === "A") {
-      set(5, mapX);
-      set(6, mapY);
-      return { cmd: seg.cmd, values: v };
-    }
-
-    for (let i = 0; i + 1 < v.length; i += 2) {
-      set(i, mapX);
-      set(i + 1, mapY);
-    }
-    return { cmd: seg.cmd, values: v };
-  });
-  return serializePathD(out);
-}
-
-function transformPointsAttr(
-  points: string,
-  frame: EditorFrame,
-  toEditor: boolean
-): string {
-  const nums = points
-    .trim()
-    .split(/[\s,]+/)
-    .filter(Boolean);
-  const out: string[] = [];
-  for (let i = 0; i + 1 < nums.length; i += 2) {
-    const x = Number(nums[i]);
-    const y = Number(nums[i + 1]);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) {
-      out.push(nums[i]!, nums[i + 1]!);
-      continue;
-    }
-    const p = toEditor
-      ? sectionToEditor(x, y, frame)
-      : editorToSection(x, y, frame);
-    out.push(String(p.x), String(p.y));
-  }
-  return out.join(" ");
-}
-
-/** Transform one shape element XML between section ↔ editor coordinates. */
-export function transformShapeXml(
-  elementXml: string,
-  frame: EditorFrame,
-  toEditor: boolean
-): string {
-  const doc = new DOMParser().parseFromString(
-    `<svg xmlns="http://www.w3.org/2000/svg">${elementXml}</svg>`,
-    "image/svg+xml"
-  );
-  const el = doc.documentElement?.firstElementChild;
-  if (!el) return elementXml;
-  const tag = localTagName(el.tagName);
-
-  const mapAttrXY = (xName: string, yName: string) => {
-    const xs = el.getAttribute(xName);
-    const ys = el.getAttribute(yName);
-    if (xs === null || ys === null) return;
-    const x = Number(xs);
-    const y = Number(ys);
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const p = toEditor
-      ? sectionToEditor(x, y, frame)
-      : editorToSection(x, y, frame);
-    el.setAttribute(xName, String(p.x));
-    el.setAttribute(yName, String(p.y));
-  };
-
-  if (tag === "path") {
-    const d = el.getAttribute("d");
-    if (d) el.setAttribute("d", transformPathD(d, frame, toEditor));
-  } else if (tag === "circle" || tag === "ellipse") {
-    mapAttrXY("cx", "cy");
-  } else if (tag === "rect") {
-    mapAttrXY("x", "y");
-  } else if (tag === "polygon" || tag === "polyline") {
-    const pts = el.getAttribute("points");
-    if (pts) {
-      el.setAttribute("points", transformPointsAttr(pts, frame, toEditor));
-    }
-  }
-  return serializeElement(el);
-}
-
-/** +X / +Y rays in editor space (section origin). Y-up on screen via display flip. */
+/** Axes in SVG user space (same numbers as storage). Display Y-up is CSS-only. */
 export function sectionAxesMarkupForFrame(frame: EditorFrame): string {
-  const o = sectionToEditor(0, 0, frame);
   const e = Math.max(frame.contentW, frame.contentH);
   return `<g id="${SECTION_AXES_GROUP_ID}" class="svg3dx-section-axes" pointer-events="none">
-  <line class="axis-x" x1="${o.x}" y1="${o.y}" x2="${o.x + e}" y2="${o.y}" fill="none" stroke="#ff0000" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
-  <line class="axis-y" x1="${o.x}" y1="${o.y}" x2="${o.x}" y2="${o.y + e}" fill="none" stroke="#00aa00" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
-  <circle class="axis-origin" cx="${o.x}" cy="${o.y}" r="3" fill="#888888" stroke="none" vector-effect="non-scaling-stroke"/>
+  <line class="axis-x" x1="0" y1="0" x2="${e}" y2="0" fill="none" stroke="#ff0000" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+  <line class="axis-y" x1="0" y1="0" x2="0" y2="${e}" fill="none" stroke="#00aa00" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+  <circle class="axis-origin" cx="0" cy="0" r="3" fill="#888888" stroke="none" vector-effect="non-scaling-stroke"/>
 </g>`;
 }
 
@@ -345,8 +180,9 @@ export function wrapShapeInSvg(elementXml: string): string {
 }
 
 /**
- * Wrap section shapes for SvgCanvas. Coordinates are baked into editor space
- * (`0 0 contentW contentH`) so grips stay aligned; drafts stay in section space.
+ * Wrap section shapes for SvgCanvas.
+ * **No coordinate rewrite** — `d` / cx / cy stay SVG (section) numbers.
+ * `frame` only sizes the initial viewBox; Y-up is a display-layer concern.
  */
 export function wrapShapesInSvg(
   shapesXml: string[],
@@ -360,9 +196,10 @@ export function wrapShapesInSvg(
       shapesXml.join("\n") || '<rect x="0" y="0" width="100" height="100"/>',
       w / Math.max(h, 1)
     );
-  const baked = shapesXml.map((xml) => transformShapeXml(xml, frame, true));
+  const { minX, minY, width, height } = frame.section;
   const axes = sectionAxesMarkupForFrame(frame);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.contentW}" height="${frame.contentH}" viewBox="0 0 ${frame.contentW} ${frame.contentH}">\n  ${axes}\n  ${baked.join("\n  ")}\n</svg>`;
+  const joined = shapesXml.join("\n  ");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${minX} ${minY} ${width} ${height}">\n  ${axes}\n  ${joined}\n</svg>`;
 }
 
 /** Read the full `<s3dx:section>…</s3dx:section>` element at path. */
@@ -372,6 +209,57 @@ export function readSectionElementXml(
 ): string | null {
   if (!isSectionPath(content, path)) return null;
   return readElementXmlAtPath(content, path);
+}
+
+/**
+ * Compact inspector preview SVG for a section's 2D shapes.
+ * Stroke matches the profile editor (`DEFAULT_FILL_HEX`); X/Y axes included.
+ */
+export function buildSectionProfilePreviewSvg(
+  content: string,
+  path: string
+): string | null {
+  const sectionXml = readSectionElementXml(content, path);
+  if (!sectionXml) return null;
+  const drafts = parseSectionShapeDrafts(sectionXml);
+  if (!drafts.length) return null;
+  const painted = drafts.map((d) => paintShapeXmlForPreview(d.xml));
+  const frame = buildEditorFrame(painted, 1.6);
+  const { minX, minY, width, height } = frame.section;
+  const axes = sectionAxesMarkupForFrame(frame);
+  const joined = painted.join("\n  ");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${minY} ${width} ${height}" preserveAspectRatio="xMidYMid meet">\n  ${axes}\n  ${joined}\n</svg>`;
+}
+
+/** Stroke-only paint for inspector thumbnails (not persisted). */
+function paintShapeXmlForPreview(elementXml: string): string {
+  const doc = new DOMParser().parseFromString(
+    `<svg xmlns="http://www.w3.org/2000/svg">${elementXml}</svg>`,
+    "image/svg+xml"
+  );
+  const el = doc.documentElement.firstElementChild;
+  if (!el) return elementXml;
+  el.setAttribute("fill", "none");
+  el.setAttribute("fill-opacity", "0");
+  el.setAttribute("stroke", DEFAULT_FILL_HEX);
+  el.setAttribute("stroke-width", "2");
+  el.setAttribute("stroke-opacity", "1");
+  el.setAttribute("stroke-linecap", "round");
+  el.setAttribute("stroke-linejoin", "round");
+  el.setAttribute("vector-effect", "non-scaling-stroke");
+  return serializeElementKeepingPresentation(el);
+}
+
+function serializeElementKeepingPresentation(el: Element): string {
+  const tag = localTagName(el.tagName);
+  const parts: string[] = [];
+  for (const attr of Array.from(el.attributes)) {
+    if (attr.name.startsWith("data-")) continue;
+    if (attr.name === "id" && /^svg_\d+/.test(attr.value)) continue;
+    parts.push(`${attr.name}="${escapeAttr(attr.value)}"`);
+  }
+  const attrText = parts.length ? ` ${parts.join(" ")}` : "";
+  return `<${tag}${attrText}/>`;
 }
 
 /** Parse direct 2D shape children out of a section element string. */
@@ -414,12 +302,9 @@ export function serializeSectionShapeDrafts(
 /**
  * Pull editable shape elements from an SvgCanvas SVG string (document order).
  * Keeps only supported section tags; drops canvas chrome.
- * When `frame` is set, unbakes editor coordinates back to section space.
+ * Coordinates are left as authored (SVG / section space) — no unbake.
  */
-export function extractShapesFromSvg(
-  svgString: string,
-  frame?: EditorFrame | null
-): SectionShapeDraft[] {
+export function extractShapesFromSvg(svgString: string): SectionShapeDraft[] {
   const doc = new DOMParser().parseFromString(svgString, "image/svg+xml");
   if (doc.querySelector("parsererror")) return [];
   const root = doc.documentElement;
@@ -437,12 +322,13 @@ export function extractShapesFromSvg(
         continue;
       }
       if (SECTION_SHAPE_EDIT_TAGS.has(tag)) {
-        let xml = serializeElement(child);
-        if (frame) xml = transformShapeXml(xml, frame, false);
+        // Drop ephemeral SvgCanvas move transforms; keep geometric attrs as SVG.
+        const clone = child.cloneNode(true) as Element;
+        clone.removeAttribute("transform");
         out.push({
           id: `shape-${i++}`,
           tag,
-          xml,
+          xml: serializeElement(clone),
         });
         continue;
       }

@@ -65,6 +65,8 @@ const emit = defineEmits<{
   transform: [payload: TransformCommitPayload];
   /** Selection breadcrumb. Empty when nothing is selected and not drilled in. */
   drill: [crumbs: DrillCrumb[]];
+  /** Double-click a section → open the profile editor. */
+  editSection: [payload: { path: string }];
   /** Params bar / panel edited live params. */
   paramsChange: [];
 }>();
@@ -146,6 +148,9 @@ async function ensureInteract(): Promise<InteractViewport | null> {
     onDrillChange: (crumbs: DrillCrumb[]) => {
       applyDrillCrumbs(crumbs);
       emit("drill", crumbs);
+    },
+    onEditSection: (path: string) => {
+      emit("editSection", { path });
     },
   });
   interact.setFrameOnHighlight(frameOnHighlight.value);

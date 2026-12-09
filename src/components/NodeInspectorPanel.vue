@@ -47,7 +47,10 @@ import {
   pickDropdownSubmenuDirection,
   type DropdownSubmenuDirection,
 } from "@/utils/dropdownSubmenuDirection";
-import { isSectionEditable } from "@/utils/shapeSvgEditor";
+import {
+  buildSectionProfilePreviewSvg,
+  isSectionEditable,
+} from "@/utils/shapeSvgEditor";
 import {
   APPEARANCE_ATTR_NAMES,
   APPEARANCE_FIELDS,
@@ -174,6 +177,14 @@ const canEditSectionProfile = computed(() => {
   const sel = props.selected;
   if (!sel || sel.kind !== "geometry" || !props.content) return false;
   return isSectionEditable(props.content, sel.path);
+});
+
+/** Inline SVG thumbnail for the section profile (above Edit profile). */
+const sectionProfilePreviewSvg = computed(() => {
+  if (!canEditSectionProfile.value) return null;
+  const sel = props.selected;
+  if (!sel || sel.kind !== "geometry" || !props.content) return null;
+  return buildSectionProfilePreviewSvg(props.content, sel.path);
 });
 
 function openSectionProfile(): void {
@@ -1556,6 +1567,7 @@ watch(
     seedDraft(view.allFields, view.path);
     if (!samePath) {
       const ids = view.sections.map((s) => s.id);
+      if (canEditSectionProfile.value) ids.unshift("profile");
       if (showMetadataSection.value) ids.push("metadata");
       openSections.value = ids;
     }
@@ -2850,23 +2862,41 @@ defineExpose({ applyTransformPreview });
 
     <!-- Geometry / group -->
     <template v-else>
-      <div v-if="canEditSectionProfile" class="section-profile-action">
-        <t-button
-          size="small"
-          variant="outline"
-          @click="openSectionProfile"
-        >
-          <template #icon>
-            <PenToolIcon :size="14" :stroke-width="1.75" />
-          </template>
-          {{ t("app.editSectionProfile") }}
-        </t-button>
-      </div>
       <t-collapse
         v-model="openSections"
         expand-icon-placement="left"
         class="param-collapse"
       >
+        <t-collapse-panel
+          v-if="canEditSectionProfile"
+          value="profile"
+          :header="t('app.sectionProfile')"
+        >
+          <div class="section-profile-panel">
+            <div
+              v-if="sectionProfilePreviewSvg"
+              class="section-profile-preview"
+              role="img"
+              :aria-label="t('app.sectionProfilePreview')"
+              v-html="sectionProfilePreviewSvg"
+            />
+            <p v-else class="section-profile-empty">
+              {{ t("app.sectionProfileEmpty") }}
+            </p>
+            <div class="section-profile-action">
+              <t-button
+                size="small"
+                variant="outline"
+                @click="openSectionProfile"
+              >
+                <template #icon>
+                  <PenToolIcon :size="14" :stroke-width="1.75" />
+                </template>
+                {{ t("app.editSectionProfile") }}
+              </t-button>
+            </div>
+          </div>
+        </t-collapse-panel>
         <t-collapse-panel
           v-for="sec in geometryView.sections"
           :key="sec.id"
@@ -3475,7 +3505,6 @@ defineExpose({ applyTransformPreview });
 .param-collapse + .param-collapse,
 .param-collapse + .param-list,
 .param-list + .param-collapse,
-.section-profile-action + .param-collapse,
 .appearance-preview + .param-collapse {
   border-top: none;
 }
@@ -3595,11 +3624,43 @@ defineExpose({ applyTransformPreview });
   flex-direction: column;
 }
 
+.section-profile-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+}
+
+.section-profile-preview {
+  width: 100%;
+  height: 140px;
+  border: 1px solid var(--td-component-border);
+  background: var(--td-bg-color-page);
+  overflow: hidden;
+}
+
+.section-profile-preview :deep(svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* Match editor / viewer: section Y-up. */
+  transform: scaleY(-1);
+}
+
+.section-profile-empty {
+  margin: 0;
+  padding: 12px 8px;
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+  text-align: center;
+  border: 1px dashed var(--td-component-border);
+  background: var(--td-bg-color-page);
+}
+
 .section-profile-action {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px 10px 4px;
 }
 
 .param-fields .param-row {

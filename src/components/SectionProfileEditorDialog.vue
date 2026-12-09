@@ -42,6 +42,11 @@ import {
   serializePathD,
   type PathSeg,
 } from "@/utils/pathDEdit";
+import {
+  addPathNodeAtPoint,
+  findNearestPathSegment,
+  type PathObjLike,
+} from "@/utils/pathNodeInsert";
 import { DEFAULT_FILL_HEX } from "@/utils/fillColor";
 
 const props = defineProps<{
@@ -59,6 +64,8 @@ const { t, elementLabel } = useI18n();
 const hostRef = ref<HTMLElement | null>(null);
 const textRef = ref<HTMLInputElement | null>(null);
 const mode = ref("select");
+/** True while SvgCanvas is in path node-edit (`pathedit`) mode. */
+const pathEditActive = ref(false);
 const error = ref("");
 const ready = ref(false);
 const drafts = ref<SectionShapeDraft[]>([]);
@@ -72,8 +79,8 @@ let resizeObs: ResizeObserver | null = null;
 /** True after t-dialog `@opened` — host exists under destroy-on-close. */
 const dialogOpened = ref(false);
 /**
- * SvgCanvas-native camera: viewBox stays `0 0 contentW contentH` so grips
- * (user×zoom) align. Zoom/pan adjust zoom level + content x/y offset.
+ * Camera: section viewBox + pan/zoom. Path numbers stay SVG user space;
+ * Y-up is CSS on `#svgroot` only (no coordinate rewrite on store).
  */
 let editorFrame: EditorFrame | null = null;
 let navZoom = 1;
@@ -105,9 +112,38 @@ type SvgCanvasHost = InstanceType<typeof SvgCanvas> & {
   };
   contentW?: number;
   contentH?: number;
+  getPathObj?: () => PathObjLike | { elem?: Element } | null;
+  pathActions?: {
+    clonePathNode?: () => void;
+    deletePathNode?: () => void;
+    toEditMode?: (element: Element) => void;
+    select?: (target: Element) => void;
+    toSelectMode?: (elem?: Element) => void;
+  };
 };
 
 let canvas: SvgCanvasHost | null = null;
+/**
+ * Path currently in SvgCanvas `pathedit` (grips). Cleared when mode leaves.
+ * `lastPathEditEl` survives brief mode flickers during dblclick.
+ *
+ * Click policy (Studio):
+ * - select: click = select shape; double-click = enter node edit
+ * - node edit: click edge = highlight edge; dblclick edge = add node;
+ *   dblclick grip = toggle straight/curve; click blank = leave edit
+ * - never leave edit merely because the click was not on a grip
+ */
+let pathEditSessionEl: Element | null = null;
+let lastPathEditEl: Element | null = null;
+/** Latest pointer position (for edge hit-test after SvgCanvas mouseUp). */
+let lastPointerClient = { x: 0, y: 0 };
+/**
+ * True if a recent pointerdown happened while already in `pathedit`.
+ * Kept across the first mouseUp of a double-click so dblclick means “add”.
+ */
+let addNodeFromPatheditArmed = false;
+let addNodeArmedAtMs = 0;
+const ADD_NODE_ARM_MS = 500;
 
 type TreeRow = {
   value: string;
@@ -181,6 +217,396 @@ function close(): void {
 function setMode(next: string): void {
   mode.value = next;
   canvas?.setMode(next);
+  syncPathEditActive();
+}
+
+function syncPathEditActive(): void {
+  const inEdit = canvasMode() === "pathedit";
+  const wasEdit = pathEditActive.value;
+  pathEditActive.value = inEdit;
+  if (inEdit) {
+    pathEditSessionEl = editingPathElement() ?? pathEditSessionEl;
+    if (pathEditSessionEl) lastPathEditEl = pathEditSessionEl;
+  } else {
+    pathEditSessionEl = null;
+    // Flush deferred geometry sync when leaving node edit.
+    if (wasEdit) flushPathEditGeometrySync();
+  }
+}
+
+function editingPathElement(): Element | null {
+  const obj = canvas?.getPathObj?.();
+  if (obj?.elem) return obj.elem;
+  return pathEditSessionEl ?? lastPathEditEl;
+}
+
+/** Sync drafts after leaving pathedit (avoid getSvgString while grips are live). */
+function flushPathEditGeometrySync(): void {
+  if (suppressCanvasSync || !canvas) return;
+  applyProfilePresentation();
+  syncDraftsFromCanvas();
+  if (editorFrame) {
+    const root = canvas.getSvgContent?.() as Element | null;
+    if (root) ensureSectionAxes(root, editorFrame);
+  }
+  resizeSelectors();
+}
+
+/** Map a client click to SVG / section user space (includes CSS Y-up flip). */
+function clientToSvgUser(
+  clientX: number,
+  clientY: number
+): { x: number; y: number } | null {
+  const root = canvas?.getSvgContent?.() as SVGSVGElement | null;
+  if (!root?.createSVGPoint || !root.getScreenCTM) return null;
+  const ctm = root.getScreenCTM();
+  if (!ctm) return null;
+  const pt = root.createSVGPoint();
+  pt.x = clientX;
+  pt.y = clientY;
+  const user = pt.matrixTransform(ctm.inverse());
+  if (!Number.isFinite(user.x) || !Number.isFinite(user.y)) return null;
+  return { x: user.x, y: user.y };
+}
+
+function isPathEditChrome(el: Element | null | undefined): boolean {
+  if (!el) return false;
+  const id = el.id || "";
+  if (
+    id.startsWith("pathpointgrip_") ||
+    id.startsWith("ctrlpointgrip_") ||
+    id.startsWith("segline_")
+  ) {
+    return true;
+  }
+  if ((el.localName || "").toLowerCase() === "path") {
+    return !el.closest?.(`#${SECTION_AXES_GROUP_ID}`);
+  }
+  return false;
+}
+
+function isBlankCanvasTarget(el: Element | null | undefined): boolean {
+  if (!el) return true;
+  if (isPathEditChrome(el)) return false;
+  if (el.closest?.(`#${SECTION_AXES_GROUP_ID}`)) return true;
+  const id = el.id || "";
+  if (
+    id === "svgroot" ||
+    id === "svgcontent" ||
+    id === "canvasBackground" ||
+    id.startsWith("canvasBackground")
+  ) {
+    return true;
+  }
+  if (
+    (el.localName || "").toLowerCase() === "rect" &&
+    el.parentElement?.id === "canvasBackground"
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Disable SvgCanvas “second click → pathedit”, and stop leaving node-edit
+ * when the click is on the path / edge / grips (only blank exits).
+ */
+function installClickSelectPolicy(c: SvgCanvasHost): void {
+  const pa = c.pathActions as
+    | (NonNullable<SvgCanvasHost["pathActions"]> & {
+        __svg3dxClickPolicy?: boolean;
+        __svg3dxOrigToSelectMode?: (elem?: Element) => void;
+      })
+    | undefined;
+  if (!pa || pa.__svg3dxClickPolicy) return;
+  pa.__svg3dxClickPolicy = true;
+  pa.select = () => {
+    /* no-op: Studio enters node edit via double-click only */
+  };
+  pa.__svg3dxOrigToSelectMode = pa.toSelectMode?.bind(pa);
+  pa.toSelectMode = (elem?: Element) => {
+    const inSession =
+      pathEditActive.value ||
+      canvasMode() === "pathedit" ||
+      !!pathEditSessionEl ||
+      !!lastPathEditEl;
+    // Keep edit when interacting with path chrome (grips / edges / path).
+    if (inSession && elem && isPathEditChrome(elem)) {
+      const pathEl =
+        resolvePathElement(elem) ??
+        (canvas?.getPathObj?.()?.elem as Element | undefined) ??
+        lastPathEditEl;
+      if (pathEl && canvasMode() !== "pathedit") {
+        pa.toEditMode?.(pathEl);
+        lastPathEditEl = pathEl;
+        pathEditSessionEl = pathEl;
+        pathEditActive.value = true;
+      }
+      // Click on edge / path body → highlight nearest segment (not leave).
+      if (
+        pathEl &&
+        ((elem.id || "").startsWith("segline_") ||
+          (elem.localName || "").toLowerCase() === "path")
+      ) {
+        highlightEdgeNearPointer(pathEl, elem);
+      }
+      return;
+    }
+    // Blank / programmatic clear → leave edit.
+    const wasEdit = pathEditActive.value || canvasMode() === "pathedit";
+    pa.__svg3dxOrigToSelectMode?.(elem);
+    pathEditActive.value = false;
+    pathEditSessionEl = null;
+    if (isBlankCanvasTarget(elem) || !elem) {
+      lastPathEditEl = null;
+      addNodeFromPatheditArmed = false;
+      addNodeArmedAtMs = 0;
+    }
+    if (wasEdit) flushPathEditGeometrySync();
+  };
+}
+
+function resolvePathElement(t: Element | null): Element | null {
+  if (!t) return null;
+  if ((t.localName || "").toLowerCase() === "path") {
+    if (t.closest?.(`#${SECTION_AXES_GROUP_ID}`)) return null;
+    return t;
+  }
+  const id = t.id || "";
+  if (id.startsWith("segline_")) {
+    return (
+      (canvasMode() === "pathedit" ? canvas?.getPathObj?.()?.elem : null) ??
+      lastPathEditEl
+    );
+  }
+  return null;
+}
+
+/** Highlight the segment under the pointer (or the clicked segline_N). */
+function highlightEdgeNearPointer(
+  pathEl: Element,
+  target?: Element | null
+): void {
+  const pathObj = canvas?.getPathObj?.() as PathObjLike | null | undefined;
+  if (!pathObj || pathObj.elem !== pathEl) return;
+  const segId = target?.id || "";
+  if (segId.startsWith("segline_")) {
+    const idx = Number.parseInt(segId.slice("segline_".length), 10);
+    if (Number.isFinite(idx)) {
+      pathObj.selectPt(idx);
+      return;
+    }
+  }
+  const user = clientToSvgUser(lastPointerClient.x, lastPointerClient.y);
+  if (!user) return;
+  const vb = editorFrame?.section;
+  const diag = vb ? Math.hypot(vb.width, vb.height) : 200;
+  const maxDist = Math.max(8, diag * 0.05);
+  const hit = findNearestPathSegment(pathObj, user.x, user.y);
+  if (hit && hit.dist2 <= maxDist * maxDist) {
+    pathObj.selectPt(hit.segIndex);
+  }
+}
+
+/** Enter node-edit (grips) for a path. */
+function enterPathEdit(pathEl: Element): void {
+  if (!canvas?.pathActions?.toEditMode) return;
+  if ((pathEl.localName || "").toLowerCase() !== "path") return;
+  canvas.pathActions.toEditMode(pathEl);
+  lastPathEditEl = pathEl;
+  pathEditSessionEl = pathEl;
+  pathEditActive.value = true;
+  // Consumed: this dblclick entered edit; don't treat it as add.
+  addNodeFromPatheditArmed = false;
+  addNodeArmedAtMs = 0;
+  const id = draftIdFromShape(pathEl);
+  if (id) activateDraft(id);
+}
+
+/**
+ * Remember whether the gesture started in node-edit.
+ * Keep the arm across the second down of a double-click.
+ */
+function onPathEditPointerDownArm(ev: PointerEvent): void {
+  if (ev.button !== 0) return;
+  lastPointerClient = { x: ev.clientX, y: ev.clientY };
+  if (canvasMode() === "pathedit" || pathEditActive.value) {
+    addNodeFromPatheditArmed = true;
+    addNodeArmedAtMs = performance.now();
+    return;
+  }
+  if (
+    addNodeFromPatheditArmed &&
+    performance.now() - addNodeArmedAtMs <= ADD_NODE_ARM_MS
+  ) {
+    return;
+  }
+  addNodeFromPatheditArmed = false;
+}
+
+/**
+ * SvgCanvas leaves pathedit on non-grip mouseUp. After that runs, restore
+ * node-edit when the click was on the path / edge / grips; blank stays out.
+ */
+function onPathEditMouseUpKeep(ev: MouseEvent): void {
+  if (ev.button !== 0) return;
+  if (!pathEditActive.value && !pathEditSessionEl && !lastPathEditEl) return;
+  lastPointerClient = { x: ev.clientX, y: ev.clientY };
+  const { clientX, clientY } = ev;
+  const eventTarget = ev.target as Element | null;
+  // After SvgCanvas pathActions.mouseUp → toSelectMode.
+  window.setTimeout(() => {
+    const hit =
+      document.elementFromPoint(clientX, clientY) || eventTarget;
+    if (isBlankCanvasTarget(hit)) return;
+    const onChrome =
+      isPathEditChrome(hit) || !!resolvePathElement(hit);
+    if (!onChrome) return;
+    const pathEl =
+      resolvePathElement(hit) ??
+      (canvas?.getPathObj?.()?.elem as Element | undefined) ??
+      lastPathEditEl;
+    if (!pathEl || !canvas?.pathActions?.toEditMode) return;
+    if (canvasMode() !== "pathedit") {
+      canvas.pathActions.toEditMode(pathEl);
+    }
+    lastPathEditEl = pathEl;
+    pathEditSessionEl = pathEl;
+    pathEditActive.value = true;
+    const id = hit?.id || "";
+    if (
+      id.startsWith("segline_") ||
+      (hit?.localName || "").toLowerCase() === "path"
+    ) {
+      highlightEdgeNearPointer(pathEl, hit);
+    }
+  }, 0);
+}
+
+/**
+ * Double-click:
+ * - from select → enter node edit (never add)
+ * - from node edit on edge → add node at click
+ * - on grip → SvgCanvas toggles straight/curve (stay in edit)
+ */
+function onPathEditDblClick(ev: MouseEvent): void {
+  const armed =
+    addNodeFromPatheditArmed &&
+    performance.now() - addNodeArmedAtMs <= ADD_NODE_ARM_MS;
+  addNodeFromPatheditArmed = false;
+  addNodeArmedAtMs = 0;
+
+  const t = ev.target as Element | null;
+  if (!t) return;
+  const id = t.id || "";
+  // Grip dblclick: let SvgCanvas setSegType run; keep node-edit mode.
+  if (id.startsWith("pathpointgrip_") || id.startsWith("ctrlpointgrip_")) {
+    const pathEl =
+      (canvas?.getPathObj?.()?.elem as Element | undefined) ?? lastPathEditEl;
+    if (pathEl && canvasMode() !== "pathedit") {
+      canvas?.pathActions?.toEditMode?.(pathEl);
+      pathEditActive.value = true;
+      pathEditSessionEl = pathEl;
+      lastPathEditEl = pathEl;
+    }
+    return;
+  }
+
+  // Only add when the gesture started in node-edit — select dblclick enters.
+  if (!armed) {
+    const pathEl =
+      resolvePathElement(t) ??
+      canvas?.getSelectedElements?.()?.find(
+        (el) => el && (el.localName || "").toLowerCase() === "path"
+      ) ??
+      null;
+    if (!pathEl) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    enterPathEdit(pathEl);
+    return;
+  }
+
+  // Already in node-edit → add node on the clicked edge.
+  const clickPath = resolvePathElement(t);
+  const editPath =
+    clickPath ??
+    (canvas?.getPathObj?.()?.elem as Element | undefined) ??
+    lastPathEditEl;
+  if (!editPath) return;
+  const onPath =
+    id.startsWith("segline_") ||
+    t === editPath ||
+    editPath.contains(t) ||
+    (t.localName || "").toLowerCase() === "path";
+  if (!onPath) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  lastPathEditEl = editPath;
+  addPathNodeAtClick(editPath, ev.clientX, ev.clientY);
+}
+
+/**
+ * Activate the edge under the click and insert a node at that position
+ * (not SvgCanvas clonePathNode mid-point of the previously selected segment).
+ */
+function addPathNodeAtClick(
+  pathEl: Element,
+  clientX: number,
+  clientY: number
+): void {
+  if (!canvas?.pathActions?.toEditMode) return;
+  canvas.pathActions.toEditMode(pathEl);
+  lastPathEditEl = pathEl;
+  pathEditSessionEl = pathEl;
+  pathEditActive.value = true;
+
+  const pathObj = canvas.getPathObj?.() as PathObjLike | null | undefined;
+  const user = clientToSvgUser(clientX, clientY);
+  if (pathObj?.elem === pathEl && user) {
+    // ~5% of the view diagonal, or at least 8 user units.
+    const vb = editorFrame?.section;
+    const diag = vb ? Math.hypot(vb.width, vb.height) : 200;
+    const maxDist = Math.max(8, diag * 0.05);
+    const added = addPathNodeAtPoint(pathObj, user.x, user.y, maxDist);
+    if (added == null) {
+      // Click too far from any edge — keep edit mode, no insert.
+      return;
+    }
+  } else {
+    // Fallback: mid-segment clone if hit-test unavailable.
+    canvas.pathActions.clonePathNode?.();
+    canvas.pathActions.toEditMode(pathEl);
+  }
+
+  // addPathNodeAtPoint already init()+selectPt; avoid toEditMode (it
+  // re-selects first_seg and would drop the new node highlight).
+  if (canvasMode() !== "pathedit") {
+    canvas.pathActions.toEditMode(pathEl);
+  }
+  lastPathEditEl = pathEl;
+  pathEditSessionEl = pathEl;
+  pathEditActive.value = true;
+  const id = draftIdFromShape(pathEl);
+  if (id) activateDraft(id);
+}
+
+/** Remove the selected path node(s). */
+function deletePathNode(): void {
+  if (canvasMode() !== "pathedit") return;
+  const el = editingPathElement();
+  if (!el || !canvas?.pathActions) return;
+  canvas.pathActions.deletePathNode?.();
+  if (el.isConnected && canvasMode() === "pathedit") {
+    canvas.pathActions.toEditMode?.(el);
+    lastPathEditEl = el;
+    pathEditSessionEl = el;
+    pathEditActive.value = true;
+    const id = draftIdFromShape(el);
+    if (id) activateDraft(id);
+  } else {
+    syncPathEditActive();
+  }
 }
 
 function nextShapeId(): string {
@@ -191,6 +617,10 @@ function destroyCanvas(): void {
   unbindCanvasNavigation();
   canvas = null;
   ready.value = false;
+  pathEditActive.value = false;
+  pathEditSessionEl = null;
+  lastPathEditEl = null;
+  addNodeFromPatheditArmed = false;
   editorFrame = null;
   navZoom = 1;
   navPanX = 0;
@@ -262,31 +692,30 @@ function resizeSelectors(): void {
 }
 
 /**
- * Apply zoom + pan with SvgCanvas-native viewBox `0 0 contentW contentH`.
- * Grips use user×zoom in the same space — stay glued to geometry.
+ * Camera over **unchanged SVG / section coordinates**.
+ * - viewBox = section frame (minX minY w h) — numbers in the file stay as-is
+ * - SvgCanvas grips assume (user×zoom) with viewBox origin 0; compensate with
+ *   translate(-minX×z, -minY×z) on the selector layer
+ * - Y-up is CSS on `#svgroot` (display only), flipping content + selectors together
  */
 function applyCamera(hostW: number, hostH: number): void {
   if (!canvas || !editorFrame) return;
   const root = canvas.getSvgContent?.() as SVGSVGElement | null;
   if (!root) return;
 
-  const { contentW, contentH } = editorFrame;
+  const { minX, minY, width, height } = editorFrame.section;
+  const contentW = width;
+  const contentH = height;
   canvas.contentW = contentW;
   canvas.contentH = contentH;
-  root.setAttribute("width", String(contentW));
-  root.setAttribute("height", String(contentH));
-  root.setAttribute("viewBox", `0 0 ${contentW} ${contentH}`);
 
   ensureSectionAxes(root, editorFrame);
 
   const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, navZoom));
   navZoom = z;
-  // setZoom only stores the factor (grips use user×zoom). Avoid setCurrentZoom —
-  // it rewrites viewBox to 0 0 W/z H/z and breaks alignment.
   canvas.setZoom?.(z);
 
   const laid = canvas.updateCanvas?.(hostW, hostH);
-  // updateCanvas centers content; add user pan in screen pixels.
   const baseX =
     typeof laid === "object" && laid
       ? laid.x
@@ -299,22 +728,23 @@ function applyCamera(hostW: number, hostH: number): void {
   const y = baseY + navPanY;
   const pw = contentW * z;
   const ph = contentH * z;
+
+  root.setAttribute("x", String(x));
+  root.setAttribute("y", String(y));
   root.setAttribute("width", String(pw));
   root.setAttribute("height", String(ph));
-  root.setAttribute("viewBox", `0 0 ${contentW} ${contentH}`);
-  // Requirement: profile editor is CAD-like — X right, Y up.
-  // Apply the *same* parent-space transform to #svgcontent and
-  // #selectorParentGroup (do not mix svg x/y with a partial flip — that
-  // desyncs the selection box from the shape).
-  const placeAndYUp = `translate(${x} ${y}) translate(0 ${ph}) scale(1 -1)`;
-  root.setAttribute("x", "0");
-  root.setAttribute("y", "0");
-  root.setAttribute("transform", placeAndYUp);
+  // Keep section/SVG user space — do not rewrite path numbers.
+  root.setAttribute("viewBox", `${minX} ${minY} ${width} ${height}`);
+  root.removeAttribute("transform");
 
+  // Grips use (ux·z, uy·z); with viewBox origin (minX,minY) the shape sits at
+  // ((ux-minX)·z, …) — shift the selector layer by the same origin.
   const sel = canvas.selectorManager?.selectorParentGroup;
-  sel?.setAttribute("transform", placeAndYUp);
+  sel?.setAttribute(
+    "transform",
+    `translate(${x},${y}) translate(${-minX * z},${-minY * z})`
+  );
 
-  // Background stays upright under the flipped drawing.
   const bg = root.ownerDocument?.getElementById("canvasBackground");
   if (bg) {
     bg.setAttribute("x", String(x));
@@ -364,24 +794,22 @@ function onCanvasWheel(ev: WheelEvent): void {
   pt.x = ev.clientX;
   pt.y = ev.clientY;
   const user = pt.matrixTransform(ctm.inverse());
-  const oldZ = navZoom;
   navZoom = next;
-  // After zoom, content pixel size changes; adjust pan so `user` stays under cursor.
-  const ox = Number(root.getAttribute("x")) || 0;
-  const oy = Number(root.getAttribute("y")) || 0;
-  const newOx = ev.clientX - user.x * next;
-  const newOy = ev.clientY - user.y * next;
-  // convert absolute content x/y into pan offsets relative to centered layout
-  const { contentW, contentH } = editorFrame;
   const { w: hostW, h: hostH } = canvasSize.value;
-  const baseX = (hostW - contentW * next) / 2;
-  const baseY = (hostH - contentH * next) / 2;
-  navPanX = newOx - baseX;
-  navPanY = newOy - baseY;
-  void oldZ;
-  void ox;
-  void oy;
+  // Apply zoom first, then correct pan so the same user point stays under the
+  // cursor — works with CSS Y-up flip on `#svgroot` (getScreenCTM includes it).
   applyCamera(hostW, hostH);
+  const ctm2 = root.getScreenCTM?.();
+  if (ctm2) {
+    const pt2 = root.createSVGPoint();
+    pt2.x = user.x;
+    pt2.y = user.y;
+    const screen = pt2.matrixTransform(ctm2);
+    // `#svgroot` CSS scaleY(-1): +navPanY moves content visually up.
+    navPanX += ev.clientX - screen.x;
+    navPanY -= ev.clientY - screen.y;
+    applyCamera(hostW, hostH);
+  }
 }
 
 function onCanvasPointerDown(ev: PointerEvent): void {
@@ -404,7 +832,8 @@ function onCanvasPointerMove(ev: PointerEvent): void {
   if (!panActive || !panStartClient || !panStartPan) return;
   ev.preventDefault();
   navPanX = panStartPan.x + (ev.clientX - panStartClient.x);
-  navPanY = panStartPan.y + (ev.clientY - panStartClient.y);
+  // CSS Y-up flip inverts attribute-y vs screen-y — invert pan delta.
+  navPanY = panStartPan.y - (ev.clientY - panStartClient.y);
   applyCamera(canvasSize.value.w, canvasSize.value.h);
 }
 
@@ -439,6 +868,9 @@ function bindCanvasNavigation(host: HTMLElement): void {
   host.addEventListener("pointerup", endCanvasPan);
   host.addEventListener("pointercancel", endCanvasPan);
   host.addEventListener("auxclick", onCanvasAuxClick);
+  host.addEventListener("pointerdown", onPathEditPointerDownArm, true);
+  host.addEventListener("mouseup", onPathEditMouseUpKeep, false);
+  host.addEventListener("dblclick", onPathEditDblClick, true);
 }
 
 function unbindCanvasNavigation(): void {
@@ -450,6 +882,9 @@ function unbindCanvasNavigation(): void {
   host.removeEventListener("pointerup", endCanvasPan);
   host.removeEventListener("pointercancel", endCanvasPan);
   host.removeEventListener("auxclick", onCanvasAuxClick);
+  host.removeEventListener("pointerdown", onPathEditPointerDownArm, true);
+  host.removeEventListener("mouseup", onPathEditMouseUpKeep, false);
+  host.removeEventListener("dblclick", onPathEditDblClick, true);
   navBoundHost = null;
 }
 
@@ -479,10 +914,14 @@ async function mountCanvas(): Promise<void> {
     if (textRef.value) {
       canvas.textActions?.setInputElem?.(textRef.value);
     }
-    const joined =
-      drafts.value.map((d) => d.xml).join("\n") ||
-      '<rect x="0" y="0" width="100" height="100"/>';
-    editorFrame = buildEditorFrame(joined, w / Math.max(h, 1));
+    // Keep one view frame for the session so remount / property edits don't
+    // jump the camera (coordinates themselves are never rewritten).
+    if (!editorFrame) {
+      const joined =
+        drafts.value.map((d) => d.xml).join("\n") ||
+        '<rect x="0" y="0" width="100" height="100"/>';
+      editorFrame = buildEditorFrame(joined, w / Math.max(h, 1));
+    }
     const svg = wrapShapesInSvg(
       drafts.value.map((d) => d.xml),
       [w, h],
@@ -497,6 +936,7 @@ async function mountCanvas(): Promise<void> {
     canvas.setBackground?.(themeCanvasBg());
     resetCameraToFit(w, h);
     applyProfilePresentation();
+    installClickSelectPolicy(canvas);
     canvas.setMode(mode.value || "select");
     canvas.bind("changed", onCanvasChanged);
     canvas.bind("selected", onCanvasSelected);
@@ -598,13 +1038,27 @@ function themeCanvasBg(): string {
 
 function onCanvasChanged(): void {
   if (suppressCanvasSync) return;
+  // Defer draft sync while grips are live — getSvgString/stamp mid-edit
+  // desyncs display from pathedit and caused “ghost add-node” mixed state.
+  if (canvasMode() === "pathedit") {
+    pathEditActive.value = true;
+    pathEditSessionEl = editingPathElement() ?? pathEditSessionEl;
+    if (pathEditSessionEl) lastPathEditEl = pathEditSessionEl;
+    const id = pathEditSessionEl
+      ? draftIdFromShape(pathEditSessionEl)
+      : null;
+    if (id) activateDraft(id);
+    return;
+  }
   applyProfilePresentation();
+  // Pull editor geometry back to section-space drafts (fixed session frame).
   syncDraftsFromCanvas();
   if (editorFrame) {
     const root = canvas?.getSvgContent?.() as Element | null;
     if (root) ensureSectionAxes(root, editorFrame);
   }
   resizeSelectors();
+  syncPathEditActive();
 }
 
 function onCanvasSelected(elems: Element[] | Element | null | undefined): void {
@@ -617,28 +1071,31 @@ function onCanvasSelected(elems: Element[] | Element | null | undefined): void {
       ? [elems as Element]
       : [];
 
-  for (const raw of list) {
-    const shape = resolveShapeElement(raw);
-    const id = draftIdFromShape(shape);
-    if (id) {
-      activateDraft(id);
+  const wasPathedit = pathEditActive.value;
+  syncPathEditActive();
+
+  // toEditMode clearSelection: keep the path draft selected in the tree.
+  if (canvasMode() === "pathedit" || (wasPathedit && !list.length)) {
+    const el = editingPathElement();
+    const sessionId =
+      (el ? draftIdFromShape(el) : null) ??
+      (selectedId.value !== "__section__" ? selectedId.value : null) ??
+      drafts.value.find((d) => d.tag === "path")?.id ??
+      null;
+    if (sessionId && drafts.value.some((d) => d.id === sessionId)) {
+      activateDraft(sessionId);
       return;
     }
   }
 
-  const mode = canvasMode();
-  if (mode === "pathedit") {
-    // Keep the last path draft highlighted while node grips are active.
-    if (
-      selectedId.value !== "__section__" &&
-      drafts.value.some((d) => d.id === selectedId.value)
-    ) {
-      actived.value = [selectedId.value];
-      return;
-    }
-    const pathDraft = drafts.value.find((d) => d.tag === "path");
-    if (pathDraft) {
-      activateDraft(pathDraft.id);
+  for (const raw of list) {
+    const shape = resolveShapeElement(raw);
+    const id = draftIdFromShape(shape);
+    if (id) {
+      if (lastPathEditEl && shape && shape !== lastPathEditEl) {
+        lastPathEditEl = null;
+      }
+      activateDraft(id);
       return;
     }
   }
@@ -648,7 +1105,7 @@ function onCanvasSelected(elems: Element[] | Element | null | undefined): void {
 
 function syncDraftsFromCanvas(): void {
   if (!canvas) return;
-  const next = extractShapesFromSvg(canvas.getSvgString(), editorFrame);
+  const next = extractShapesFromSvg(canvas.getSvgString());
   const prev = drafts.value;
   drafts.value = next.map((s, i) => ({
     ...s,
@@ -894,6 +1351,11 @@ function loadFromProps(): void {
   selectedId.value = "__section__";
   actived.value = ["__section__"];
   mode.value = "select";
+  // New open → new frame from the document section (matches 3D).
+  editorFrame = null;
+  navZoom = 1;
+  navPanX = 0;
+  navPanY = 0;
 }
 
 function bindResizeObserver(): void {
@@ -921,18 +1383,32 @@ function bindResizeObserver(): void {
 
 function onDialogOpened(): void {
   dialogOpened.value = true;
+  // `@opened` can race HMR / re-open; always re-seed drafts before mount.
+  if (!drafts.value.length && props.sectionXml) {
+    loadFromProps();
+  }
   void (async () => {
     await remountFromDrafts();
     bindResizeObserver();
   })();
 }
 
+async function openAndMount(): Promise<void> {
+  loadFromProps();
+  // Prefer `@opened` (host exists). If dialog never closed, remount here.
+  await nextTick();
+  if (hostRef.value || dialogOpened.value) {
+    dialogOpened.value = true;
+    await remountFromDrafts();
+    bindResizeObserver();
+  }
+}
+
 watch(
   () => props.visible,
   (open) => {
     if (open) {
-      loadFromProps();
-      // Mount happens on t-dialog `@opened` so hostRef exists with destroy-on-close.
+      void openAndMount();
     } else {
       dialogOpened.value = false;
       resizeObs?.disconnect();
@@ -1042,7 +1518,11 @@ onBeforeUnmount(() => {
       <section class="panel panel--canvas">
         <p v-if="error" class="error">{{ error }}</p>
         <div class="canvas-stage">
-          <div ref="hostRef" class="canvas-host" />
+          <!--
+            Y-up is display-only (CSS on #svgroot). Path numbers stay SVG user
+            space — never rewritten for storage.
+          -->
+          <div ref="hostRef" class="canvas-host canvas-host--y-up" />
         </div>
         <input ref="textRef" class="hidden-text" aria-hidden="true" />
       </section>
@@ -1182,6 +1662,18 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="actions">
+      <div class="actions-hint" aria-live="polite">
+        <span>{{ t("app.sectionProfilePathHint") }}</span>
+        <t-button
+          v-if="pathEditActive"
+          size="small"
+          variant="outline"
+          theme="danger"
+          @click="deletePathNode"
+        >
+          {{ t("app.sectionProfileDeleteNode") }}
+        </t-button>
+      </div>
       <t-button variant="outline" @click="close">{{ t("app.cancel") }}</t-button>
       <t-button
         theme="primary"
@@ -1269,6 +1761,11 @@ onBeforeUnmount(() => {
 .canvas-host :deep(#svgroot) {
   display: block;
   overflow: hidden;
+}
+/* Interaction Y-up: flip the whole SvgCanvas (content + selectors together). */
+.canvas-host--y-up :deep(#svgroot) {
+  transform: scaleY(-1);
+  transform-origin: center center;
 }
 /* SvgCanvas paints a white #canvasBackground rect — keep it on theme. */
 .canvas-host :deep(#canvasBackground > rect) {
@@ -1369,8 +1866,21 @@ onBeforeUnmount(() => {
 }
 .actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
   gap: 8px;
   margin-top: 12px;
+}
+.actions-hint {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--td-text-color-secondary);
+  text-align: center;
 }
 </style>
