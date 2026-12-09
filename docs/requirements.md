@@ -41,11 +41,12 @@ Version line: `0.2.x` (aligned with svg3dx draft 0.2 and the matching `svg3dx-vi
 | E-5 | Interact viewport: pick / highlight / transform via `InteractHost`; selection sync with tree / inspector; transform gizmo attaches at the node **local origin** | Must |
 | E-6 | Document assets (package / sidecar / official shared); import images and binary sidecars | Must |
 | E-7 | Animation timeline editing aligned with viewer / core (including ease) | Should |
-| E-8 | Smart node toolbar and view toggles (model / source, …) | Should |
+| E-8 | Smart node toolbar and view toggles (model / source, …); the section profile editor header follows the same toolbar visibility switch and reuses the current selection’s quick actions | Should |
 | E-9 | Slots for top bar / tree / source / viewport / inspector so hosts can re-skin layout | Must |
 | E-10 | **Section profile editor (coordinates)**: path / profile numbers stay **SVG user space** (same as evaluated section XY — **no flip or rewrite on store**); the drawing UI presents **X right, Y up** to the author (display / hit-testing only); selection box coincides with geometry; origin and positive axis rays visible; wheel zoom and middle-button pan | Must |
 | E-11 | **Section profile editor (entry & sync)**: inspector shows an inline SVG profile preview and an Edit profile action; double-clicking a `<s3dx:section>` in the viewport (including when already drilled into the section) opens the same editor; inside the dialog, the left shape tree, canvas selection, and right attribute panel stay two-way synced (including live geom attrs while dragging / resizing grips) | Must |
 | E-12 | **Section profile editor (shapes & paths)**: add / remove 2D shapes; session-local cut / copy / paste (menus and Ctrl/Cmd+X/C/V, taking priority over the edit-page shortcuts while the dialog is open); circle resize locks aspect ratio by default; paths support double-click from select into node edit (double-click edge to add a node, double-click grip to toggle straight/curve, blank click to leave); bake transform matrices into geom attributes on write-back | Must |
+| E-13 | **Section profile editor (expressions & params)**: geom attributes on the right panel accept expressions; param scope covers document `:root` / class / current section inline params; evaluate geom values before painting the canvas; on write-back from the canvas, keep authored expressions that still evaluate to the live number (except when grip drag changes size) | Must |
 
 ### 2.3 Storage and navigation
 
