@@ -25,3 +25,5 @@ export const viewAnimToolsShortcut = `${menuModKey}4`;
 export const viewSmartToolbarShortcut = `${menuModKey}5`;
 /** Jump from `<s3dx:use>` / reference row to its href target. */
 export const jumpToHrefShortcut = `${menuModKey}G`;
+/** Open source find/replace panel. */
+export const searchSourceShortcut = `${menuModKey}F`;

@@ -93,6 +93,7 @@ import {
   pickDropdownSubmenuDirection,
   type DropdownSubmenuDirection,
 } from "@/utils/dropdownSubmenuDirection";
+import { searchSourceShortcut } from "@/utils/menuShortcuts";
 import {
   findRangeForTreePath,
   findTreePathAtOffset,
@@ -139,6 +140,11 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
+
+/** Toolbar tooltip: “搜索 (Ctrl+F)” / “Search (⌘F)”. */
+const searchSourceTitle = computed(
+  () => `${t("app.searchSource")} (${searchSourceShortcut})`
+);
 
 /** CodeMirror `EditorState.phrases` keys must match English source strings. */
 function searchPhrases(): Record<string, string> {
@@ -1328,8 +1334,8 @@ defineExpose({
           shape="square"
           variant="text"
           size="small"
-          :title="t('app.searchSource')"
-          :aria-label="t('app.searchSource')"
+          :title="searchSourceTitle"
+          :aria-label="searchSourceTitle"
           @click="onToggleSearch"
         >
           <template #icon><SearchIcon /></template>
