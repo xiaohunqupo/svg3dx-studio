@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { CheckIcon, CloseCircleFilledIcon } from "tdesign-icons-vue-next";
+import {
+  CheckIcon,
+  CloseCircleFilledIcon,
+  FullscreenIcon,
+} from "tdesign-icons-vue-next";
 import { useI18n } from "@/i18n";
+import ExprExpandDialog from "@/components/ExprExpandDialog.vue";
 import {
   colorizeExprDisplay,
   expandExprInput,
   findParamTokens,
   identSpanAtCaret,
-  insertParamAtCaret,
-  insertTextAtCaret,
+  insertExprCatalogChoice,
   paramTokenAtCaret,
-  replaceParamToken,
-  replaceRangeWithText,
-  replaceSelectionWithParam,
   simplifyExprDisplay,
 } from "@/utils/exprAttr";
 import {
@@ -30,9 +31,9 @@ import {
   type ParamSourceGroup,
 } from "@/utils/paramScope";
 
-type PickerInsertKind = "param" | "constant" | "function";
-
-type PickerItem = ParamListItem & { insert: PickerInsertKind };
+type PickerItem = ParamListItem & {
+  insert: "param" | "constant" | "function";
+};
 
 type PickerGroup = {
   id: string;
@@ -52,6 +53,8 @@ const props = withDefaults(
     paramValues?: ReadonlyMap<string, string> | Map<string, string>;
     /** When false, hide the numeric preview (e.g. VecRgb owns its own). */
     showResult?: boolean;
+    /** Expected vector/matrix component count for the expand dialog. */
+    maxComponents?: number;
     clearable?: boolean;
     readonly?: boolean;
     disabled?: boolean;
@@ -62,6 +65,7 @@ const props = withDefaults(
     required: false,
     paramGroups: () => [],
     showResult: true,
+    maxComponents: 0,
     clearable: false,
     readonly: false,
     disabled: false,
@@ -87,6 +91,8 @@ const caret = ref(0);
 const selEnd = ref(0);
 const activeBare = ref<string | null>(null);
 const menuStyle = ref<Record<string, string>>({});
+const expandVisible = ref(false);
+const expandSeed = ref("");
 /** Ignore the blur caused by mousedown inside the picker. */
 let ignoreBlurOnce = false;
 let docListen = false;
@@ -128,8 +134,16 @@ const showClear = computed(
     !!(focused.value ? editText.value.trim() : (props.modelValue ?? "").trim())
 );
 
+const showExpand = computed(
+  () => !props.readonly && !props.disabled
+);
+
 const showPicker = computed(
-  () => focused.value && !props.readonly && !props.disabled
+  () =>
+    focused.value &&
+    !props.readonly &&
+    !props.disabled &&
+    !expandVisible.value
 );
 
 /** Param groups + builtin constants / functions for the suggestion menu. */
@@ -312,6 +326,7 @@ function commitFromEdit(): void {
 }
 
 function onFocus(): void {
+  if (expandVisible.value || props.readonly || props.disabled) return;
   if (!focused.value) {
     editText.value = toDisplay(props.modelValue ?? "");
   }
@@ -378,135 +393,58 @@ function onClear(e: MouseEvent): void {
   emit("clear");
 }
 
+function dismissFocusKeepValue(): void {
+  ignoreBlurOnce = false;
+  focused.value = false;
+  activeBare.value = null;
+  bindDocListen(false);
+  window.removeEventListener("scroll", onScrollOrResize, true);
+  window.removeEventListener("resize", onScrollOrResize);
+  inputEl.value?.blur();
+}
+
+function onExpand(e: MouseEvent): void {
+  e.preventDefault();
+  e.stopPropagation();
+  expandSeed.value = focused.value
+    ? editText.value
+    : toDisplay(props.modelValue ?? "");
+  if (focused.value) dismissFocusKeepValue();
+  expandVisible.value = true;
+}
+
+function onExpandConfirm(stored: string): void {
+  const next = normalizeStored(stored);
+  editText.value = toDisplay(next);
+  emit("update:modelValue", next);
+  // Inspector / editors commit XML on blur — expand OK must follow that path.
+  nextTick(() => emit("blur"));
+}
+
 function applyEdit(next: string, nextCaret: number): void {
   editText.value = next;
   nextTick(() => {
     const el = inputEl.value;
     if (el) {
+      if (el.value !== next) el.value = next;
       el.focus();
       el.setSelectionRange(nextCaret, nextCaret);
     }
     caret.value = nextCaret;
+    selEnd.value = nextCaret;
     const token = paramTokenAtCaret(next, nextCaret);
     activeBare.value = token?.bare ?? null;
   });
 }
 
-function pickConstant(bare: string): void {
-  const text = editText.value;
-  const el = inputEl.value;
-  const start = el?.selectionStart ?? caret.value;
-  const end = el?.selectionEnd ?? selEnd.value;
-  if (start !== end) {
-    const r = replaceRangeWithText(text, start, end, bare);
-    applyEdit(r.text, r.caret);
-    return;
-  }
-  const ident = identSpanAtCaret(text, start);
-  if (ident) {
-    const r = replaceRangeWithText(text, ident.start, ident.end, bare);
-    applyEdit(r.text, r.caret);
-    return;
-  }
-  const r = insertTextAtCaret(text, start, bare);
-  applyEdit(r.text, r.caret);
-}
-
-function pickFunction(bare: string): void {
-  const text = editText.value;
-  const el = inputEl.value;
-  const start = el?.selectionStart ?? caret.value;
-  const end = el?.selectionEnd ?? selEnd.value;
-  if (start !== end) {
-    const piece = `${bare}()`;
-    const r = replaceRangeWithText(text, start, end, piece, bare.length + 1);
-    applyEdit(r.text, r.caret);
-    return;
-  }
-  const ident = identSpanAtCaret(text, start);
-  if (ident) {
-    // Rename existing call (`sin(x)` → `cos(x)`); otherwise replace with `name()`.
-    if (text[ident.end] === "(") {
-      const r = replaceRangeWithText(text, ident.start, ident.end, bare);
-      applyEdit(r.text, ident.start + bare.length);
-      return;
-    }
-    const piece = `${bare}()`;
-    const r = replaceRangeWithText(
-      text,
-      ident.start,
-      ident.end,
-      piece,
-      bare.length + 1
-    );
-    applyEdit(r.text, r.caret);
-    return;
-  }
-  const piece = `${bare}()`;
-  const r = insertTextAtCaret(text, start, piece, bare.length + 1);
-  applyEdit(r.text, r.caret);
-}
-
-function pickParam(bare: string, overridden: boolean): void {
-  if (overridden) return;
-  const text = editText.value;
-  const el = inputEl.value;
-  const start = el?.selectionStart ?? caret.value;
-  const end = el?.selectionEnd ?? selEnd.value;
-  // 1) Explicit selection → replace the selected range.
-  if (start !== end) {
-    const { text: next, caret: nextCaret } = replaceSelectionWithParam(
-      text,
-      start,
-      end,
-      bare
-    );
-    applyEdit(next, nextCaret);
-    return;
-  }
-  // 2) Caret on a param token → replace that token.
-  const token = paramTokenAtCaret(text, start);
-  if (token) {
-    const { text: next, caret: nextCaret } = replaceParamToken(
-      text,
-      token,
-      bare
-    );
-    applyEdit(next, nextCaret);
-    return;
-  }
-  // 2b) Caret on a builtin ident → replace with a param (var() when needed).
-  const ident = identSpanAtCaret(text, start);
-  if (ident) {
-    const rebuilt = replaceSelectionWithParam(
-      text,
-      ident.start,
-      ident.end,
-      bare
-    );
-    applyEdit(rebuilt.text, rebuilt.caret);
-    return;
-  }
-  // 3) Otherwise insert at caret.
-  const { text: next, caret: nextCaret } = insertParamAtCaret(
-    text,
-    start,
-    bare
-  );
-  applyEdit(next, nextCaret);
-}
-
 function pickItem(item: PickerItem): void {
   if (item.overridden) return;
-  if (item.insert === "constant") {
-    pickConstant(item.bare);
-    return;
-  }
-  if (item.insert === "function") {
-    pickFunction(item.bare);
-    return;
-  }
-  pickParam(item.bare, item.overridden);
+  const text = editText.value;
+  const el = inputEl.value;
+  const start = el?.selectionStart ?? caret.value;
+  const end = el?.selectionEnd ?? selEnd.value;
+  const r = insertExprCatalogChoice(text, start, end, item.bare, item.insert);
+  applyEdit(r.text, r.caret);
 }
 
 function onPickerMouseDown(e: MouseEvent): void {
@@ -533,7 +471,14 @@ onBeforeUnmount(() => {
 <template>
   <div
     class="expr-attr"
-    :class="{ focused, readonly, disabled, 'has-clear': showClear }"
+    :class="{
+      focused,
+      readonly,
+      disabled,
+      'has-clear': showClear,
+      'has-expand': showExpand,
+      'has-trailing': showClear || showExpand,
+    }"
   >
     <div ref="fieldEl" class="expr-field" @focusin="onFocus">
       <div ref="mirrorEl" class="mirror" aria-hidden="true">
@@ -565,16 +510,29 @@ onBeforeUnmount(() => {
         @click="onSelectOrKeyup"
         @select="onSelectOrKeyup"
       />
-      <button
-        v-if="showClear"
-        type="button"
-        class="clear-btn"
-        tabindex="-1"
-        aria-label="clear"
-        @mousedown="onClear"
-      >
-        <CloseCircleFilledIcon />
-      </button>
+      <div v-if="showClear || showExpand" class="trailing-btns">
+        <button
+          v-if="showExpand"
+          type="button"
+          class="trail-btn expand-btn"
+          tabindex="-1"
+          :title="t('app.exprExpand')"
+          :aria-label="t('app.exprExpand')"
+          @mousedown="onExpand"
+        >
+          <FullscreenIcon />
+        </button>
+        <button
+          v-if="showClear"
+          type="button"
+          class="trail-btn clear-btn"
+          tabindex="-1"
+          aria-label="clear"
+          @mousedown="onClear"
+        >
+          <CloseCircleFilledIcon />
+        </button>
+      </div>
     </div>
     <div v-if="resultText" class="expr-result" aria-hidden="true">{{
       resultText
@@ -619,6 +577,17 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </Teleport>
+
+    <ExprExpandDialog
+      v-model:visible="expandVisible"
+      :value="expandSeed"
+      :placeholder="placeholder"
+      :max-components="maxComponents"
+      :param-groups="paramGroups"
+      :effective-names="effectiveNames"
+      :param-values="paramValues"
+      @confirm="onExpandConfirm"
+    />
   </div>
 </template>
 
@@ -717,8 +686,12 @@ onBeforeUnmount(() => {
   white-space: pre;
 }
 
-.has-clear .mirror {
+.has-trailing .mirror {
   padding-right: 28px;
+}
+
+.has-trailing.has-clear.has-expand .mirror {
+  padding-right: 48px;
 }
 
 .ph {
@@ -769,14 +742,24 @@ onBeforeUnmount(() => {
   overflow-x: auto;
 }
 
-.has-clear .native {
+.has-trailing .native {
   padding-right: 28px;
 }
 
-.clear-btn {
+.has-trailing.has-clear.has-expand .native {
+  padding-right: 48px;
+}
+
+.trailing-btns {
   position: absolute;
-  right: 4px;
+  right: 2px;
   z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.trail-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -791,8 +774,12 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 
-.clear-btn:hover {
+.trail-btn:hover {
   color: var(--td-text-color-secondary);
+}
+
+.expand-btn {
+  font-size: 13px;
 }
 </style>
 

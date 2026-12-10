@@ -55,11 +55,54 @@ export function bareNameFromPureVarExpr(stored: string): string | null {
  * Spaced operators (`R * cos(...)`) must stay one vector component when joined
  * into `x y z`. Wrap so `splitVecTokens` does not break on inner spaces.
  */
-function asSingleVecToken(expr: string): string {
+export function asSingleVecToken(expr: string): string {
   const s = expr.trim();
   if (!s) return s;
   if (splitVecTokens(s).length <= 1) return s;
   return `(${s})`;
+}
+
+/**
+ * Split a stored/display expression into editable component rows
+ * (scalar → one row; vec/matrix → one row per token).
+ */
+export function splitExprComponentDisplays(displayOrStored: string): string[] {
+  const display = simplifyExprDisplay(displayOrStored);
+  const toks = splitVecTokens(display);
+  return toks.length > 0 ? toks : [""];
+}
+
+/**
+ * Build editor rows for the expand dialog.
+ * `maxComponents` (or placeholder arity) pads/truncates so vec/matrix
+ * fields always show one row per component.
+ */
+export function seedExprComponentDisplays(
+  displayOrStored: string,
+  placeholder = "",
+  maxComponents = 0
+): string[] {
+  const trimmed = (displayOrStored ?? "").trim();
+  const fromValue = trimmed ? splitExprComponentDisplays(trimmed) : [];
+  const fromPh = splitVecTokens(placeholder ?? "");
+  const n =
+    maxComponents > 0
+      ? maxComponents
+      : Math.max(fromValue.length, fromPh.length, 1);
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push(fromValue[i] ?? "");
+  }
+  return out;
+}
+
+/**
+ * Join per-component editor displays back into one scalar/vector string.
+ * Empty middle components become `0` so vector arity is preserved.
+ */
+export function joinExprComponentDisplays(parts: readonly string[]): string {
+  if (parts.length <= 1) return (parts[0] ?? "").trim();
+  return parts.map((p) => asSingleVecToken(p.trim() || "0")).join(" ");
 }
 
 function simplifyExprDisplayOne(stored: string): string {
@@ -485,6 +528,64 @@ export function replaceRangeWithText(
   const b = Math.max(start, end);
   const next = text.slice(0, a) + piece + text.slice(b);
   return { text: next, caret: a + caretOffset };
+}
+
+/** Catalog row kind shared by inline picker and expand dialog. */
+export type ExprCatalogInsertKind = "param" | "constant" | "function";
+
+/**
+ * Insert/replace a catalog choice at the current selection or caret.
+ * Shared by ExprAttrInput and ExprExpandDialog.
+ */
+export function insertExprCatalogChoice(
+  text: string,
+  start: number,
+  end: number,
+  bare: string,
+  kind: ExprCatalogInsertKind
+): { text: string; caret: number } {
+  if (kind === "constant") {
+    if (start !== end) return replaceRangeWithText(text, start, end, bare);
+    const ident = identSpanAtCaret(text, start);
+    if (ident) return replaceRangeWithText(text, ident.start, ident.end, bare);
+    return insertTextAtCaret(text, start, bare);
+  }
+
+  if (kind === "function") {
+    if (start !== end) {
+      const piece = `${bare}()`;
+      return replaceRangeWithText(text, start, end, piece, bare.length + 1);
+    }
+    const ident = identSpanAtCaret(text, start);
+    if (ident) {
+      // Rename existing call (`sin(x)` → `cos(x)`); otherwise replace with `name()`.
+      if (text[ident.end] === "(") {
+        return replaceRangeWithText(text, ident.start, ident.end, bare);
+      }
+      const piece = `${bare}()`;
+      return replaceRangeWithText(
+        text,
+        ident.start,
+        ident.end,
+        piece,
+        bare.length + 1
+      );
+    }
+    const piece = `${bare}()`;
+    return insertTextAtCaret(text, start, piece, bare.length + 1);
+  }
+
+  // param
+  if (start !== end) {
+    return replaceSelectionWithParam(text, start, end, bare);
+  }
+  const token = paramTokenAtCaret(text, start);
+  if (token) return replaceParamToken(text, token, bare);
+  const ident = identSpanAtCaret(text, start);
+  if (ident) {
+    return replaceSelectionWithParam(text, ident.start, ident.end, bare);
+  }
+  return insertParamAtCaret(text, start, bare);
 }
 
 export type ExprColorKind =

@@ -113,6 +113,7 @@ function axisClass(axis: 0 | 1 | 2): string {
       :effective-names="effectiveNames"
       :param-values="paramValues"
       :show-result="false"
+      :max-components="arity"
       :clearable="clearable"
       :readonly="readonly"
       :disabled="disabled"

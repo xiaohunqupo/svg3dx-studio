@@ -20,6 +20,7 @@ declare module 'vue' {
     CornerAttrSelect: typeof import('./components/CornerAttrSelect.vue')['default']
     EditPageSkeleton: typeof import('./components/skeletons/EditPageSkeleton.vue')['default']
     ExprAttrInput: typeof import('./components/ExprAttrInput.vue')['default']
+    ExprExpandDialog: typeof import('./components/ExprExpandDialog.vue')['default']
     FileDropZone: typeof import('./components/FileDropZone.vue')['default']
     FileListPanel: typeof import('./components/FileListPanel.vue')['default']
     HrefRefInput: typeof import('./components/HrefRefInput.vue')['default']
