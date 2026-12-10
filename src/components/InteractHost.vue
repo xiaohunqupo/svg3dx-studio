@@ -296,7 +296,10 @@ defineExpose({
 </script>
 
 <template>
-  <div class="interact-host">
+  <div
+    class="interact-host"
+    :class="{ 'interact-host--drill': drillCrumbs.length > 0 }"
+  >
     <div ref="host" class="interact-canvas" />
     <nav
       v-if="drillCrumbs.length"
@@ -388,15 +391,21 @@ defineExpose({
   height: 100%;
 }
 
+/* Leave room under crumbs for viewer left chrome (model / params / …). */
+.interact-host--drill {
+  --svg3dx-left-chrome-top: 52px;
+}
+
 .drill-crumbs {
   position: absolute;
   top: 10px;
-  left: 50%;
+  left: 10px;
   z-index: 3;
   display: flex;
   align-items: center;
   gap: 4px;
-  max-width: min(42rem, calc(100% - 22rem));
+  /* Grow rightward; keep clear of top-right settings / ViewHelper. */
+  max-width: min(42rem, calc(100% - 3.5rem));
   overflow-x: auto;
   margin: 0;
   padding: 4px 10px;
@@ -406,7 +415,6 @@ defineExpose({
   color: var(--td-text-color-primary);
   font-size: var(--td-font-size-body-small);
   line-height: var(--td-line-height-body-small);
-  transform: translateX(-50%);
   pointer-events: auto;
 }
 
