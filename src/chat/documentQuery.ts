@@ -82,7 +82,7 @@ const KIND_ATTRS: Record<string, string[]> = {
   torus: ["diameter1", "diameter2", "angle"],
   wedge: ["length", "width", "height", "topLength"],
   pyramid: ["length", "width", "height", "topLength", "topWidth"],
-  prism: ["points", "height"],
+  prism: ["sides", "radius", "height"],
   "sector-cylinder": ["diameter", "height", "angle"],
   line: ["form", "length", "from", "to"],
   arc: [
@@ -304,11 +304,11 @@ const KIND_NOTES: Record<
   },
   prism: {
     coords:
-      "points are XYZ triplets of the base polygon (≥3). height extrudes along the polygon normal (XY base → +Z).",
+      "Regular n-gonal prism: base center at the origin in XY; height along +Z. Vertex 0 on +X; vertices spaced right-handed about +Z. Arbitrary polygons use extrude.",
     params: {
-      points:
-        "XYZ triplets, e.g. \"0 0 0  100 0 0  100 100 0  0 100 0\".",
-      height: "Extrusion distance. Omitted height evaluates as 1.",
+      sides: "Integer number of base sides (≥3). Recommended insert 6.",
+      radius: "Circumradius of the base (positive). Recommended insert 50.",
+      height: "Extrusion along +Z. Recommended insert 100.",
     },
   },
   "sector-cylinder": {
@@ -1285,7 +1285,7 @@ const ENUM_VALUES: Record<string, readonly string[]> = {
 };
 
 const REQUIRED_PARAMS: Record<string, readonly string[]> = {
-  prism: ["points"],
+  prism: ["sides", "radius", "height"],
   use: ["href"],
   gltf: ["href"],
   material: ["id"],
@@ -1319,6 +1319,7 @@ const NUMBER_NAMES = new Set([
   "length",
   "width",
   "height",
+  "sides",
   "radius",
   "diameter",
   "diameter1",
@@ -1392,7 +1393,7 @@ function schemaParam(
   else if (name === "color") type = "color";
   else if (
     name === "points" &&
-    ["prism", "path", "loop-points", "polygon", "svg-polygon"].includes(kind)
+    ["path", "loop-points", "polygon", "svg-polygon"].includes(kind)
   ) {
     type = "xyz-list";
   } else if (name === "angle" || name === "startAngle") type = "angle";
@@ -1423,12 +1424,15 @@ function schemaParam(
     onInvalid = "Must be url(#textureId) naming an existing <s3dx:texture>.";
   } else if (type === "href" && kind === "texture") {
     onInvalid = "External or package-relative path only. data: URIs are forbidden.";
-  } else if (kind === "prism" && name === "points") {
+  } else if (kind === "prism" && name === "sides") {
     onInvalid =
-      "Fewer than 3 XYZ triplets produces no mesh. Extrusion follows the polygon normal (XY base → +Z).";
+      "sides must be an integer ≥ 3 (truncates toward zero). Values below 3 produce no mesh.";
+  } else if (kind === "prism" && name === "radius") {
+    onInvalid =
+      "radius must be positive. Non-positive radius produces no mesh.";
   } else if (kind === "prism" && name === "height") {
     onInvalid =
-      "height is required (recommended insert 100). Missing height → no mesh. A non-positive height is clamped to a tiny extrusion.";
+      "height is required (recommended insert 100). A non-positive height is clamped to a tiny extrusion.";
   } else if (type === "enum" || type === "boolean") {
     onInvalid = `Use one of: ${values!.join(", ")}.`;
   } else if (type === "xyz") {
@@ -1457,7 +1461,8 @@ function schemaParam(
     note,
     onInvalid,
   };
-  if (kind === "prism" && name === "points") param.minCount = 3;
+  if (kind === "prism" && name === "sides") param.min = 3;
+  if (kind === "prism" && name === "radius") param.min = 0;
   // Optional nsdef default = when-omitted evaluator value.
   if (meta && !meta.required && meta.defaultValue) {
     param.whenOmitted = meta.defaultValue;
@@ -1796,45 +1801,6 @@ export function isPositionalHandle(ref: string): boolean {
     .some((seg) => /^\d+$/.test(seg));
 }
 
-/** XYZ triplets. A repeated closing vertex is dropped, matching prism mesh build. */
-export function parseXyzList(raw: string): number[][] {
-  const nums = raw
-    .trim()
-    .split(/[\s,]+/)
-    .map(Number)
-    .filter((n) => Number.isFinite(n));
-  const pts: number[][] = [];
-  for (let i = 0; i + 2 < nums.length; i += 3) {
-    pts.push([nums[i]!, nums[i + 1]!, nums[i + 2]!]);
-  }
-  if (pts.length >= 2) {
-    const a = pts[0]!;
-    const b = pts[pts.length - 1]!;
-    if (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]) pts.pop();
-  }
-  return pts;
-}
-
-/**
- * Unit normal of a prism base: (p1-p0) × (p2-p0).
- * Same rule as the viewer `buildPrismGeometry` when `normal` is omitted.
- * A degenerate cross product is +Z. Null when there are fewer than 3 points.
- */
-export function prismPolygonNormal(
-  points: number[][]
-): [number, number, number] | null {
-  if (points.length < 3) return null;
-  const a = points[0]!;
-  const b = points[1]!;
-  const c = points[2]!;
-  const x = (b[1]! - a[1]!) * (c[2]! - a[2]!) - (b[2]! - a[2]!) * (c[1]! - a[1]!);
-  const y = (b[2]! - a[2]!) * (c[0]! - a[0]!) - (b[0]! - a[0]!) * (c[2]! - a[2]!);
-  const z = (b[0]! - a[0]!) * (c[1]! - a[1]!) - (b[1]! - a[1]!) * (c[0]! - a[0]!);
-  const len = Math.hypot(x, y, z);
-  if (len < 1e-12) return [0, 0, 1];
-  return [x / len, y / len, z / len];
-}
-
 export type MaterialReferenceIssue = {
   code: string;
   message: string;
@@ -2080,17 +2046,36 @@ export function validateDocument(content: string): {
     }
 
     if (node.kind === "prism") {
-      const pts = parseXyzList(attrs.points ?? "");
-      if (pts.length < 3) {
+      const sidesRaw = attrs.sides ?? "";
+      const sides = Number.parseFloat(sidesRaw);
+      if (
+        sidesRaw.trim() === "" ||
+        !Number.isFinite(sides) ||
+        Math.trunc(sides) < 3
+      ) {
         pushIssue(issues, {
           handle: node.handle,
           id: node.id,
           kind: node.kind,
-          attribute: "points",
-          code: "prism.too-few-points",
+          attribute: "sides",
+          code: "prism.sides-too-few",
           severity: "error",
-          message: "prism needs at least 3 XYZ triplets or it produces no mesh.",
-          fix: "Provide at least 3 points. Reversing their order reverses the extrusion when normal is omitted.",
+          message: "prism sides must be an integer ≥ 3 or it produces no mesh.",
+          fix: "Set sides to an integer ≥ 3 (e.g. 6).",
+        });
+      }
+      const radiusRaw = attrs.radius ?? "";
+      const radius = Number.parseFloat(radiusRaw);
+      if (radiusRaw.trim() === "" || !Number.isFinite(radius) || !(radius > 0)) {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: "radius",
+          code: "prism.radius-non-positive",
+          severity: "error",
+          message: "prism radius must be positive or it produces no mesh.",
+          fix: "Set radius to a positive number (e.g. 50).",
         });
       }
     }

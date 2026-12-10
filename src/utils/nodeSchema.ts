@@ -954,7 +954,8 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
     { name: "topWidth" },
   ],
   prism: [
-    { name: "points", placeholder: "0 0 0  100 0 0  100 100 0  0 100 0" },
+    { name: "sides", placeholder: "6" },
+    { name: "radius", placeholder: "50" },
     { name: "height", placeholder: "100" },
   ],
   "sector-cylinder": [

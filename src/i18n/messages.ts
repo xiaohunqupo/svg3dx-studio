@@ -349,7 +349,8 @@ export const messages: Record<Locale, MessageTree> = {
         attr: { unknown: "`{attribute}` 不是 {kind} 的属性" },
         id: { duplicate: "id '{id}' 重复（已在 {handle} 使用）" },
         prism: {
-          "too-few-points": "prism 至少需要 3 个 XYZ 点，否则无法生成网格",
+          "sides-too-few": "prism 的 sides 须为 ≥3 的整数，否则无法生成网格",
+          "radius-non-positive": "prism 的 radius 须为正数，否则无法生成网格",
         },
         use: {
           "unknown-target": "use 的 href 无效或未指向 defs 下的 <g>",
@@ -792,8 +793,10 @@ export const messages: Record<Locale, MessageTree> = {
         attr: { unknown: "`{attribute}` is not an attribute of {kind}" },
         id: { duplicate: "id '{id}' is already used at {handle}" },
         prism: {
-          "too-few-points":
-            "prism needs at least 3 XYZ triplets or it produces no mesh",
+          "sides-too-few":
+            "prism sides must be an integer ≥ 3 or it produces no mesh",
+          "radius-non-positive":
+            "prism radius must be positive or it produces no mesh",
         },
         use: {
           "unknown-target":

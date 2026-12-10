@@ -49,7 +49,7 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
   ),
   prism: leafSnippet(
     "prism",
-    `<s3dx:prism points="0 0 0  100 0 0  100 100 0  0 100 0" height="100"/>`
+    `<s3dx:prism sides="6" radius="50" height="100"/>`
   ),
   "sector-cylinder": leafSnippet(
     "sector-cylinder",

@@ -11,8 +11,6 @@ import {
   isKnownDocumentElement,
   listDocumentNodes,
   materialView,
-  parseXyzList,
-  prismPolygonNormal,
   resolveNodeHandle,
   RUNTIME_WARNING_SCOPE,
   validateDocument,
@@ -102,21 +100,23 @@ assert.equal(cheek!.effective.source, "document");
 const prism = getNodeSchema("prism");
 assert.equal(prism.ok, true);
 if (prism.ok) {
-  const points = prism.schema.params.find((p) => p.name === "points");
+  const sides = prism.schema.params.find((p) => p.name === "sides");
+  const radius = prism.schema.params.find((p) => p.name === "radius");
   const height = prism.schema.params.find((p) => p.name === "height");
-  assert.ok(points?.insertDefault);
-  assert.equal("default" in (height ?? {}), false);
+  assert.equal(sides?.type, "number");
+  assert.equal(sides?.required, true);
+  assert.equal(sides?.insertDefault, "6");
+  assert.equal(sides?.min, 3);
+  assert.match(sides?.onInvalid ?? "", /≥ 3/);
+  assert.equal(radius?.type, "number");
+  assert.equal(radius?.required, true);
+  assert.equal(radius?.insertDefault, "50");
   assert.equal(height?.insertDefault, "100");
-  assert.equal(points?.type, "xyz-list");
-  assert.equal(points?.required, true);
-  assert.equal(points?.minCount, 3);
-  assert.match(points?.onInvalid ?? "", /3 XYZ/);
-  assert.equal(height?.whenOmitted, "1");
   assert.equal(
-    prism.schema.params.some((p) => p.name === "normal"),
+    prism.schema.params.some((p) => p.name === "points"),
     false
   );
-  assert.match(prism.schema.coords, /Z-up/);
+  assert.match(prism.schema.coords, /Regular n-gonal/);
   assert.ok(prism.schema.params.some((p) => p.name === "s3dx:transform"));
 }
 
@@ -147,21 +147,6 @@ if (shared.ok) {
   assert.ok(shared.schema.params.some((p) => p.name === "material"));
   assert.ok(shared.schema.params.some((p) => p.name === "s3dx:transform"));
 }
-
-const forward = prismPolygonNormal([
-  [0, 0, 0],
-  [1, 0, 0],
-  [0, 1, 0],
-]);
-const reversed = prismPolygonNormal([
-  [0, 0, 0],
-  [0, 1, 0],
-  [1, 0, 0],
-]);
-const degenerate = prismPolygonNormal(parseXyzList("0 0 0  1 0 0  2 0 0"));
-assert.ok(forward && forward[2] > 0.9);
-assert.ok(reversed && reversed[2] < -0.9);
-assert.deepEqual(degenerate, [0, 0, 1]);
 
 const bad = applyNodeUpdates(DOC, [
   { handle: "defs:head.0", updates: { radius: "4" } },
@@ -199,12 +184,13 @@ for (const id of Object.keys(MATERIAL_LABELS)) {
 }
 
 const patched = applyAttrsToSnippet(
-  `<s3dx:prism points="0 0 0  1 0 0  0 1 0" height="100"/>`,
+  `<s3dx:prism sides="6" radius="50" height="100"/>`,
   { height: "40", id: "fin" }
 );
 assert.match(patched, /height="40"/);
 assert.match(patched, /id="fin"/);
-assert.match(patched, /points="0 0 0  1 0 0  0 1 0"/);
+assert.match(patched, /sides="6"/);
+assert.match(patched, /radius="50"/);
 
 const OLIVE = `<?xml version="1.0"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
@@ -214,7 +200,7 @@ const OLIVE = `<?xml version="1.0"?>
   <defs>
     <g id="body">
       <s3dx:box id="fuselage" material="olive-paint" length="2" width="2" height="2"/>
-      <s3dx:prism id="fin" points="0 0 0  1 0 0" height="1"/>
+      <s3dx:prism id="fin" sides="2" radius="50" height="1"/>
     </g>
   </defs>
   <s3dx:model id="ship" active="true">
@@ -248,7 +234,7 @@ if (repaired.ok) {
   assert.equal(materialView(repaired.content, "defs:body.0")?.ownAttribute, "url(#olive-paint)");
 }
 assert.equal(OLIVE.includes("url(#olive-paint)"), false);
-assert.ok(olive.issues.some((i) => i.code === "prism.too-few-points" && i.id === "fin"));
+assert.ok(olive.issues.some((i) => i.code === "prism.sides-too-few" && i.id === "fin"));
 assert.ok(olive.issues.some((i) => i.code === "use.unknown-target"));
 assert.equal(
   olive.issues.filter((i) => i.handle === "model:ship.1" && i.attribute === "material").length,

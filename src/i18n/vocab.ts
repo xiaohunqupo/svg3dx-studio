@@ -142,6 +142,7 @@ export const ATTR_LABELS = {
   height: { zh: "高度", en: "height" },
   diameter: { zh: "直径", en: "diameter" },
   radius: { zh: "半径", en: "radius" },
+  sides: { zh: "棱数", en: "sides" },
   bottomDiameter: { zh: "底面直径", en: "bottomDiameter" },
   topDiameter: { zh: "顶面直径", en: "topDiameter" },
   diameter1: { zh: "主直径", en: "diameter1" },
