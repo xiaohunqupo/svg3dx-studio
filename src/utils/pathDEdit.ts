@@ -3,6 +3,8 @@
  * can be edited (and take an expression) independently.
  */
 
+import { splitVecTokens } from "@/utils/nodeSchema";
+
 export type PathSeg = {
   /** Command letter (preserved case). */
   cmd: string;
@@ -58,17 +60,118 @@ export function pathValueLabels(cmd: string): string[] {
   }
 }
 
+const PATH_CMD_LETTER = /^[MmLlHhVvCcSsQqTtAaZz]$/;
+
+function isIdentStart(c: string): boolean {
+  return /[A-Za-z_]/.test(c);
+}
+
+/** Index just past the matching `)` for `s[openIdx] === '('`. */
+function endOfBalancedParen(s: string, openIdx: number): number {
+  let depth = 0;
+  for (let i = openIdx; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return s.length;
+}
+
 /**
- * Tokenize `d` into command segments. Number-like tokens and bare
- * expression-ish words (letters starting identifiers) are kept as strings.
+ * Lex path `d` into command letters and operand tokens.
+ * Operands may be plain numbers or expressions (`calc(...)`, `var(--x)`,
+ * `sqrt(...)`, bare params). Command letters must not steal the leading
+ * letter of `calc` / `cos` / etc. (previous regex did that and broke profiles).
+ */
+export function tokenizePathD(d: string): string[] {
+  const s = d.trim();
+  if (!s) return [];
+  const tokens: string[] = [];
+  let i = 0;
+  const n = s.length;
+
+  const skipSep = () => {
+    while (i < n && /[\s,]/.test(s[i]!)) i += 1;
+  };
+
+  while (i < n) {
+    skipSep();
+    if (i >= n) break;
+    const c = s[i]!;
+
+    // Number (optional sign). Signs before idents are rare; keep classic SVG form.
+    if (
+      /[0-9.]/.test(c) ||
+      ((c === "+" || c === "-") && i + 1 < n && /[0-9.]/.test(s[i + 1]!))
+    ) {
+      const start = i;
+      if (s[i] === "+" || s[i] === "-") i += 1;
+      while (i < n && /[0-9]/.test(s[i]!)) i += 1;
+      if (i < n && s[i] === ".") {
+        i += 1;
+        while (i < n && /[0-9]/.test(s[i]!)) i += 1;
+      }
+      if (i < n && (s[i] === "e" || s[i] === "E")) {
+        let j = i + 1;
+        if (j < n && (s[j] === "+" || s[j] === "-")) j += 1;
+        if (j < n && /[0-9]/.test(s[j]!)) {
+          i = j;
+          while (i < n && /[0-9]/.test(s[i]!)) i += 1;
+        }
+      }
+      tokens.push(s.slice(start, i));
+      continue;
+    }
+
+    // Path command letter, or ident / function call / bare param.
+    if (isIdentStart(c)) {
+      // `M10` → cmd M + number 10. `calc(...)` / `var(--x)` stay whole tokens
+      // because the next char after a cmd letter is another letter.
+      if (
+        PATH_CMD_LETTER.test(c) &&
+        (i + 1 >= n || !/[A-Za-z_]/.test(s[i + 1]!))
+      ) {
+        tokens.push(c);
+        i += 1;
+        continue;
+      }
+      const start = i;
+      i += 1;
+      while (i < n && /[A-Za-z0-9_]/.test(s[i]!)) i += 1;
+      if (i < n && s[i] === "(") {
+        // calc(...), var(--x), sqrt(...), max(...), …
+        i = endOfBalancedParen(s, i);
+      }
+      tokens.push(s.slice(start, i));
+      continue;
+    }
+
+    // Legacy `{expr}` operand.
+    if (c === "{") {
+      const start = i;
+      i += 1;
+      while (i < n && s[i] !== "}") i += 1;
+      if (i < n) i += 1;
+      tokens.push(s.slice(start, i));
+      continue;
+    }
+
+    // Unknown character — skip so a bad glyph does not stall the scan.
+    i += 1;
+  }
+  return tokens;
+}
+
+/**
+ * Tokenize `d` into command segments. Number-like tokens and expression
+ * operands (`calc(...)`, `var(--x)`, math calls, bare params) stay intact.
  */
 export function parsePathD(d: string): PathSeg[] {
-  const trimmed = d.trim();
-  if (!trimmed) return [];
-  const tokens =
-    trimmed.match(
-      /[MmLlHhVvCcSsQqTtAaZz]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\{[^}]+\}|[A-Za-z_][\w.]*/g
-    ) ?? [];
+  const tokens = tokenizePathD(d);
+  if (!tokens.length) return [];
   const segs: PathSeg[] = [];
   let cmd = "";
   let values: string[] = [];
@@ -81,7 +184,7 @@ export function parsePathD(d: string): PathSeg[] {
   };
 
   for (const tok of tokens) {
-    if (/^[MmLlHhVvCcSsQqTtAaZz]$/.test(tok)) {
+    if (tok.length === 1 && PATH_CMD_LETTER.test(tok)) {
       flush();
       cmd = tok;
       values = [];
@@ -168,4 +271,58 @@ export function applyPathSegXyPairs(
     cmd: seg.cmd,
     values: pairs.flatMap(([x, y]) => [x, y]),
   };
+}
+
+const PLAIN_NUMBER_RE =
+  /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+
+function isPlainNumberToken(raw: string): boolean {
+  return PLAIN_NUMBER_RE.test(raw.trim());
+}
+
+/** Evaluate one operand; keep original when `evalToken` fails. */
+function evalPathOperand(
+  raw: string,
+  evalToken: (raw: string) => string | null
+): string {
+  const s = raw.trim();
+  if (!s || isPlainNumberToken(s)) return s;
+  const ev = evalToken(s);
+  return ev != null && isPlainNumberToken(ev) ? ev : s;
+}
+
+/**
+ * Resolve expression operands in path `d` to plain numbers (SvgCanvas /
+ * parseSvgPath2D / inspector preview). Returns authored `d` if any token fails.
+ */
+export function pathDForCanvas(
+  d: string,
+  evalToken: (raw: string) => string | null
+): string {
+  const segs = parsePathD(d);
+  if (!segs.length) return d;
+  const next: PathSeg[] = segs.map((seg) => ({
+    cmd: seg.cmd,
+    values: seg.values.map((v) => evalPathOperand(v, evalToken)),
+  }));
+  if (!next.every((seg) => seg.values.every((v) => isPlainNumberToken(v)))) {
+    return d;
+  }
+  const serialized = serializePathD(next);
+  return serialized === d.trim() ? d : serialized;
+}
+
+/**
+ * Resolve expression tokens in polygon/polyline `points` to plain numbers.
+ */
+export function pointsForCanvas(
+  points: string,
+  evalToken: (raw: string) => string | null
+): string {
+  const toks = splitVecTokens(points);
+  if (!toks.length) return points;
+  const next = toks.map((v) => evalPathOperand(v, evalToken));
+  if (!next.every((v) => isPlainNumberToken(v))) return points;
+  const serialized = next.join(" ");
+  return serialized === points.trim() ? points : serialized;
 }

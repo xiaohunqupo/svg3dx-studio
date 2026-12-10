@@ -1247,10 +1247,15 @@ export class InteractViewport {
       const n = Number(t);
       return Number.isFinite(n) ? n : null;
     }
-    const r = this.resolveAttr(t);
-    if (!r?.ok) return null;
-    const n = typeof r.value === "number" ? r.value : Number(r.value);
-    return Number.isFinite(n) ? n : null;
+    try {
+      const r = this.resolveAttr(t);
+      if (!r?.ok) return null;
+      const n = typeof r.value === "number" ? r.value : Number(r.value);
+      return Number.isFinite(n) ? n : null;
+    } catch {
+      // Nested calc/math that the session rejects — callers may JS-fallback.
+      return null;
+    }
   };
 
   /**

@@ -11,6 +11,7 @@ import {
   nodeKindAtPath,
   readAttrsAtPath,
 } from "@/utils/nodeXmlEdit";
+import { pathDForCanvas, pointsForCanvas } from "@/utils/pathDEdit";
 import {
   EDITOR_GUIDE_LINE_COLOR,
   parentTreePath,
@@ -87,16 +88,29 @@ function resolveToken(
   return resolved != null && Number.isFinite(resolved) ? resolved : null;
 }
 
+function asStringEvalToken(
+  evalToken?: SectionTransformEvalToken
+): ((tok: string) => string | null) | undefined {
+  if (!evalToken) return undefined;
+  return (tok: string) => {
+    const n = evalToken(tok);
+    return n != null && Number.isFinite(n) ? String(n) : null;
+  };
+}
+
 /** Flatten `points="…"` with `var` / `calc` resolution into a number list. */
 function resolvePointsAttr(
   raw: string | undefined,
   evalToken?: SectionTransformEvalToken
 ): number[] {
   if (!raw?.trim()) return [];
+  const strEval = asStringEvalToken(evalToken);
+  const numeric = strEval ? pointsForCanvas(raw, strEval) : raw;
   const out: number[] = [];
-  for (const tok of raw.trim().split(/[\s,]+/)) {
-    const n = resolveToken(tok, evalToken);
-    if (n == null) return [];
+  for (const tok of numeric.trim().split(/[\s,]+/)) {
+    if (!tok) continue;
+    const n = Number(tok);
+    if (!Number.isFinite(n)) return [];
     out.push(n);
   }
   return out;
@@ -108,9 +122,14 @@ function attrMapAsValue(
   evalToken?: SectionTransformEvalToken
 ): Record<string, Value> {
   const out: Record<string, Value> = { tag: local };
+  const strEval = asStringEvalToken(evalToken);
   for (const [k, v] of Object.entries(attrs)) {
-    if (k === "points" || k === "d") {
-      out[k] = v;
+    if (k === "d") {
+      out[k] = strEval ? pathDForCanvas(v, strEval) : v;
+      continue;
+    }
+    if (k === "points") {
+      out[k] = strEval ? pointsForCanvas(v, strEval) : v;
       continue;
     }
     const n = resolveToken(v, evalToken);

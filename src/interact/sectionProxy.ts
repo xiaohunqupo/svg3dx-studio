@@ -12,11 +12,14 @@ import {
   matrix12ToTransformAttr,
   type TransformForm,
 } from "@/utils/nodeSchema";
+import { previewExprResult } from "@/utils/exprEval";
 import {
   listChildOpensAtPath,
   nodeKindAtPath,
   readAttrsAtPath,
 } from "@/utils/nodeXmlEdit";
+import { pathDForCanvas, pointsForCanvas } from "@/utils/pathDEdit";
+import { collectParamSourceGroups } from "@/utils/paramScope";
 
 /** Light green fill for section XOY (distinct from selection gold / world blue-gray). */
 const SECTION_PLANE_COLOR = 0x86efac;
@@ -125,15 +128,83 @@ export function listSectionChildPaths(content: string, parentPath: string): stri
     .filter((p): p is string => !!p);
 }
 
+/** Parse raw open-tag attribute text (`a="…" b='…'`). */
+function parseOpenAttrMap(attrs: string): Record<string, string> | null {
+  if (!attrs.trim()) return null;
+  const out: Record<string, string> = {};
+  const re =
+    /([A-Za-z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(attrs))) {
+    out[m[1]!] = m[2] ?? m[3] ?? "";
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Param map for studio-side preview eval (cascade at `path`). */
+function paramValuesAtPath(
+  content: string,
+  path: string
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const g of collectParamSourceGroups(content, path)) {
+    for (const it of g.items) {
+      if (!it.overridden) map.set(it.bare, it.value);
+    }
+  }
+  return map;
+}
+
+/**
+ * Resolve one geom/transform token for section overlays.
+ * Prefer live WASM `resolveAttr` (document session); fall back to the same
+ * JS preview eval the inspector uses — nested `calc`/`sqrt`/`max` often
+ * succeed there when session resolve fails or params are class-scoped.
+ */
+function resolveSectionToken(
+  tok: string,
+  evalToken: SectionTransformEvalToken | undefined,
+  params: ReadonlyMap<string, string>
+): number | null {
+  const t = tok.trim();
+  if (!t) return null;
+  if (evalToken) {
+    try {
+      const n = evalToken(t);
+      if (n != null && Number.isFinite(n)) return n;
+    } catch {
+      // WASM resolveAttr throws on some nested calc forms — fall through.
+    }
+  }
+  try {
+    const preview = previewExprResult(t, params);
+    if (preview == null) return null;
+    const n = Number(preview);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
 function shapeValueFromOpen(
   local: string,
   attrs: Record<string, string>,
-  evalToken?: SectionTransformEvalToken
+  evalToken?: SectionTransformEvalToken,
+  params: ReadonlyMap<string, string> = new Map()
 ): Record<string, Value> {
   const out: Record<string, Value> = { tag: local };
+  const asStringToken = (tok: string): string | null => {
+    const n = resolveSectionToken(tok, evalToken, params);
+    return n != null ? String(n) : null;
+  };
   for (const [k, v] of Object.entries(attrs)) {
-    if (k === "d" || k === "points") {
-      out[k] = v;
+    // Path/polyline expressions must be numeric before parseSvgPath2D.
+    if (k === "d") {
+      out[k] = pathDForCanvas(v, asStringToken);
+      continue;
+    }
+    if (k === "points") {
+      out[k] = pointsForCanvas(v, asStringToken);
       continue;
     }
     const n = Number(v);
@@ -143,12 +214,10 @@ function shapeValueFromOpen(
     }
     // Resolve `r="var(--topR)"` etc. — otherwise parseSectionShapes2D falls
     // back to r=1 and the editor wire is tiny vs the evaluated solid.
-    if (evalToken) {
-      const resolved = evalToken(v.trim());
-      if (resolved != null && Number.isFinite(resolved)) {
-        out[k] = resolved;
-        continue;
-      }
+    const resolved = resolveSectionToken(v, evalToken, params);
+    if (resolved != null) {
+      out[k] = resolved;
+      continue;
     }
     out[k] = v;
   }
@@ -309,15 +378,25 @@ export class SectionProxy {
   private syncProfiles(content: string, _parent: THREE.Object3D): void {
     this.clearProfiles();
     const children = listChildOpensAtPath(content, this.path);
+    // Section-scoped params (incl. class / inline) for path `d` expressions.
+    const params = paramValuesAtPath(content, this.path);
     for (let i = 0; i < children.length; i++) {
       const open = children[i]!;
       if (!SECTION_SHAPE_TAGS.has(open.local)) continue;
       const shapePath = `${this.path}.${i}`;
-      const shapeAttrs = readAttrsAtPath(content, shapePath) ?? {};
-      const parsed = parseSectionShapes2D(
-        { shapes: [shapeValueFromOpen(open.local, shapeAttrs, this.evalToken)] },
-        48
-      )[0];
+      // Prefer the open we already scanned — path re-walk can miss attrs if
+      // tree indexing disagrees; fall back to path lookup.
+      const shapeAttrs =
+        parseOpenAttrMap(open.attrs) ||
+        readAttrsAtPath(content, shapePath) ||
+        {};
+      const shape = shapeValueFromOpen(
+        open.local,
+        shapeAttrs,
+        this.evalToken,
+        params
+      );
+      const parsed = parseSectionShapes2D({ shapes: [shape] }, 48)[0];
       if (!parsed || parsed.ring.length < 2) continue;
 
       const pts = parsed.ring.map((p) => new THREE.Vector3(p.x, p.y, 0));

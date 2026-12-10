@@ -184,7 +184,11 @@ const sectionProfilePreviewSvg = computed(() => {
   if (!canEditSectionProfile.value) return null;
   const sel = props.selected;
   if (!sel || sel.kind !== "geometry" || !props.content) return null;
-  return buildSectionProfilePreviewSvg(props.content, sel.path);
+  return buildSectionProfilePreviewSvg(
+    props.content,
+    sel.path,
+    (raw) => previewExprResult(raw, effectiveParamValues.value)
+  );
 });
 
 function openSectionProfile(): void {

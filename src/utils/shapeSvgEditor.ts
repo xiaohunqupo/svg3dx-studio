@@ -5,11 +5,17 @@ import {
   localTagName,
   nodeKindAtPath,
 } from "@/utils/nodeXmlEdit";
+import { splitVecTokens } from "@/utils/nodeSchema";
 import {
   parsePathD,
   pathCmdArity,
+  pathDForCanvas,
+  pointsForCanvas,
   serializePathD,
+  type PathSeg,
 } from "@/utils/pathDEdit";
+
+export { pathDForCanvas, pointsForCanvas } from "@/utils/pathDEdit";
 
 /** 2D leaves under `<s3dx:section>` that the SVG canvas can edit. */
 export const SECTION_SHAPE_EDIT_TAGS = new Set([
@@ -244,16 +250,21 @@ export function readSectionElementXml(
 /**
  * Compact inspector preview SVG for a section's 2D shapes.
  * Stroke matches the profile editor (`DEFAULT_FILL_HEX`); X/Y axes included.
+ * Pass `evalToken` so expression path `d` / geom attrs resolve to numbers.
  */
 export function buildSectionProfilePreviewSvg(
   content: string,
-  path: string
+  path: string,
+  evalToken?: (raw: string) => string | null
 ): string | null {
   const sectionXml = readSectionElementXml(content, path);
   if (!sectionXml) return null;
   const drafts = parseSectionShapeDrafts(sectionXml);
   if (!drafts.length) return null;
-  const painted = drafts.map((d) => paintShapeXmlForPreview(d.xml));
+  const painted = drafts.map((d) => {
+    const xml = evalToken ? shapeXmlForCanvas(d.xml, evalToken) : d.xml;
+    return paintShapeXmlForPreview(xml);
+  });
   const frame = buildEditorFrame(painted, 1.6);
   const { minX, minY, width, height } = frame.section;
   const axes = sectionAxesMarkupForFrame(frame);
@@ -945,8 +956,56 @@ function tagFromShapeXml(xml: string): string {
 }
 
 /**
- * Evaluate geometric attrs for SvgCanvas (numbers only). Leaves `d` / `points`
- * and non-geom attrs intact. `evalToken` should return a number string or null.
+ * Keep authored path operands that still evaluate to the live canvas numbers.
+ */
+export function mergePathDPreservingExprs(
+  authored: string,
+  live: string,
+  evalToken: (raw: string) => string | null
+): string {
+  const aSegs = parsePathD(authored);
+  const lSegs = parsePathD(live);
+  if (!aSegs.length || aSegs.length !== lSegs.length) return live;
+  const out: PathSeg[] = [];
+  for (let si = 0; si < aSegs.length; si++) {
+    const a = aSegs[si]!;
+    const l = lSegs[si]!;
+    if (a.cmd !== l.cmd || a.values.length !== l.values.length) return live;
+    out.push({
+      cmd: a.cmd,
+      values: a.values.map((av, vi) => {
+        const lv = l.values[vi] ?? "";
+        if (!av.trim() || isPlainNumberAttr(av)) return lv;
+        const ev = evalToken(av.trim()) ?? av.trim();
+        return numsClose(ev, lv) ? av : lv;
+      }),
+    });
+  }
+  return serializePathD(out);
+}
+
+function mergePointsPreservingExprs(
+  authored: string,
+  live: string,
+  evalToken: (raw: string) => string | null
+): string {
+  const aToks = splitVecTokens(authored);
+  const lToks = splitVecTokens(live);
+  if (!aToks.length || aToks.length !== lToks.length) return live;
+  return aToks
+    .map((av, i) => {
+      const lv = lToks[i] ?? "";
+      if (!av.trim() || isPlainNumberAttr(av)) return lv;
+      const ev = evalToken(av.trim()) ?? av.trim();
+      return numsClose(ev, lv) ? av : lv;
+    })
+    .join(" ");
+}
+
+/**
+ * Evaluate geometric attrs for SvgCanvas (numbers only), including expression
+ * tokens inside path `d` / polygon `points`. `evalToken` returns a number
+ * string or null.
  */
 export function shapeXmlForCanvas(
   xml: string,
@@ -959,9 +1018,25 @@ export function shapeXmlForCanvas(
   let changed = false;
   const next = { ...attrs };
   for (const name of names) {
-    if (name === "d" || name === "points") continue;
     const raw = next[name];
-    if (raw == null || !raw.trim() || isPlainNumberAttr(raw)) continue;
+    if (raw == null || !raw.trim()) continue;
+    if (name === "d") {
+      const ev = pathDForCanvas(raw, evalToken);
+      if (ev !== raw) {
+        next[name] = ev;
+        changed = true;
+      }
+      continue;
+    }
+    if (name === "points") {
+      const ev = pointsForCanvas(raw, evalToken);
+      if (ev !== raw) {
+        next[name] = ev;
+        changed = true;
+      }
+      continue;
+    }
+    if (isPlainNumberAttr(raw)) continue;
     const ev = evalToken(raw.trim());
     if (ev == null || !isPlainNumberAttr(ev)) continue;
     if (next[name] !== ev) {
@@ -974,7 +1049,8 @@ export function shapeXmlForCanvas(
 
 /**
  * Merge live canvas geometry onto authored shape XML while keeping expression
- * attrs that still evaluate to the live number.
+ * attrs (including path `d` / `points` operands) that still evaluate to the
+ * live number.
  */
 export function mergeShapeXmlPreservingExprs(
   authoredXml: string,
@@ -987,14 +1063,22 @@ export function mergeShapeXmlPreservingExprs(
   const live = parseElementAttrs(liveXml);
   const out = { ...live };
   for (const name of GEOM_ATTRS[tag] ?? []) {
-    if (name === "d" || name === "points") continue;
     const a = authored[name];
-    if (a == null || !a.trim() || isPlainNumberAttr(a)) continue;
+    if (a == null || !a.trim()) continue;
     const liveVal = live[name];
     if (liveVal == null) {
       out[name] = a;
       continue;
     }
+    if (name === "d") {
+      out[name] = mergePathDPreservingExprs(a, liveVal, evalToken);
+      continue;
+    }
+    if (name === "points") {
+      out[name] = mergePointsPreservingExprs(a, liveVal, evalToken);
+      continue;
+    }
+    if (isPlainNumberAttr(a)) continue;
     const ev = evalToken(a.trim()) ?? a.trim();
     if (numsClose(ev, liveVal)) out[name] = a;
   }
