@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import {
   applyWorldUp,
+  browseFitClipPlanes,
   createViewer,
   getPickData,
   matchesHighlight,
@@ -198,6 +199,8 @@ export async function createInteract(
     ...viewerOptions,
     // Interact owns left-click routing (ViewHelper + pick).
     viewHelperClick: false,
+    // Short hold so RMB click / double-click drill-up still work alongside walk.
+    firstPersonWalkHoldMs: 180,
   });
   return new InteractViewport(viewer, {
     onPick,
@@ -610,6 +613,8 @@ export class InteractViewport {
           return;
         }
       }
+      // While walking, W/A/S/D belong to first-person — not gizmo mode.
+      if (this.viewer.firstPersonActive) return;
       if (!this.transform.object) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -2290,8 +2295,9 @@ export class InteractViewport {
         if (!Number.isFinite(need)) return;
         offset.multiplyScalar(need / dist);
         camera.position.copy(controls.target).add(offset);
-        camera.near = Math.max(0.1, need / 100);
-        camera.far = need * 100;
+        const clip = browseFitClipPlanes(need);
+        camera.near = clip.near;
+        camera.far = clip.far;
         camera.updateProjectionMatrix();
       }
     }
