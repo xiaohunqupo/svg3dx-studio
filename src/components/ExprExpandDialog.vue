@@ -125,7 +125,8 @@ watch(
     parts.value = seedExprComponentDisplays(
       props.value ?? "",
       props.placeholder ?? "",
-      props.maxComponents
+      props.maxComponents,
+      effective.value
     );
     activeIndex.value = 0;
     activeBare.value = null;
@@ -183,7 +184,7 @@ function onPartFocus(index: number): void {
 function partPlaceholder(index: number): string {
   const toks = splitVecTokens(props.placeholder ?? "");
   if (toks.length > 1) {
-    return simplifyExprDisplay(toks[index] ?? "") || "0";
+    return simplifyExprDisplay(toks[index] ?? "", effective.value) || "0";
   }
   if (multi.value) return "0";
   return props.placeholder ?? "";
@@ -207,7 +208,7 @@ function syncActiveBare(): void {
       ident && end <= ident.end ? ident.raw.toLowerCase() : null;
     return;
   }
-  const param = paramTokenAtCaret(text, start);
+  const param = paramTokenAtCaret(text, start, effective.value);
   if (param) {
     activeBare.value = param.bare;
     return;
@@ -239,7 +240,14 @@ function pickItem(item: PickerItem): void {
   const text = parts.value[activeIndex.value] ?? "";
   const start = caret.value;
   const end = selEnd.value;
-  const r = insertExprCatalogChoice(text, start, end, item.bare, item.insert);
+  const r = insertExprCatalogChoice(
+    text,
+    start,
+    end,
+    item.bare,
+    item.insert,
+    effective.value
+  );
   applyActiveEdit(r.text, r.caret);
 }
 

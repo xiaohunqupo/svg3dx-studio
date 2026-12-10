@@ -105,7 +105,7 @@ const emptyParams = new Map<string, string>();
 
 /** Shown text: keep mixed expressions intact; only pure var/calc(var) simplify. */
 function toDisplay(stored: string): string {
-  return simplifyExprDisplay(stored);
+  return simplifyExprDisplay(stored, effective.value);
 }
 
 const displayText = computed(() =>
@@ -213,7 +213,7 @@ function syncCaretFromInput(): void {
   const text = editText.value;
   if (start !== end) {
     // Selection: mark active only when the range sits on one param/ident token.
-    const tokens = findParamTokens(text);
+    const tokens = findParamTokens(text, effective.value);
     const hit = tokens.find((t) => start >= t.start && end <= t.end);
     if (hit) {
       activeBare.value = hit.bare;
@@ -223,7 +223,7 @@ function syncCaretFromInput(): void {
     activeBare.value =
       ident && end <= ident.end ? ident.raw.toLowerCase() : null;
   } else {
-    const param = paramTokenAtCaret(text, start);
+    const param = paramTokenAtCaret(text, start, effective.value);
     if (param) {
       activeBare.value = param.bare;
       return;
@@ -432,7 +432,7 @@ function applyEdit(next: string, nextCaret: number): void {
     }
     caret.value = nextCaret;
     selEnd.value = nextCaret;
-    const token = paramTokenAtCaret(next, nextCaret);
+    const token = paramTokenAtCaret(next, nextCaret, effective.value);
     activeBare.value = token?.bare ?? null;
   });
 }
@@ -443,7 +443,14 @@ function pickItem(item: PickerItem): void {
   const el = inputEl.value;
   const start = el?.selectionStart ?? caret.value;
   const end = el?.selectionEnd ?? selEnd.value;
-  const r = insertExprCatalogChoice(text, start, end, item.bare, item.insert);
+  const r = insertExprCatalogChoice(
+    text,
+    start,
+    end,
+    item.bare,
+    item.insert,
+    effective.value
+  );
   applyEdit(r.text, r.caret);
 }
 

@@ -39,6 +39,46 @@ const PURE_CALC_VAR_RE =
 const BARE_IDENT_RE = /^[A-Za-z_][\w-]*$/;
 const DASHED_IDENT_RE = /^--([A-Za-z_][\w-]*)$/;
 const ANGLE_UNIT_RE = /^(deg|rad|grad|turn)$/i;
+/** One numeric segment in a glued subtract chain (`5`, `5deg`, `.5`). */
+const NUMERIC_SEGMENT_RE =
+  /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?:deg|rad|grad|turn)?$/i;
+
+/**
+ * Ambiguous glued form `size-5-5-5`: when the full name is unknown, prefer the
+ * longest known param prefix whose remainder is one or more `-number` segments
+ * → `size - 5 - 5 - 5` (or `size-5 - 5 - 5` if `--size-5` exists).
+ * Real dashed params (`loop-value`, `item-2`) win when the full name is known.
+ */
+function longestKnownParamBeforeNumericChain(
+  ident: string,
+  names: ReadonlySet<string>
+): { left: string; rights: string[] } | null {
+  if (!ident.includes("-") || names.has(ident)) return null;
+  let best: { left: string; rights: string[] } | null = null;
+  for (let i = 1; i < ident.length; i++) {
+    if (ident[i] !== "-") continue;
+    const left = ident.slice(0, i);
+    if (!left || !names.has(left)) continue;
+    const rest = ident.slice(i + 1);
+    if (!rest) continue;
+    const rights = rest.split("-");
+    if (rights.length === 0 || rights.some((p) => !NUMERIC_SEGMENT_RE.test(p))) {
+      continue;
+    }
+    best = { left, rights };
+  }
+  return best;
+}
+
+/** `size - 5 - 5 - 5` display/expand form from a glued split. */
+function spacedSubtractChain(left: string, rights: readonly string[]): string {
+  return `${left} - ${rights.join(" - ")}`;
+}
+
+/** True when a vector-split token is a lone infix operator (`+` `-` `*` `/`). */
+function isInfixOpToken(tok: string): boolean {
+  return /^[+\-*/]$/.test(tok);
+}
 
 /** Bare param name without `--`, or null if not a pure var / calc(var) form. */
 export function bareNameFromPureVarExpr(stored: string): string | null {
@@ -66,10 +106,16 @@ export function asSingleVecToken(expr: string): string {
  * Split a stored/display expression into editable component rows
  * (scalar → one row; vec/matrix → one row per token).
  */
-export function splitExprComponentDisplays(displayOrStored: string): string[] {
-  const display = simplifyExprDisplay(displayOrStored);
+export function splitExprComponentDisplays(
+  displayOrStored: string,
+  effectiveBareNames?: ReadonlySet<string>
+): string[] {
+  const display = simplifyExprDisplay(displayOrStored, effectiveBareNames);
   const toks = splitVecTokens(display);
-  return toks.length > 0 ? toks : [""];
+  if (toks.length <= 1) return toks.length > 0 ? toks : [""];
+  // Unwrapped scalar math (`size - 50`) must stay one row, not three.
+  if (toks.some(isInfixOpToken)) return [display];
+  return toks;
 }
 
 /**
@@ -80,10 +126,13 @@ export function splitExprComponentDisplays(displayOrStored: string): string[] {
 export function seedExprComponentDisplays(
   displayOrStored: string,
   placeholder = "",
-  maxComponents = 0
+  maxComponents = 0,
+  effectiveBareNames?: ReadonlySet<string>
 ): string[] {
   const trimmed = (displayOrStored ?? "").trim();
-  const fromValue = trimmed ? splitExprComponentDisplays(trimmed) : [];
+  const fromValue = trimmed
+    ? splitExprComponentDisplays(trimmed, effectiveBareNames)
+    : [];
   const fromPh = splitVecTokens(placeholder ?? "");
   const n =
     maxComponents > 0
@@ -105,7 +154,10 @@ export function joinExprComponentDisplays(parts: readonly string[]): string {
   return parts.map((p) => asSingleVecToken(p.trim() || "0")).join(" ");
 }
 
-function simplifyExprDisplayOne(stored: string): string {
+function simplifyExprDisplayOne(
+  stored: string,
+  names?: ReadonlySet<string>
+): string {
   const bare = bareNameFromPureVarExpr(stored);
   if (bare) return bare;
   let s = stored.trim();
@@ -115,11 +167,12 @@ function simplifyExprDisplayOne(stored: string): string {
   const beforeVars = s;
   s = s.replace(/var\(\s*--([A-Za-z_][\w-]*)\s*\)/gi, "$1");
   // Mixed arithmetic → spaced operators (`60+angle` → `60 + angle`).
+  // No vec-wrapping here: scalars stay `size - 50`; multi-component join wraps.
   if (needsCalcWrapper(s)) {
-    return asSingleVecToken(beautifyCalcBody(s));
+    return beautifyCalcBody(s, names);
   }
   // Unwrapped calc / math call with simplified vars, or unchanged literal.
-  if (calcBody || s !== beforeVars) return asSingleVecToken(s);
+  if (calcBody || s !== beforeVars) return s;
   return stored.trim();
 }
 
@@ -127,14 +180,24 @@ function simplifyExprDisplayOne(stored: string): string {
  * Stored → editor display.
  * `calc(var(--length))` / `var(--length)` → `length`;
  * `calc(60 + var(--radius))` / `60+radius` → `60 + radius`.
- * Vectors: simplify each component independently.
+ * Vectors: simplify each component independently (paren-wrap spaced math).
  */
-export function simplifyExprDisplay(stored: string): string {
+export function simplifyExprDisplay(
+  stored: string,
+  effectiveBareNames?: ReadonlySet<string>
+): string {
   const s = stored.trim();
   if (!s) return "";
+  const names = effectiveBareNames
+    ? withLoopInjectedNames(effectiveBareNames)
+    : undefined;
   const toks = splitVecTokens(s);
-  if (toks.length <= 1) return simplifyExprDisplayOne(s);
-  return toks.map(simplifyExprDisplayOne).join(" ");
+  if (toks.length <= 1) return simplifyExprDisplayOne(s, names);
+  // Spaced arithmetic (`size - 6`) is one expression, not vector components.
+  if (toks.some(isInfixOpToken)) return simplifyExprDisplayOne(s, names);
+  return toks
+    .map((tok) => asSingleVecToken(simplifyExprDisplayOne(tok, names)))
+    .join(" ");
 }
 
 export type ExprDisplayKind = "empty" | "literal" | "param-ok" | "param-bad" | "raw";
@@ -152,11 +215,16 @@ export function classifyExprDisplay(
   }
   if (BARE_IDENT_RE.test(s)) {
     if (isExprReservedIdent(s)) return "literal";
-    return names.has(s) ? "param-ok" : "param-bad";
+    if (names.has(s)) return "param-ok";
+    // `size-5-5` with known `size` is arithmetic, not a missing param.
+    if (longestKnownParamBeforeNumericChain(s, names)) return "raw";
+    return "param-bad";
   }
   if (DASHED_IDENT_RE.test(s)) {
     const bare = s.slice(2);
-    return names.has(bare) ? "param-ok" : "param-bad";
+    if (names.has(bare)) return "param-ok";
+    if (longestKnownParamBeforeNumericChain(bare, names)) return "raw";
+    return "param-bad";
   }
   if (/^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?(?:deg|rad|grad|turn)?$/i.test(s)) {
     return "literal";
@@ -229,7 +297,7 @@ function expandParamsInExpr(
   text: string,
   effectiveBareNames: ReadonlySet<string>
 ): string {
-  const tokens = findParamTokens(text);
+  const tokens = findParamTokens(text, effectiveBareNames);
   let out = "";
   let i = 0;
   for (const t of tokens) {
@@ -249,7 +317,10 @@ function expandParamsInExpr(
 }
 
 /** Spaces around binary + - * /; keep `var(--x)`, math calls, and dashed idents intact. */
-function beautifyCalcBody(expr: string): string {
+function beautifyCalcBody(
+  expr: string,
+  effectiveBareNames?: ReadonlySet<string>
+): string {
   const parts: string[] = [];
   const protect = (m: string) => {
     parts.push(m.replace(/\s+/g, ""));
@@ -264,15 +335,44 @@ function beautifyCalcBody(expr: string): string {
   // Dashed bare / `--name` params (`loop-value`) must stay one token. Without
   // this, stripping spaces then spacing `-` turns them into subtraction
   // (`loop - value`), and expand writes `calc(loop - value * …)`.
+  // Exception: unknown `size-5-5` with known `size` → leave `-5-5` so spacing
+  // produces `size - 5 - 5`; known full names (`item-2`) stay whole.
   protectedExpr = protectedExpr.replace(
     /--[A-Za-z_][\w-]*|[A-Za-z_][\w-]*-[\w-]*/g,
-    (m) => protect(m)
+    (m) => {
+      if (!m.startsWith("--") && effectiveBareNames) {
+        const split = longestKnownParamBeforeNumericChain(
+          m,
+          effectiveBareNames
+        );
+        if (split) {
+          return `${protect(split.left)}-${split.rights.join("-")}`;
+        }
+      }
+      return protect(m);
+    }
   );
 
   let t = protectedExpr.replace(/\s+/g, "");
   t = t.replace(/([+*/])/g, " $1 ");
-  // Do not split scientific-notation exponents (`1e-3`).
-  t = t.replace(/(^|[^eE])-/g, "$1 - ");
+  // Protect real scientific exponents (`1e-3`) before spacing `-`.
+  // Do not use `[^eE]-` — that false-hits params ending in `e` (`size-6`).
+  t = t.replace(/(\d(?:\.\d*)?)([eE])-/g, "$1$2\u0001");
+  t = t.replace(/-/g, " - ");
+  t = t.replace(/\u0001/g, "-");
+  t = t.replace(/^\s*-\s+/, "-");
+  t = t.replace(/\(\s*-\s+/g, "(-");
+  t = t.replace(/\s+/g, " ").trim();
+  // Collapse adjacent +/- so `size - - 5050` becomes `size + 5050`
+  // (double negation is valid calc, but the spaced form looks like a typo).
+  for (let n = 0; n < 8; n++) {
+    const next = t
+      .replace(/([+-])\s+-\s+/g, (_, a: string) => (a === "-" ? "+ " : "- "))
+      .replace(/([+-])\s+\+\s+/g, (_, a: string) => (a === "-" ? "- " : "+ "));
+    if (next === t) break;
+    t = next;
+  }
+  t = t.replace(/^\s*[+]\s+/, "");
   t = t.replace(/^\s*-\s+/, "-");
   t = t.replace(/\(\s*-\s+/g, "(-");
   t = t.replace(/\s+/g, " ").trim();
@@ -297,23 +397,45 @@ function expandExprInputOne(
   if (DASHED_IDENT_RE.test(s)) {
     const bare = s.slice(2);
     if (effectiveBareNames.has(bare)) return `var(--${bare})`;
+    const split = longestKnownParamBeforeNumericChain(bare, effectiveBareNames);
+    if (split) {
+      return expandExprInputOne(
+        spacedSubtractChain(split.left, split.rights),
+        effectiveBareNames
+      );
+    }
     return s;
   }
   if (BARE_IDENT_RE.test(s)) {
     if (isExprReservedIdent(s)) return s;
-    return effectiveBareNames.has(s) ? `var(--${s})` : s;
+    if (effectiveBareNames.has(s)) return `var(--${s})`;
+    // `size-5-5` with known `size` → `calc(var(--size) - 5 - 5)`.
+    const split = longestKnownParamBeforeNumericChain(s, effectiveBareNames);
+    if (split) {
+      return expandExprInputOne(
+        spacedSubtractChain(split.left, split.rights),
+        effectiveBareNames
+      );
+    }
+    return s;
   }
 
   // Already a full calc(...): still expand bare params inside.
   const calcMatch = /^calc\s*\(([\s\S]*)\)\s*$/i.exec(s);
   if (calcMatch) {
     const inner = expandParamsInExpr(calcMatch[1]!, effectiveBareNames);
-    return `calc(${beautifyCalcBody(unwrapBalancedOuterParens(inner))})`;
+    return `calc(${beautifyCalcBody(
+      unwrapBalancedOuterParens(inner),
+      effectiveBareNames
+    )})`;
   }
 
   const expanded = expandParamsInExpr(s, effectiveBareNames);
   if (needsCalcWrapper(expanded)) {
-    return `calc(${beautifyCalcBody(unwrapBalancedOuterParens(expanded))})`;
+    return `calc(${beautifyCalcBody(
+      unwrapBalancedOuterParens(expanded),
+      effectiveBareNames
+    )})`;
   }
   return expanded;
 }
@@ -345,9 +467,11 @@ function unwrapBalancedOuterParens(expr: string): string {
  * Editor display → stored attribute value.
  * - Bare name → `var(--name)` when it matches an effective param
  * - Mixed math with params → `calc(60 + var(--radius))`
+ * - Glued `size-6` with known `size` → `calc(var(--size) - 6)`
  * - Standalone math calls stay unwrapped (`sin(var(--A))`)
  * - Literals / unknown text kept as typed
  * - Vectors: expand each component independently
+ * - Spaced arithmetic (`size - 6`) stays one expression (not vector-split)
  */
 export function expandExprInput(
   display: string,
@@ -358,6 +482,10 @@ export function expandExprInput(
   if (!s) return "";
   const toks = splitVecTokens(s);
   if (toks.length <= 1) return expandExprInputOne(s, names);
+  // `size - 6` → ["size","-","6"]: lone ops mean infix math, not vec components.
+  if (toks.some(isInfixOpToken)) {
+    return expandExprInputOne(s, names);
+  }
   return toks.map((tok) => expandExprInputOne(tok, names)).join(" ");
 }
 
@@ -382,8 +510,16 @@ const IDENT_TOKEN_RE = /--[A-Za-z_][\w-]*|[A-Za-z_][\w-]*/g;
  * Find parameter tokens in editor text.
  * Includes `var(--name)`, `--name`, and bare idents
  * (skips math / logic / constant reserved words).
+ * When `effectiveBareNames` is set, glued `size-6` (known `size`, unknown
+ * full name, numeric tail) yields a token only for `size`.
  */
-export function findParamTokens(text: string): ParamTokenSpan[] {
+export function findParamTokens(
+  text: string,
+  effectiveBareNames?: ReadonlySet<string>
+): ParamTokenSpan[] {
+  const names = effectiveBareNames
+    ? withLoopInjectedNames(effectiveBareNames)
+    : null;
   const tokens: ParamTokenSpan[] = [];
   VAR_TOKEN_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
@@ -403,10 +539,24 @@ export function findParamTokens(text: string): ParamTokenSpan[] {
     if (tokens.some((t) => start >= t.start && end <= t.end)) continue;
     const raw = m[0];
     if (raw.startsWith("--")) {
+      const bare = raw.slice(2);
+      if (names) {
+        const split = longestKnownParamBeforeNumericChain(bare, names);
+        if (split) {
+          // `--size-5-5` → token covers `--size` (or longest known prefix).
+          tokens.push({
+            start,
+            end: start + 2 + split.left.length,
+            bare: split.left,
+            kind: "dashed",
+          });
+          continue;
+        }
+      }
       tokens.push({
         start,
         end,
-        bare: raw.slice(2),
+        bare,
         kind: "dashed",
       });
       continue;
@@ -416,6 +566,18 @@ export function findParamTokens(text: string): ParamTokenSpan[] {
     if (ANGLE_UNIT_RE.test(raw)) {
       const before = text.slice(0, start).trimEnd();
       if (/\d(?:\.\d*)?(?:[eE][+-]?\d+)?$/.test(before)) continue;
+    }
+    if (names) {
+      const split = longestKnownParamBeforeNumericChain(raw, names);
+      if (split) {
+        tokens.push({
+          start,
+          end: start + split.left.length,
+          bare: split.left,
+          kind: "bare",
+        });
+        continue;
+      }
     }
     tokens.push({ start, end, bare: raw, kind: "bare" });
   }
@@ -430,9 +592,10 @@ export function findParamTokens(text: string): ParamTokenSpan[] {
  */
 export function paramTokenAtCaret(
   text: string,
-  caret: number
+  caret: number,
+  effectiveBareNames?: ReadonlySet<string>
 ): ParamTokenSpan | null {
-  const tokens = findParamTokens(text);
+  const tokens = findParamTokens(text, effectiveBareNames);
   for (const t of tokens) {
     if (caret >= t.start && caret <= t.end) return t;
   }
@@ -542,7 +705,8 @@ export function insertExprCatalogChoice(
   start: number,
   end: number,
   bare: string,
-  kind: ExprCatalogInsertKind
+  kind: ExprCatalogInsertKind,
+  effectiveBareNames?: ReadonlySet<string>
 ): { text: string; caret: number } {
   if (kind === "constant") {
     if (start !== end) return replaceRangeWithText(text, start, end, bare);
@@ -579,7 +743,7 @@ export function insertExprCatalogChoice(
   if (start !== end) {
     return replaceSelectionWithParam(text, start, end, bare);
   }
-  const token = paramTokenAtCaret(text, start);
+  const token = paramTokenAtCaret(text, start, effectiveBareNames);
   if (token) return replaceParamToken(text, token, bare);
   const ident = identSpanAtCaret(text, start);
   if (ident) {
@@ -615,7 +779,7 @@ export function colorizeExprDisplay(
   const names = withLoopInjectedNames(effectiveBareNames);
   const spans: ColorSpan[] = [];
 
-  for (const p of findParamTokens(text)) {
+  for (const p of findParamTokens(text, names)) {
     spans.push({
       start: p.start,
       end: p.end,
