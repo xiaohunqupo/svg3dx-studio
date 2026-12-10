@@ -20,8 +20,12 @@ import {
 
 /** Light green fill for section XOY (distinct from selection gold / world blue-gray). */
 const SECTION_PLANE_COLOR = 0x86efac;
-/** Section profile wires — red so they stay distinct from selection orange. */
-const SECTION_PROFILE_COLOR = 0xff2020;
+/**
+ * Editor guide wires (section profiles, sweep/pipe trajectories).
+ * Red — distinct from selection orange.
+ */
+export const EDITOR_GUIDE_LINE_COLOR = 0xff2020;
+const SECTION_PROFILE_COLOR = EDITOR_GUIDE_LINE_COLOR;
 
 const SECTION_SHAPE_TAGS = new Set([
   "path",

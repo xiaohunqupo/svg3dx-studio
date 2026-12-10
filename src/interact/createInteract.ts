@@ -31,6 +31,7 @@ import {
   levelAfterSelect,
   mergeLocationChain,
   sectionPathsToShow as sectionPathsForOverlay,
+  trajectoryPathsToShow as trajectoryPathsForOverlay,
 } from "./drillNav";
 import {
   createSectionProxy,
@@ -39,6 +40,11 @@ import {
   sectionAncestorPath,
   SectionProxy,
 } from "./sectionProxy";
+import {
+  createTrajectoryProxy,
+  isPathElementPath,
+  TrajectoryProxy,
+} from "./trajectoryProxy";
 import { attachPointBillboard } from "./pointMarker";
 import { attachLocatorAxes } from "./locatorMarker";
 
@@ -303,8 +309,9 @@ function isPointBillboard(obj: THREE.Object3D): boolean {
 
 /** Loop copies drawn faded are marked so picks pass through them. */
 function isGhost(obj: THREE.Object3D): boolean {
-  // Profile wires stay pickable even when the parent solid is ghosted.
+  // Profile / trajectory wires stay pickable even when the parent solid is ghosted.
   if (obj.userData?.sectionProfile) return false;
+  if (obj.userData?.trajectoryProxy) return false;
   // Ghosted section plane: pass through so empty / profile picks work.
   if (obj.userData?.sectionProxy && obj.userData?.drillGhost) return true;
   // Solid section plane under a ghosted construct: still pickable.
@@ -422,6 +429,7 @@ export class InteractViewport {
   private transformMode: TransformMode = "translate";
   /** Light-green XOY plane proxies for visible `<s3dx:section>` nodes. */
   private sectionProxies = new Map<string, SectionProxy>();
+  private trajectoryProxies = new Map<string, TrajectoryProxy>();
 
   constructor(
     viewer: EmbedViewer,
@@ -653,6 +661,7 @@ export class InteractViewport {
   ): Promise<EvaluationResult> {
     this.transform.detach();
     this.clearSectionProxies();
+    this.clearTrajectoryProxies();
     this.restoreGhosts();
     this.setDocument(svgText);
     this.viewer.setHelperFrame(null);
@@ -680,6 +689,7 @@ export class InteractViewport {
   ): Promise<EvaluationResult> {
     this.transform.detach();
     this.clearSectionProxies();
+    this.clearTrajectoryProxies();
     this.restoreGhosts();
     this.setDocument(svgText);
     this.viewer.setHelperFrame(null);
@@ -694,6 +704,7 @@ export class InteractViewport {
   async setParams(params: ParamMap): Promise<EvaluationResult | null> {
     this.transform.detach();
     this.clearSectionProxies();
+    this.clearTrajectoryProxies();
     this.restoreGhosts();
     this.viewer.setHelperFrame(null);
     await this.syncExtraDefsForView({ reload: false });
@@ -720,6 +731,7 @@ export class InteractViewport {
     options: { fitCamera?: boolean } = {}
   ): Promise<EvaluationResult | null> {
     this.clearSectionProxies();
+    this.clearTrajectoryProxies();
     this.restoreGhosts();
     this.scopePath = null;
     this.entryPath = null;
@@ -1155,6 +1167,7 @@ export class InteractViewport {
     el.removeEventListener("contextmenu", this.onContextMenu);
     window.removeEventListener("keydown", this.onKeyDown);
     this.clearSectionProxies();
+    this.clearTrajectoryProxies();
     this.transform.detach();
     this.transform.dispose();
     this.overlayScene.remove(this.transformHelper);
@@ -1174,6 +1187,15 @@ export class InteractViewport {
       proxy.dispose();
     }
     this.sectionProxies.clear();
+  }
+
+  private clearTrajectoryProxies(): void {
+    for (const proxy of this.trajectoryProxies.values()) {
+      if (this.transform.object === proxy.root) this.transform.detach();
+      this.restoreGhostsUnder(proxy.root);
+      proxy.dispose();
+    }
+    this.trajectoryProxies.clear();
   }
 
   private resolveSectionParent(parentPath: string): THREE.Object3D | null {
@@ -1265,6 +1287,66 @@ export class InteractViewport {
     for (const path of want) this.ensureSectionProxy(path, true);
   }
 
+  private ensureTrajectoryProxy(
+    path: string,
+    refresh = true
+  ): THREE.Object3D | null {
+    if (!this.document || !isPathElementPath(this.document, path)) return null;
+    const parentPath = parentTreePath(path);
+    if (!parentPath) return null;
+    const parent = this.resolveSectionParent(parentPath);
+    if (!parent) return null;
+    let proxy = this.trajectoryProxies.get(path);
+    if (proxy && proxy.root.parent === parent) {
+      if (refresh) {
+        this.restoreGhostsUnder(proxy.root);
+        proxy.syncFromDocument(
+          this.document,
+          parent,
+          this.evalSectionTransformToken
+        );
+      }
+    } else {
+      if (proxy) {
+        this.restoreGhostsUnder(proxy.root);
+        proxy.dispose();
+      }
+      proxy = createTrajectoryProxy(
+        this.document,
+        path,
+        parent,
+        this.evalSectionTransformToken
+      );
+      this.trajectoryProxies.set(path, proxy);
+    }
+    return proxy.root;
+  }
+
+  /** Create / refresh / prune sweep/pipe path wires for the current drill. */
+  private syncTrajectoryProxies(): void {
+    if (!this.document) {
+      this.clearTrajectoryProxies();
+      return;
+    }
+    const want = new Set(
+      trajectoryPathsForOverlay(
+        this.document,
+        this.scopePath,
+        this.highlightPath ?? this.selection,
+        this.isolationScope()
+      )
+    );
+    for (const [path, proxy] of [...this.trajectoryProxies]) {
+      if (!want.has(path)) {
+        if (this.transform.object === proxy.root) this.transform.detach();
+        this.restoreGhostsUnder(proxy.root);
+        proxy.dispose();
+        this.trajectoryProxies.delete(path);
+      }
+    }
+    for (const path of want) this.ensureTrajectoryProxy(path, true);
+  }
+
   /**
    * Attach TransformControls to the node's local-frame origin.
    * Pose feedback must match `s3dx:transform`, not the mesh bbox center.
@@ -1307,6 +1389,24 @@ export class InteractViewport {
         return;
       }
       // Local space so gizmo axes match inspector xdir/ydir/zdir (section frame).
+      this.transform.setSpace("local");
+      this.transform.enabled = true;
+      this.transform.attach(proxy);
+      finish();
+      return;
+    }
+
+    // Sweep/pipe path is folded into the solid — attach gizmo to trajectory wire.
+    if (isPathElementPath(this.document, path)) {
+      const proxy =
+        this.trajectoryProxies.get(path!)?.root ??
+        this.ensureTrajectoryProxy(path!, false);
+      if (!proxy) {
+        this.transform.detach();
+        this.transform.enabled = false;
+        finish();
+        return;
+      }
       this.transform.setSpace("local");
       this.transform.enabled = true;
       this.transform.attach(proxy);
@@ -1378,6 +1478,10 @@ export class InteractViewport {
     const section = this.sectionProxies.get(path);
     if (section && obj === section.root) {
       return { path, transform: section.commitTransformAttr(form) };
+    }
+    const trajectory = this.trajectoryProxies.get(path);
+    if (trajectory && obj === trajectory.root) {
+      return { path, transform: trajectory.commitTransformAttr(form) };
     }
     let matrix = this.matrixForTransformCommit(obj);
     // Soft-selecting `defs:id` while the model use is still showing attaches
@@ -1569,6 +1673,11 @@ export class InteractViewport {
       }
       return mergeLocationChain(path, this.locationChain, []);
     }
+    if (hit.userData?.trajectoryProxy) {
+      const path = pickPathFromObject(hit);
+      if (!path) return [];
+      return mergeLocationChain(path, this.locationChain, []);
+    }
     return this.chainFor(hit);
   }
 
@@ -1591,8 +1700,11 @@ export class InteractViewport {
     let billboard: { obj: THREE.Object3D; dist: number } | null = null;
     for (const hit of hits) {
       if (!isShown(hit.object) || isGhost(hit.object)) continue;
-      // Prefer 2D profile wires over the large section fill plane.
-      if (hit.object.userData?.sectionProfile) {
+      // Prefer 2D profile / trajectory wires over the large section fill plane.
+      if (
+        hit.object.userData?.sectionProfile ||
+        hit.object.userData?.trajectoryProxy
+      ) {
         profile = hit.object;
         break;
       }
@@ -1868,6 +1980,7 @@ export class InteractViewport {
     // Rebuild section planes before the visibility pass so they can be picked
     // while drilled into / soft-selecting a revolve.
     this.syncSectionProxies();
+    this.syncTrajectoryProxies();
     if (
       this.scopePath &&
       this.document &&
@@ -1888,10 +2001,10 @@ export class InteractViewport {
     } else {
       root.traverse((obj) => {
         if (obj === root) return;
-        // Section XOY proxy / profile wires: keep under the current branch.
-        if (obj.userData?.sectionProxy) {
-          // Visibility for overlays is finalized in `revealSectionOverlays`
-          // (empty-chain parents must not stay hidden or profiles disappear).
+        // Section / trajectory editor overlays: keep under the current branch.
+        if (obj.userData?.sectionProxy || obj.userData?.trajectoryProxy) {
+          // Visibility for overlays is finalized in reveal*Overlays
+          // (empty-chain parents must not stay hidden or guides disappear).
           return;
         }
         const chain = this.chainFor(obj);
@@ -1927,6 +2040,7 @@ export class InteractViewport {
       if (this.scopePath) this.ghostIterations(this.scopePath);
     }
     this.revealSectionOverlays(scope);
+    this.revealTrajectoryOverlays(scope);
     this.applySectionProxyDims(scope);
     this.applyDefView();
     // After def/model visibility settles: plane/axes follow the parent frame.
@@ -2017,6 +2131,32 @@ export class InteractViewport {
         p.visible = true;
       }
       // Whole overlay subtree on — paths share display with the section.
+      proxy.root.traverse((obj) => {
+        obj.visible = true;
+      });
+    }
+  }
+
+  private revealTrajectoryOverlays(scope: string | null): void {
+    if (!scope) return;
+    for (const [path, proxy] of this.trajectoryProxies) {
+      const keep =
+        path === scope ||
+        path.startsWith(`${scope}.`) ||
+        scope.startsWith(`${path}.`) ||
+        parentTreePath(path) === scope ||
+        parentTreePath(scope) === path;
+      if (!keep) {
+        proxy.root.visible = false;
+        continue;
+      }
+      for (
+        let p: THREE.Object3D | null = proxy.root;
+        p && p !== this.viewer.viewer.root;
+        p = p.parent
+      ) {
+        p.visible = true;
+      }
       proxy.root.traverse((obj) => {
         obj.visible = true;
       });
@@ -2177,8 +2317,8 @@ export class InteractViewport {
 
   private ghostIterations(scope: string): void {
     this.viewer.viewer.root.traverse((obj) => {
-      // Section plane / profile overlays must stay opaque editor colors.
-      if (obj.userData?.sectionProxy) return;
+      // Section / trajectory editor overlays must stay opaque guide colors.
+      if (obj.userData?.sectionProxy || obj.userData?.trajectoryProxy) return;
       const chain = this.chainFor(obj);
       if (!this.inCurrentView(chain)) return;
       if (this.iterationVisible(chain, scope)) return;
@@ -2267,8 +2407,8 @@ export class InteractViewport {
   }
 
   private ghostOne(obj: THREE.Object3D, opacity: number): void {
-    // Never fade section overlays — they would pick up the construct ghost look.
-    if (obj.userData?.sectionProxy) return;
+    // Never fade editor overlays — they would pick up the construct ghost look.
+    if (obj.userData?.sectionProxy || obj.userData?.trajectoryProxy) return;
     const drawable = obj as THREE.Mesh & THREE.Line;
     // Groups / empties have no drawable — do not invent a silhouette.
     if (!drawable.isMesh && !drawable.isLine) return;
@@ -2372,7 +2512,7 @@ export class InteractViewport {
     let best: THREE.Object3D | null = null;
     let bestDepth = Infinity;
     root.traverse((obj) => {
-      if (obj.userData?.sectionProxy) return;
+      if (obj.userData?.sectionProxy || obj.userData?.trajectoryProxy) return;
       const chain = this.chainFor(obj);
       if (!this.inCurrentView(chain)) return;
       if (!chain.some((step) => step.path === path)) return;
@@ -2433,9 +2573,19 @@ export class InteractViewport {
         return;
       }
     }
+    // Sweep/pipe trajectory wire (folded path — no eval Line).
+    if (isPathElementPath(this.document, path)) {
+      this.ensureTrajectoryProxy(path, false);
+      const objects =
+        this.trajectoryProxies.get(path)?.highlightObjects(path) ?? [];
+      if (objects.length) {
+        this.highlight.setObjects(objects, path);
+        return;
+      }
+    }
     const objects: THREE.Object3D[] = [];
     this.viewer.viewer.root.traverse((obj) => {
-      if (obj.userData?.sectionProxy) return;
+      if (obj.userData?.sectionProxy || obj.userData?.trajectoryProxy) return;
       // Faded drill copies (other loop iterations) must not outline.
       if (isGhost(obj)) return;
       const chain = this.chainFor(obj);

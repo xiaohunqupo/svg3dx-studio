@@ -33,6 +33,11 @@ import {
   parentTreePath,
   sectionAncestorPath,
 } from "./sectionProxy";
+import {
+  isPathElementPath,
+  listPathChildPaths,
+  trajectoryHostPath,
+} from "./trajectoryProxy";
 import type { DocStep } from "./documentChain";
 import { ancestorChain } from "./documentChain";
 
@@ -171,6 +176,35 @@ export function sectionPathsToShow(
     const section = sectionAncestorPath(document, selection);
     if (section) out.add(section);
   }
+
+  return [...out];
+}
+
+/**
+ * Sweep/pipe `<s3dx:path>` overlays for the current level / selection.
+ * Paths are folded into the solid at eval — editor draws them like section wires.
+ */
+export function trajectoryPathsToShow(
+  document: string,
+  scopePath: string | null,
+  selection: string | null,
+  isolationLevel: string | null
+): string[] {
+  if (!document) return [];
+  const out = new Set<string>();
+
+  const addFor = (tip: string | null) => {
+    if (!tip) return;
+    if (isPathElementPath(document, tip)) {
+      out.add(tip);
+      return;
+    }
+    const host = trajectoryHostPath(document, tip) ?? tip;
+    for (const p of listPathChildPaths(document, host)) out.add(p);
+  };
+
+  addFor(scopePath ?? isolationLevel);
+  addFor(selection);
 
   return [...out];
 }
