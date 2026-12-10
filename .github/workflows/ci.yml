@@ -6,7 +6,7 @@ name: CI
 # Next release line: add the new branch under push.branches, then change RELEASE_BRANCH.
 on:
   push:
-    branches: [main, release/0.2.1, release/0.2.2, release/0.2.3, release/0.2.4, release/0.2.5, release/0.2.6, release/0.2.7, release/0.2.8, release/0.2.9, release/0.2.10, release/0.2.11]
+    branches: [main, release/0.2.1, release/0.2.2, release/0.2.3, release/0.2.4, release/0.2.5, release/0.2.6, release/0.2.7, release/0.2.8, release/0.2.9, release/0.2.10, release/0.2.11, release/0.2.12]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -22,7 +22,7 @@ permissions:
 
 env:
   # Shared publish branch for GitHub Pages and the Cloudflare Copilot Worker.
-  RELEASE_BRANCH: release/0.2.11
+  RELEASE_BRANCH: release/0.2.12
   # Project Pages URL path: https://<owner>.github.io/svg3dx-studio/
   # Cloudflare custom domain at site root: set VITE_BASE=/ in that project instead.
   VITE_BASE: /svg3dx-studio/
