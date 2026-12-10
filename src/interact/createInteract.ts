@@ -2183,7 +2183,7 @@ export class InteractViewport {
       if (!this.inCurrentView(chain)) return;
       if (this.iterationVisible(chain, scope)) return;
       if (!chain.some((step) => step.path === scope)) return;
-      this.ghostOne(obj);
+      this.ghostOne(obj, this.ancestorGhostOpacity(1));
     });
   }
 
@@ -2193,8 +2193,7 @@ export class InteractViewport {
    */
   private ancestorGhostOpacity(depth: number): number {
     const d = Math.max(1, depth);
-    // Slightly higher than the old PBR fade — MeshBasic ghosts read softer.
-    return Math.max(0.12, 0.4 * Math.pow(0.62, d - 1));
+    return Math.max(0.14, 0.32 * Math.pow(0.65, d - 1));
   }
 
   /**
@@ -2267,7 +2266,7 @@ export class InteractViewport {
     return { kind: "hidden" };
   }
 
-  private ghostOne(obj: THREE.Object3D, opacity = 0.16): void {
+  private ghostOne(obj: THREE.Object3D, opacity: number): void {
     // Never fade section overlays — they would pick up the construct ghost look.
     if (obj.userData?.sectionProxy) return;
     const drawable = obj as THREE.Mesh & THREE.Line;
@@ -2276,16 +2275,18 @@ export class InteractViewport {
     if (obj.userData.drillGhost) return;
     const source = drawable.material;
     const list = Array.isArray(source) ? source : [source];
-    const clones = list.map((mat) => this.makeGhostMaterial(mat, opacity, !!drawable.isMesh));
+    const clones = list.map((mat) =>
+      this.makeGhostMaterial(mat, opacity, !!drawable.isMesh)
+    );
     this.ghostBackups.push({ object: drawable, material: source, clones });
     drawable.material = Array.isArray(source) ? clones : clones[0]!;
     obj.userData.drillGhost = true;
   }
 
   /**
-   * Build a readable drill-ghost material.
-   * Opacity-only clones of MeshPhysicalMaterial + RoomEnvironment read as nearly
-   * solid (or vanish) after the PBR switch — use an unlit basic fade for meshes.
+   * Lit translucent shell for drill ghosts.
+   * Lambert = diffuse only (form from scene lights, no specular / IBL).
+   * Do not opacity-fade MeshPhysical: RoomEnvironment makes that vanish or solid.
    */
   private makeGhostMaterial(
     source: THREE.Material,
@@ -2302,17 +2303,16 @@ export class InteractViewport {
         : 1;
     const alpha = Math.min(base, opacity);
     if (asMesh) {
-      const color = src.color?.clone?.() ?? new THREE.Color(0x87abcc);
-      // Unlit + no tone map: PBR/IBL opacity fades were nearly invisible or
-      // looked solid. DoubleSide keeps thin/partial solids readable; alpha is
-      // scaled down so stacked faces do not turn opaque again.
-      return new THREE.MeshBasicMaterial({
+      const color = (src.color?.clone?.() ?? new THREE.Color(0x87abcc)).lerp(
+        new THREE.Color(0xb8d0e4),
+        0.35
+      );
+      return new THREE.MeshLambertMaterial({
         color,
         transparent: true,
-        opacity: alpha * 0.72,
+        opacity: alpha,
         depthWrite: false,
         side: THREE.DoubleSide,
-        toneMapped: false,
       });
     }
     const clone = source.clone();
@@ -2328,12 +2328,14 @@ export class InteractViewport {
     return clone;
   }
 
+  private releaseGhostBackup(backup: (typeof this.ghostBackups)[number]): void {
+    backup.object.material = backup.material;
+    backup.object.userData.drillGhost = false;
+    for (const clone of backup.clones) clone.dispose();
+  }
+
   private restoreGhosts(): void {
-    for (const backup of this.ghostBackups) {
-      backup.object.material = backup.material;
-      backup.object.userData.drillGhost = false;
-      for (const clone of backup.clones) clone.dispose();
-    }
+    for (const backup of this.ghostBackups) this.releaseGhostBackup(backup);
     this.ghostBackups = [];
   }
 
@@ -2347,9 +2349,7 @@ export class InteractViewport {
         kept.push(backup);
         continue;
       }
-      backup.object.material = backup.material;
-      backup.object.userData.drillGhost = false;
-      for (const clone of backup.clones) clone.dispose();
+      this.releaseGhostBackup(backup);
     }
     this.ghostBackups = kept;
   }
