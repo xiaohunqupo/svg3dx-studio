@@ -398,7 +398,7 @@ function flushPathEditGeometrySync(): void {
   syncDraftsFromCanvas();
   if (editorFrame) {
     const root = canvas.getSvgContent?.() as Element | null;
-    if (root) ensureSectionAxes(root, editorFrame);
+    if (root) ensureSectionAxes(root, editorFrame, navZoom);
   }
   resizeSelectors();
 }
@@ -953,12 +953,17 @@ async function waitForHost(): Promise<HTMLElement | null> {
   return hostRef.value;
 }
 
-function ensureSectionAxes(root: Element, frame: EditorFrame): void {
+function ensureSectionAxes(
+  root: Element,
+  frame: EditorFrame,
+  zoomPxPerUnit: number
+): void {
   root.querySelector(`#${SECTION_AXES_GROUP_ID}`)?.remove();
   const doc = root.ownerDocument;
   if (!doc) return;
   const tmp = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-  tmp.innerHTML = sectionAxesMarkupForFrame(frame);
+  // Origin fill radius is user-space; pass zoom so it stays fixed in CSS px.
+  tmp.innerHTML = sectionAxesMarkupForFrame(frame, zoomPxPerUnit);
   const axes = tmp.firstElementChild;
   if (!axes) return;
   root.insertBefore(axes, root.firstChild);
@@ -994,10 +999,10 @@ function applyCamera(hostW: number, hostH: number): void {
   canvas.contentW = contentW;
   canvas.contentH = contentH;
 
-  ensureSectionAxes(root, editorFrame);
-
   const z = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, navZoom));
   navZoom = z;
+  // Rebuild axes after zoom clamp so the origin disk stays ~constant CSS px.
+  ensureSectionAxes(root, editorFrame, z);
   canvas.setZoom?.(z);
 
   const laid = canvas.updateCanvas?.(hostW, hostH);
@@ -1495,6 +1500,8 @@ function applyProfilePresentation(): void {
     el.setAttribute("stroke", DEFAULT_FILL_HEX);
     el.setAttribute("stroke-width", "2");
     el.setAttribute("stroke-opacity", "1");
+    // Cosmetic outline only — keep ~2 CSS px regardless of pan/zoom.
+    el.setAttribute("vector-effect", "non-scaling-stroke");
   }
   stampShapeIds();
 }
@@ -1666,7 +1673,7 @@ function onCanvasChanged(): void {
   syncDraftsFromCanvas();
   if (editorFrame) {
     const root = canvas?.getSvgContent?.() as Element | null;
-    if (root) ensureSectionAxes(root, editorFrame);
+    if (root) ensureSectionAxes(root, editorFrame, navZoom);
   }
   resizeSelectors();
   syncPathEditActive();

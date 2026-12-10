@@ -4,20 +4,23 @@
  */
 import { isVNode } from "vue";
 import { MessagePlugin } from "tdesign-vue-next";
+import type { MessageInfoOptions } from "tdesign-vue-next/es/message/type";
 
 /** Default auto-dismiss (TDesign default is 3000ms). */
 export const MESSAGE_DURATION_MS = 1600;
 
 type ThemeMethod = typeof MessagePlugin.success;
 type ThemeName = "success" | "info" | "warning" | "error" | "question";
+type MessageContent = NonNullable<MessageInfoOptions["content"]>;
 
 function patchTheme(name: ThemeName): void {
   const original = MessagePlugin[name].bind(MessagePlugin) as ThemeMethod;
   MessagePlugin[name] = ((message, duration, context) => {
-    if (typeof message === "string" || isVNode(message)) {
+    if (typeof message === "string" || typeof message === "function" || isVNode(message)) {
       return original(
         {
-          content: message,
+          // isVNode narrows poorly against MessageInfoOptions; cast content.
+          content: message as MessageContent,
           closeBtn: true,
           duration: duration ?? MESSAGE_DURATION_MS,
         },

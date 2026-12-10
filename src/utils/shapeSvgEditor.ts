@@ -159,22 +159,47 @@ export function buildEditorFrame(
   };
 }
 
+/**
+ * Origin marker radius in CSS pixels. Geometry scales with the viewBox, so the
+ * editor divides this by zoom (screen px per user unit) for a fixed window size.
+ * Stroke axes already use `vector-effect="non-scaling-stroke"`; fills do not.
+ */
+export const SECTION_ORIGIN_SCREEN_R = 4;
+
+/** User-space radius so the origin reads as ~`SECTION_ORIGIN_SCREEN_R` CSS px. */
+export function sectionOriginUserRadius(zoomPxPerUnit: number): number {
+  const z =
+    Number.isFinite(zoomPxPerUnit) && zoomPxPerUnit > 1e-8
+      ? zoomPxPerUnit
+      : 1;
+  return SECTION_ORIGIN_SCREEN_R / z;
+}
+
 /** Axes in SVG user space (same numbers as storage). Display Y-up is CSS-only. */
-export function sectionAxesMarkupForFrame(frame: EditorFrame): string {
+export function sectionAxesMarkupForFrame(
+  frame: EditorFrame,
+  /** Screen px per SVG user unit; omit for static previews (assumes 1). */
+  zoomPxPerUnit = 1
+): string {
   const e = Math.max(frame.contentW, frame.contentH);
+  const originR = sectionOriginUserRadius(zoomPxPerUnit);
   return `<g id="${SECTION_AXES_GROUP_ID}" class="svg3dx-section-axes" pointer-events="none">
   <line class="axis-x" x1="0" y1="0" x2="${e}" y2="0" fill="none" stroke="#ff0000" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
   <line class="axis-y" x1="0" y1="0" x2="0" y2="${e}" fill="none" stroke="#00aa00" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
-  <circle class="axis-origin" cx="0" cy="0" r="3" fill="#888888" stroke="none" vector-effect="non-scaling-stroke"/>
+  <circle class="axis-origin" cx="0" cy="0" r="${originR}" fill="#888888" stroke="none"/>
 </g>`;
 }
 
-export function sectionAxesMarkup(halfExtent: number): string {
+export function sectionAxesMarkup(
+  halfExtent: number,
+  zoomPxPerUnit = 1
+): string {
   const e = Math.max(halfExtent, 100);
+  const originR = sectionOriginUserRadius(zoomPxPerUnit);
   return `<g id="${SECTION_AXES_GROUP_ID}" class="svg3dx-section-axes" pointer-events="none">
   <line class="axis-x" x1="0" y1="0" x2="${e}" y2="0" fill="none" stroke="#ff0000" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
   <line class="axis-y" x1="0" y1="0" x2="0" y2="${e}" fill="none" stroke="#00aa00" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
-  <circle class="axis-origin" cx="0" cy="0" r="3" fill="#888888" stroke="none" vector-effect="non-scaling-stroke"/>
+  <circle class="axis-origin" cx="0" cy="0" r="${originR}" fill="#888888" stroke="none"/>
 </g>`;
 }
 
@@ -665,7 +690,7 @@ export function bakeLiveResizePreview(el: Element): boolean {
 
 /** Keep last 3 transform slots (translate/scale/translate) as identity. */
 function resetResizeTransformSlots(el: Element): void {
-  const svg = el.ownerSVGElement;
+  const svg = (el as SVGElement).ownerSVGElement;
   const list = (el as SVGGraphicsElement).transform?.baseVal;
   if (!svg || !list) {
     el.removeAttribute("transform");
@@ -869,6 +894,7 @@ const PROFILE_PRESENTATION_ATTRS = new Set([
   "stroke-dasharray",
   "stroke-dashoffset",
   "stroke-miterlimit",
+  "vector-effect",
   "opacity",
   "style",
   "class",

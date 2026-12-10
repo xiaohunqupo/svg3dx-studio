@@ -3760,7 +3760,7 @@ function onExpand(values: Array<string | number | bigint>): void {
 function onActiveSafe(
   values: Array<string | number | bigint>,
   ctx?: {
-    node?: { value?: string | number };
+    node?: { value?: string | number | bigint };
     e?: MouseEvent;
     trigger?: "node-click" | "setItem";
   }
