@@ -920,6 +920,14 @@ function searchPanelOnlyKeymap(): KeyBinding[] {
       scope: "editor search-panel",
       preventDefault: true,
     },
+    // Reserve Mod-g for Studio jump-to-href; only find-next when panel already open.
+    {
+      key: "Mod-g",
+      run: whenSearchPanelOpen(findNext),
+      shift: whenSearchPanelOpen(findPrevious),
+      scope: "editor search-panel",
+      preventDefault: true,
+    },
     {
       key: "Alt-r",
       run: whenSearchPanelOpen(replaceNext),
@@ -1037,7 +1045,8 @@ function buildExtensions(scheme: "light" | "dark") {
     ...errorDiagnosticsGutter(),
     search({ top: true, createPanel: createVsCodeSearchPanel }),
     EditorState.phrases.of(searchPhrases()),
-    // Find/replace shortcuts (F3 / Alt+R / Alt+A gated; Mod-f opens when editor focused).
+    // Find/replace: Mod-f opens; F3 / Mod-g / Alt+R / Alt+A only while panel is open
+    // (Mod-g is reserved for Studio jump-to-href when the panel is closed).
     Prec.highest(keymap.of(searchPanelOnlyKeymap())),
     // Tab indent is opt-in (basicSetup intentionally omits it).
     keymap.of([indentWithTab]),

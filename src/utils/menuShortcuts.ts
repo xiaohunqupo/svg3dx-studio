@@ -23,3 +23,5 @@ export const viewModelShortcut = `${menuModKey}2`;
 export const viewSourceShortcut = `${menuModKey}3`;
 export const viewAnimToolsShortcut = `${menuModKey}4`;
 export const viewSmartToolbarShortcut = `${menuModKey}5`;
+/** Jump from `<s3dx:use>` / reference row to its href target. */
+export const jumpToHrefShortcut = `${menuModKey}G`;

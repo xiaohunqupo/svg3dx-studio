@@ -160,6 +160,7 @@ import {
   cutShortcut,
   deleteShortcut,
   duplicateShortcut,
+  jumpToHrefShortcut,
   pasteShortcut,
 } from "@/utils/menuShortcuts";
 import {
@@ -1818,7 +1819,7 @@ function modelMoreOptionsFor(path: string): DropdownOption[] {
 function useMoreOptions(item: TreeItem): DropdownOption[] {
   return withClipboardActions(item.value, [
     {
-      content: t("app.jumpToHref"),
+      content: menuContentWithShortcut(t("app.jumpToHref"), jumpToHrefShortcut),
       value: "jump",
       disabled: !item.meta.hrefGroupId,
       prefixIcon: menuPrefixIcon(JumpIcon),
@@ -3079,6 +3080,33 @@ function onModelMoreClick(
   }
 }
 
+/** Jump from a use/reference tree item to its href target under defs. */
+function jumpUseItemToHref(useItem: TreeItem): boolean {
+  const groupId = useItem.meta.hrefGroupId;
+  if (!groupId) return false;
+  const target = `defs:${groupId}`;
+  if (!findItem(allTreeData.value, target)) {
+    MessagePlugin.warning(t("app.jumpTargetMissing"));
+    return false;
+  }
+  selectPath(target);
+  return true;
+}
+
+/**
+ * Ctrl/Cmd+G: jump from the active use/reference selection to its href target.
+ * Returns true when the selection is a use row (shortcut consumed), even if
+ * href is unset or the target is missing.
+ */
+function jumpSelectedHref(): boolean {
+  const path = actived.value[0];
+  if (!path) return false;
+  const item = findItem(allTreeData.value, path);
+  if (!item || item.meta.action !== "use-more") return false;
+  jumpUseItemToHref(item);
+  return true;
+}
+
 function onUseMoreClick(
   useItem: TreeItem,
   item: { value?: string | number | object }
@@ -3086,14 +3114,7 @@ function onUseMoreClick(
   const value = item?.value;
   if (handleClipboardMenuValue(useItem.value, value)) return;
   if (value === "jump") {
-    const groupId = useItem.meta.hrefGroupId;
-    if (!groupId) return;
-    const target = `defs:${groupId}`;
-    if (!findItem(allTreeData.value, target)) {
-      MessagePlugin.warning(t("app.jumpTargetMissing"));
-      return;
-    }
-    selectPath(target);
+    jumpUseItemToHref(useItem);
     return;
   }
   if (value === "delete") {
@@ -3791,6 +3812,7 @@ defineExpose({
   resyncAfterHistory,
   smartToolbarForPath,
   smartToolbarForPaths,
+  jumpSelectedHref,
 });
 </script>
 

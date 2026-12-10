@@ -457,6 +457,7 @@ const treePanel = ref<{
   resyncAfterHistory: (path?: string | null) => boolean;
   smartToolbarForPath: (path: string | null | undefined) => SmartToolbarSpec;
   smartToolbarForPaths: (paths: string[]) => SmartToolbarSpec;
+  jumpSelectedHref: () => boolean;
 } | null>(null);
 
 /** Refresh smart toolbar menus when selection or document structure changes. */
@@ -1783,6 +1784,13 @@ function onEditKeydown(e: KeyboardEvent): void {
     else if (key === "3") setShowSource(!showSource.value);
     else if (key === "4") setShowAnimTools(!showAnimTools.value);
     else setShowSmartToolbar(!showSmartToolbar.value);
+  } else if (!e.shiftKey && key === "g") {
+    // Jump from selected <s3dx:use> / reference to its href target.
+    // Source opens find with Mod-f; do not steal Mod-g from CM search inputs.
+    if (target?.closest?.("input, textarea, select")) return;
+    if (!treePanel.value?.jumpSelectedHref()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
   }
 }
 
