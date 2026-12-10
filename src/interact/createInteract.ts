@@ -60,9 +60,28 @@ const DBLCLICK_MS = 500;
 const DBLCLICK_PX = 8;
 /** Opacity for skipped `if` / `if-not` branch geometry when revealed. */
 const CONDITION_INACTIVE_OPACITY = 0.28;
+/** Bool operand role colors while the bool is the isolation scope. */
+const BOOL_OPERAND_PRIMARY = 0x3ecf6a;
+const BOOL_OPERAND_SECONDARY = 0xf04343;
 
 function isConditionKind(kind: string | null | undefined): boolean {
   return kind === "if" || kind === "if-not";
+}
+
+/** True while drilled into `boolPath` or one of its descendants. */
+function isEditingBool(scope: string | null, boolPath: string): boolean {
+  if (!scope) return false;
+  return scope === boolPath || scope.startsWith(`${boolPath}.`);
+}
+
+function boolOperandColor(
+  op: string | undefined,
+  index: number
+): number {
+  // Union: every operand contributes equally → all primary (green).
+  // Subtract / intersect: index 0 is the main body; the rest are cutters.
+  if (op === "union" || index === 0) return BOOL_OPERAND_PRIMARY;
+  return BOOL_OPERAND_SECONDARY;
 }
 
 function isConditionPath(content: string, path: string | null | undefined): boolean {
@@ -398,6 +417,12 @@ export class InteractViewport {
   /** Generation for on-demand extra-def reloads (stale-guard). */
   private extraDefGen = 0;
   private ghostBackups: {
+    object: THREE.Mesh | THREE.Line;
+    material: THREE.Material | THREE.Material[];
+    clones: THREE.Material[];
+  }[] = [];
+  /** Role-tint materials for bool operands while editing a bool. */
+  private operandTintBackups: {
     object: THREE.Mesh | THREE.Line;
     material: THREE.Material | THREE.Material[];
     clones: THREE.Material[];
@@ -2002,6 +2027,7 @@ export class InteractViewport {
       root.traverse((obj) => {
         if (obj === root) return;
         if (isConditionInactive(obj)) obj.visible = false;
+        else this.applyBoolEditVisibility(obj, null);
       });
     } else {
       root.traverse((obj) => {
@@ -2028,6 +2054,8 @@ export class InteractViewport {
           // Keep structural groups visible so section overlays parented under
           // them still render; only hide empty-chain leaves.
           if (obj.children.length === 0) obj.visible = false;
+          // Bool CSG result inherits wrapper pick; still apply edit visibility.
+          this.applyBoolEditVisibility(obj, scope);
           return;
         }
         const role = this.drillRole(chain, scope);
@@ -2037,8 +2065,12 @@ export class InteractViewport {
         }
         obj.visible = true;
         if (role.kind === "ghost") {
+          // Bool result: hide instead of ghost while editing its operands.
+          if (this.applyBoolEditVisibility(obj, scope)) return;
           this.ghostOne(obj, this.ancestorGhostOpacity(role.depth));
+          return;
         }
+        this.applyBoolEditVisibility(obj, scope);
       });
       // Other loop iterations stay on screen (faded) once that loop is entered,
       // including after a child of the loop body is edited and the view refreshes.
@@ -2050,6 +2082,93 @@ export class InteractViewport {
     this.applyDefView();
     // After def/model visibility settles: plane/axes follow the parent frame.
     this.syncHelperFrame();
+  }
+
+  /**
+   * Bool drill view: hide the CSG result, show operands with role colors.
+   * Returns true when this object was handled as a bool result/operand root.
+   */
+  private applyBoolEditVisibility(
+    obj: THREE.Object3D,
+    scope: string | null
+  ): boolean {
+    if (obj.userData?.svg3dxBoolResult) {
+      const boolPath = pickPathFromObject(obj);
+      if (boolPath && isEditingBool(scope, boolPath)) {
+        obj.visible = false;
+        return true;
+      }
+      return false;
+    }
+
+    const index = obj.userData?.svg3dxBoolOperandIndex;
+    if (typeof index !== "number") return false;
+
+    const treePath = getPickData(obj)?.treePath ?? pickPathFromObject(obj);
+    const boolPath = treePath ? parentTreePath(treePath) : null;
+    if (!boolPath) return false;
+
+    const hideUnlessEditing = !!obj.userData?.svg3dxBoolHasResult;
+    const editing = isEditingBool(scope, boolPath);
+    if (hideUnlessEditing && !editing) {
+      obj.visible = false;
+      return true;
+    }
+    if (editing && obj.visible) {
+      const op = obj.userData?.svg3dxBoolOp as string | undefined;
+      this.tintBoolOperand(obj, boolOperandColor(op, index));
+    }
+    return true;
+  }
+
+  /** Solid Lambert role tint for bool operand meshes/lines. */
+  private tintBoolOperand(root: THREE.Object3D, color: number): void {
+    root.traverse((c) => {
+      const drawable = c as THREE.Mesh & THREE.Line;
+      if (!drawable.isMesh && !drawable.isLine) return;
+      if (drawable.userData.boolOperandTint) return;
+      if (drawable.userData?.sectionProxy || drawable.userData?.trajectoryProxy) {
+        return;
+      }
+      const source = drawable.material;
+      if (!source) return;
+      const list = Array.isArray(source) ? source : [source];
+      const clones = list.map((mat) =>
+        this.makeOperandTintMaterial(mat, color, !!drawable.isMesh)
+      );
+      this.operandTintBackups.push({ object: drawable, material: source, clones });
+      drawable.material = Array.isArray(source) ? clones : clones[0]!;
+      drawable.userData.boolOperandTint = true;
+    });
+  }
+
+  private makeOperandTintMaterial(
+    _source: THREE.Material,
+    color: number,
+    asMesh: boolean
+  ): THREE.Material {
+    if (asMesh) {
+      return new THREE.MeshLambertMaterial({
+        color,
+        side: THREE.DoubleSide,
+      });
+    }
+    return new THREE.LineBasicMaterial({ color });
+  }
+
+  private releaseOperandTintBackup(
+    backup: (typeof this.operandTintBackups)[number]
+  ): void {
+    backup.object.material = backup.material;
+    backup.object.userData.boolOperandTint = false;
+    for (const clone of backup.clones) clone.dispose();
+  }
+
+  private restoreOperandTints(): void {
+    for (const backup of this.operandTintBackups) {
+      this.releaseOperandTintBackup(backup);
+    }
+    this.operandTintBackups = [];
   }
 
   /** PlaneHelper + AxesHelper → parent of selection; gizmo stays on the node. */
@@ -2483,6 +2602,7 @@ export class InteractViewport {
   private restoreGhosts(): void {
     for (const backup of this.ghostBackups) this.releaseGhostBackup(backup);
     this.ghostBackups = [];
+    this.restoreOperandTints();
   }
 
   /** Restore ghost materials for drawables under `root` before disposing/rebuilding them. */
@@ -2498,6 +2618,15 @@ export class InteractViewport {
       this.releaseGhostBackup(backup);
     }
     this.ghostBackups = kept;
+    const tintKept: typeof this.operandTintBackups = [];
+    for (const backup of this.operandTintBackups) {
+      if (!under.has(backup.object)) {
+        tintKept.push(backup);
+        continue;
+      }
+      this.releaseOperandTintBackup(backup);
+    }
+    this.operandTintBackups = tintKept;
   }
 
   private frameFor(path: string): THREE.Object3D | null {
@@ -2594,6 +2723,9 @@ export class InteractViewport {
       if (obj.userData?.sectionProxy || obj.userData?.trajectoryProxy) return;
       // Faded drill copies (other loop iterations) must not outline.
       if (isGhost(obj)) return;
+      // Hidden bool operands (CSG kept them for drill-in) must not outline
+      // when the parent bool result is selected.
+      if (!isShown(obj)) return;
       const chain = this.chainFor(obj);
       const pick = getPickData(obj);
       // A resolved document chain is authoritative. defsPath prefix matching
