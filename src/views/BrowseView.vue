@@ -129,7 +129,7 @@ async function schedulePreviewLoad(fileId: string | null): Promise<void> {
   });
   if (seq !== previewSeq || store.activeId !== fileId) return;
 
-  clearGltfCache();
+  // Viewer loadSvg/reload clears the glTF module cache; no extra clear here.
 
   const file = store.files.find((f) => f.id === fileId);
   if (!file) return;

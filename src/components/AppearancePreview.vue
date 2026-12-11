@@ -173,25 +173,8 @@ async function rebuild(): Promise<void> {
     materialId,
     props.draft
   );
-  // Ensure image maps referenced by the material are loaded.
-  const mapIds = [
-    desc.color_map,
-    desc.metalness_map,
-    desc.roughness_map,
-    desc.emissive_map,
-    desc.normal_map,
-    desc.occlusion_map,
-    desc.orm_map,
-  ].filter((x): x is string => !!x);
-  await Promise.all(
-    mapIds.map(async (id) => {
-      try {
-        await textureRuntime!.ensure(id);
-      } catch {
-        /* ignore */
-      }
-    })
-  );
+  // Match viewer bind: wait for the whole texture library (incl. image maps).
+  await textureRuntime.ensureAll();
   if (disposed) return;
 
   const library = materialLibraryFromResult([desc]);

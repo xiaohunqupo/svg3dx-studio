@@ -178,8 +178,9 @@ npm install svg3dx-viewer@0.2.1
 ## CI / GitHub Pages
 
 1. `npm ci` (registry packages only)
-2. `npm run build` (SPA, `VITE_BASE=/svg3dx-studio/`) → Pages
-3. `npm run build:lib` → upload `svg3dx-studio-lib` artifact
+2. `npm test` (Vitest unit tests)
+3. `npm run build` (SPA, `VITE_BASE=/svg3dx-studio/`) → Pages
+4. `npm run build:lib` → upload `svg3dx-studio-lib` artifact
 
 Live demo: https://xiaohunqupo.github.io/svg3dx-studio/
 

@@ -97,12 +97,14 @@ import {
 import { nodeKindAtPath, readAttrsAtPath } from "@/utils/nodeXmlEdit";
 import { parentTreePath } from "@/interact/sectionProxy";
 import {
+  animateParamAttrNames,
+} from "@/utils/animParamAttrs";
+import {
   collectParamSourceGroups,
   effectiveBareParamNames,
 } from "@/utils/paramScope";
 import {
   extractDefsGroups,
-  extractRootProps,
   isValidStyleCategoryName,
   listStyleCategories,
 } from "@/utils/styleClasses";
@@ -311,16 +313,6 @@ function withTypeTip(row: FieldRow, raw: string): FieldRow {
 function fieldDisplayName(name: string, field?: AttrField): string {
   if (field?.labelKey) return attrLabel(field.labelKey);
   return attrLabel(name);
-}
-
-/** `:root` custom props as `attributeName` choices (`--H`, …). */
-function rootParamAttrNames(content: string): string[] {
-  const names = new Set<string>();
-  for (const key of Object.keys(extractRootProps(content))) {
-    const dashed = key.startsWith("--") ? key : `--${key}`;
-    names.add(dashed);
-  }
-  return [...names].sort();
 }
 
 function attrLookup(
@@ -1048,9 +1040,12 @@ const geometryView = computed(() => {
     });
 
     const schema = primitiveAttrFields(node.kind).map((f) => {
-      // Param animation: attributeName picks a `:root` custom property.
+      // Param animation: attributeName picks a custom property on the host scope.
       if (node.kind === "animate" && f.name === "attributeName") {
-        const opts = rootParamAttrNames(props.content ?? "");
+        const opts = animateParamAttrNames(
+          props.content ?? "",
+          sel.path
+        );
         const cur = attrLookup(xmlAttrs, "attributeName");
         const enumValues =
           cur && !opts.includes(cur) ? [...opts, cur] : opts;

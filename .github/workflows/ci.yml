@@ -65,6 +65,9 @@ jobs:
       - name: npm ci
         run: npm ci
 
+      - name: Unit tests
+        run: npm test
+
       - name: Build studio (SPA → Pages)
         run: npm run build
 

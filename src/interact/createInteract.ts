@@ -115,9 +115,8 @@ function studioSceneBuildHooks(viewport: {
 }) {
   return {
     afterObjectBuilt: (obj: THREE.Object3D, inst: GeometryInstruction) => {
-      if (inst.type === "group" && inst.inactive) {
-        stampConditionInactive(obj, true);
-      }
+      // Viewer already stamps `conditionInactive` + hides inactive groups;
+      // glTF under those placeholders is tagged in `afterGltfHydrated`.
       // Viewer leaves point hosts empty; editor draws billboard circles only.
       if (inst.type === "primitive" && inst.kind === "point") {
         attachPointBillboard(obj, {
@@ -211,9 +210,9 @@ export async function createInteract(
     ...viewerOptions
   } = options;
   const viewer = await createViewer(container, {
-    // Same as Browse: show the overlay params list by default (settings can hide).
+    // Params overlay on by default (settings can hide) — Browse ViewerHost matches.
     paramsBar: true,
-    // Editor: preview skipped if/if-not branches; unused defs load on demand.
+    // Edit-only: keep skipped if/if-not branches for ghost reveal (Browse omits them).
     retainInactive: true,
     ...viewerOptions,
     // Interact owns left-click routing (ViewHelper + pick).
@@ -766,11 +765,16 @@ export class InteractViewport {
     this.scopePath = null;
     this.entryPath = null;
     this.selection = null;
+    this.highlightPath = null;
+    this.echoSelection = null;
     this.locationChain = [];
     this.viewer.setHelperFrame(null);
     const result = await this.viewer.setModel(model, options);
+    // Drop extras tied to the previous model/selection; callers that need a
+    // defs-world restore via applyHighlightSelection → ensureExtraDefForPath.
+    await this.syncExtraDefsForView({ reload: true });
+    this.reapplyDrill();
     this.reapplyHighlight();
-    this.emitDrill();
     return result;
   }
 
@@ -808,12 +812,8 @@ export class InteractViewport {
       this.getResult()?.active_model ??
       null;
     if (wantModel && wantModel !== active) {
-      this.echoSelection = null;
-      this.highlightPath = next;
-      this.selection = next;
       void this.setModel(wantModel, { fitCamera: true }).then(() => {
-        // setModel clears selection/chain — restore the intended highlight.
-        if (this.highlightPath !== next && this.selection !== next) return;
+        // setModel clears selection/chain/highlight — restore intended tip.
         this.applyHighlightSelection(next);
       });
       return;

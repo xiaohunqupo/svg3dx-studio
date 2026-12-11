@@ -1,3 +1,14 @@
+/**
+ * Loft `blend` / animation `calcMode` approach-law schematic helpers.
+ * Weight math is owned by svg3dx-viewer so Studio UI cannot drift.
+ */
+
+import {
+  applyEase as viewerApplyEase,
+  approachWeight as viewerApproachWeight,
+  calcModeWeight,
+} from "svg3dx-viewer";
+
 /** Loft `blend` / animation `calcMode` approach-law values (svg3dx draft §3.2.4 / §10). */
 export const BLEND_VALUES = [
   "linear",
@@ -24,20 +35,7 @@ export function isEaseValue(v: string): v is EaseValue {
 
 /** Shape-interpolation weight \(s = f(t)\) for \(t \in [0,1]\). */
 export function blendWeight(kind: BlendValue, t: number): number {
-  const x = Math.min(1, Math.max(0, t));
-  switch (kind) {
-    case "linear":
-      return x;
-    case "sine":
-      // Ease-in (Godot/Blender SineEaseIn): stays near start, then accelerates.
-      return 1 - Math.cos((Math.PI * x) / 2);
-    case "cosine":
-      return 0.5 - 0.5 * Math.cos(Math.PI * x);
-    case "tan":
-      return Math.tan((Math.PI * x) / 4);
-    case "cotan":
-      return 1 - Math.tan((Math.PI * (1 - x)) / 4);
-  }
+  return calcModeWeight(kind, t);
 }
 
 /** Ease In / Out / InOut around an approach-law \(f\) (default `in`). */
@@ -46,15 +44,7 @@ export function applyEase(
   f: (t: number) => number,
   t: number
 ): number {
-  const x = Math.min(1, Math.max(0, t));
-  switch ((ease ?? "in").toString().trim()) {
-    case "out":
-      return 1 - f(1 - x);
-    case "inOut":
-      return x < 0.5 ? f(2 * x) / 2 : 1 - f(2 * (1 - x)) / 2;
-    default:
-      return f(x);
-  }
+  return viewerApplyEase(ease, f, t);
 }
 
 /** Combined calcMode/blend + optional animation ease. */
@@ -63,7 +53,7 @@ export function approachWeight(
   t: number,
   ease?: EaseValue | string | null
 ): number {
-  return applyEase(ease, (x) => blendWeight(kind, x), t);
+  return viewerApproachWeight(kind, ease, t);
 }
 
 export type BlendSchematicGeom = {

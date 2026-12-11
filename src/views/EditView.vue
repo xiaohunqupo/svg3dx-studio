@@ -1607,7 +1607,7 @@ onMounted(async () => {
 watch(
   () => props.id,
   () => {
-    clearGltfCache();
+    // InteractHost remount (`:key="file.id"`) → loadSvg clears glTF cache.
     syncFromStore();
   }
 );
