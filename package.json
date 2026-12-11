@@ -96,7 +96,8 @@
     "wrangler": "^4.172.1"
   },
   "overrides": {
-    "three-mesh-bvh": "0.9.18"
+    "three-bvh-csg": "^0.0.19",
+    "three-mesh-bvh": "^0.10.1"
   },
   "license": "MIT OR MulanPSL-2.0",
   "allowScripts": {
