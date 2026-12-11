@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-11
+
+Requires `svg3dx-viewer@^0.2.13` and `svg3dx-ffi-wasm@^0.2.10`.
+
+### Added
+
+- Multi-component `ExprExpandDialog` and improved expression simplify / cursor sync in attr inputs
+- Loft section path management in tree / inspector; section/trajectory proxy geometry markers
+- Expression-aware path/`d` edit and section SVG preview that keeps author expressions
+- Vitest unit tests (`happy-dom`) and CI `npm test` before build
+
+### Changed
+
+- Depends on `svg3dx-viewer@^0.2.13` and `svg3dx-ffi-wasm@^0.2.10`
+- Drop non-normative sweep `orient` from document query / UI / i18n
+- Legacy SVGPathSeg DOM support; section axis / origin marker scaling; bigint-safe tree revision handling
+- `createInteract` tolerates attribute-resolve failures
+
 ## [0.2.12] - 2026-12-10
 
 Requires `svg3dx-viewer@^0.2.12` and `svg3dx-ffi-wasm@^0.2.9`.
@@ -200,6 +218,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.13]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.10...v0.2.11
 [0.2.10]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.9...v0.2.10
