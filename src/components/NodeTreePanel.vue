@@ -401,9 +401,11 @@ type TreeItem = {
       | "revolve-more"
       /** Sweep: add section / path / delete. */
       | "sweep-more"
-      /** Section under revolve/sweep: edit profile / delete. */
+      /** Loft: add section / path / delete. */
+      | "loft-more"
+      /** Section under revolve/sweep/loft: edit profile / delete. */
       | "section-more"
-      /** Path under sweep: delete. */
+      /** Path under sweep/loft: delete. */
       | "path-more"
       /** Material row: more menu with delete. */
       | "material-more"
@@ -964,9 +966,10 @@ function groupInnerXml(svg: string, groupId: string): string | null {
  */
 function constructMoreAction(
   kind: string
-): "revolve-more" | "sweep-more" | "geom-more" {
+): "revolve-more" | "sweep-more" | "loft-more" | "geom-more" {
   if (kind === "revolve") return "revolve-more";
   if (kind === "sweep") return "sweep-more";
+  if (kind === "loft") return "loft-more";
   return "geom-more";
 }
 
@@ -1023,7 +1026,8 @@ function childrenFromPathMarkup(
       const kids = !open.selfClosing
         ? childrenFromPathMarkup(content, path, classById, kind)
         : undefined;
-      const isSweepPath = parentKind === "sweep" && kind === "path";
+      const isSweepPath =
+        (parentKind === "sweep" || parentKind === "loft") && kind === "path";
       return [
         {
           value: path,
@@ -1900,6 +1904,9 @@ function revolveMoreOptionsFor(path: string): DropdownOption[] {
 }
 function sweepMoreOptionsFor(path: string): DropdownOption[] {
   return constructMoreOptions("sweep", path);
+}
+function loftMoreOptionsFor(path: string): DropdownOption[] {
+  return constructMoreOptions("loft", path);
 }
 
 /** Section leaf: edit profile in dialog / clipboard / delete. */
@@ -3215,6 +3222,31 @@ function onSweepMoreClick(
   emit("insertChildAtPath", { parentPath: sweep.value, kind: "path" });
 }
 
+function onLoftMoreClick(
+  loft: TreeItem,
+  item: { value?: string | number | object }
+): void {
+  const value = item?.value;
+  if (isMenuCategoryValue(value)) return;
+  if (handleClipboardMenuValue(loft.value, value)) return;
+  if (emitVendorInsert(loft.value, value)) return;
+  if (value === "delete") {
+    emit("deleteElement", { path: loft.value });
+    return;
+  }
+  if (value !== "section" && value !== "path") return;
+  const kids = listChildOpensAtPath(props.content ?? "", loft.value);
+  if (value === "section") {
+    emit("insertChildAtPath", { parentPath: loft.value, kind: "section" });
+    return;
+  }
+  if (kids.some((o) => o.local === "path")) {
+    MessagePlugin.warning(t("app.pathAlreadyExists"));
+    return;
+  }
+  emit("insertChildAtPath", { parentPath: loft.value, kind: "path" });
+}
+
 function pathMoreOptionsFor(item: TreeItem): DropdownOption[] {
   const kind =
     item.meta.node?.type === "primitive" ? item.meta.node.kind : "path";
@@ -3593,6 +3625,12 @@ function smartToolbarForPath(path: string | null | undefined): SmartToolbarSpec 
         mode: "menu",
         options: sweepMoreOptionsFor(item.value),
         onClick: (opt) => onSweepMoreClick(item, opt),
+      };
+    case "loft-more":
+      return {
+        mode: "menu",
+        options: loftMoreOptionsFor(item.value),
+        onClick: (opt) => onLoftMoreClick(item, opt),
       };
     case "section-more":
       return {
@@ -4209,6 +4247,29 @@ defineExpose({
           trigger="click"
           placement="bottom-right"
           @click="(item) => onSweepMoreClick(node.data as TreeItem, item)"
+        >
+          <t-button
+            class="tree-action"
+            theme="default"
+            shape="square"
+            variant="text"
+            size="small"
+            :title="t('app.moreActions')"
+            :aria-label="t('app.moreActions')"
+            @mousedown.stop
+            @click.stop
+          >
+            <template #icon><MoreIcon /></template>
+          </t-button>
+        </t-dropdown>
+        <t-dropdown
+          v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'loft-more'"
+          :options="loftMoreOptionsFor((node.data as TreeItem).value)"
+          :max-column-width="200"
+          :min-column-width="120"
+          trigger="click"
+          placement="bottom-right"
+          @click="(item) => onLoftMoreClick(node.data as TreeItem, item)"
         >
           <t-button
             class="tree-action"

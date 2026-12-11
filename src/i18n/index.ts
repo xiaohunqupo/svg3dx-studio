@@ -15,7 +15,6 @@ import {
   ELEMENT_LABELS,
   FORM_VALUE_LABELS,
   MATERIAL_LABELS,
-  ORIENT_VALUE_LABELS,
   ROLE_VALUE_LABELS,
   TEXTURE_AXIS_VALUE_LABELS,
   TEXTURE_COLOR_SPACE_VALUE_LABELS,
@@ -30,7 +29,6 @@ import {
   type ElementKey,
   type FormValueKey,
   type MaterialKey,
-  type OrientValueKey,
   type RoleValueKey,
   type TextureAxisValueKey,
   type TextureColorSpaceValueKey,
@@ -149,14 +147,10 @@ export function materialLabel(id: string): string {
   return hit ? hit[locale.value] : id;
 }
 
-/** Enum attr value display name (`orient` / `outerCorner` / `form` / `blend` / texture, …). */
+/** Enum attr value display name (`outerCorner` / `form` / `blend` / texture, …). */
 export function attrValueLabel(attr: string, value: string): string {
   const v = value.trim();
   if (!v) return v;
-  if (attr === "orient") {
-    const hit = ORIENT_VALUE_LABELS[v as OrientValueKey];
-    return hit ? hit[locale.value] : v;
-  }
   if (attr === "outerCorner" || attr === "innerCorner") {
     const hit = CORNER_VALUE_LABELS[v as CornerValueKey];
     return hit ? hit[locale.value] : v;
@@ -254,7 +248,6 @@ export type {
   AttrKey,
   ElementKey,
   MaterialKey,
-  OrientValueKey,
   CornerValueKey,
   BlendValueKey,
 };
@@ -264,7 +257,6 @@ export {
   ATTR_LABELS,
   ELEMENT_LABELS,
   MATERIAL_LABELS,
-  ORIENT_VALUE_LABELS,
   CORNER_VALUE_LABELS,
   BLEND_VALUE_LABELS,
 };

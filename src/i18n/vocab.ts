@@ -161,7 +161,6 @@ export const ATTR_LABELS = {
   dir: { zh: "方向", en: "dir" },
   solid: { zh: "实体", en: "solid" },
   blend: { zh: "趋近律", en: "blend" },
-  orient: { zh: "姿态", en: "orient" },
   refDir: { zh: "参考方向", en: "refDir" },
   outerCorner: { zh: "外角", en: "outerCorner" },
   innerCorner: { zh: "内角", en: "innerCorner" },
@@ -190,15 +189,6 @@ export const ATTR_LABELS = {
 } as const satisfies Record<string, LocalePair>;
 
 export type AttrKey = keyof typeof ATTR_LABELS;
-
-/** `orient` enum values (§3.2 sweep). */
-export const ORIENT_VALUE_LABELS = {
-  frenet: { zh: "平行搬运", en: "Frenet" },
-  fixed: { zh: "固定参考", en: "Fixed" },
-  parallel: { zh: "平行朝上", en: "Parallel" },
-} as const satisfies Record<string, LocalePair>;
-
-export type OrientValueKey = keyof typeof ORIENT_VALUE_LABELS;
 
 /** `outerCorner` / `innerCorner` enum values (§3.2 sweep / pipe; SVG linejoin). */
 export const CORNER_VALUE_LABELS = {

@@ -4,6 +4,7 @@ import {
   evaluateTransformToMatrix12,
   matrix4ToMat4x3,
   matrix12ToTransformAttr,
+  splitVecTokens,
   type TransformForm,
 } from "@/utils/nodeSchema";
 import {
@@ -18,7 +19,7 @@ import {
   type SectionTransformEvalToken,
 } from "./sectionProxy";
 
-const PATH_HOST_KINDS = new Set(["sweep", "pipe"]);
+const PATH_HOST_KINDS = new Set(["sweep", "pipe", "loft"]);
 
 function mat4From12(m: ArrayLike<number>): THREE.Matrix4 {
   const mat = new THREE.Matrix4();
@@ -116,6 +117,38 @@ function resolvePointsAttr(
   return out;
 }
 
+/** Vector attrs on line/arc path children (need per-token var/calc). */
+const PATH_VEC_ATTRS = new Set([
+  "center",
+  "from",
+  "mid",
+  "to",
+  "dir",
+  "normal",
+  "xDir",
+  "refDir",
+]);
+
+/**
+ * Resolve `0 0 var(--R)` / `calc(a + b) 0 var(--R)` → number[] for
+ * pathToPoints / sampleArc. Must use `splitVecTokens` so spaces inside
+ * `calc(...)` do not split the vector (else only the first segment draws).
+ */
+function resolveVecAttr(
+  raw: string,
+  evalToken?: SectionTransformEvalToken
+): number[] | null {
+  const toks = splitVecTokens(raw);
+  if (toks.length < 3) return null;
+  const out: number[] = [];
+  for (const tok of toks) {
+    const n = resolveToken(tok, evalToken);
+    if (n == null || !Number.isFinite(n)) return null;
+    out.push(n);
+  }
+  return out;
+}
+
 function attrMapAsValue(
   local: string,
   attrs: Record<string, string>,
@@ -131,6 +164,13 @@ function attrMapAsValue(
     if (k === "points") {
       out[k] = strEval ? pointsForCanvas(v, strEval) : v;
       continue;
+    }
+    if (PATH_VEC_ATTRS.has(k)) {
+      const vec = resolveVecAttr(v, evalToken);
+      if (vec) {
+        out[k] = vec;
+        continue;
+      }
     }
     const n = resolveToken(v, evalToken);
     if (n != null) {

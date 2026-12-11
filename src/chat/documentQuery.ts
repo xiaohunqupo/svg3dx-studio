@@ -101,7 +101,6 @@ const KIND_ATTRS: Record<string, string[]> = {
   revolve: ["angle", "solid"],
   loft: ["solid", "blend"],
   sweep: [
-    "orient",
     "refDir",
     "solid",
     "outerCorner",
@@ -340,18 +339,23 @@ const KIND_NOTES: Record<
   },
   loft: {
     coords:
-      "Skins ordered section planes. blend is the shape approach law only (when the profile morphs); it does not change side vertex normals. Circles/arcs shade smooth; arc↔line joins stay hard.",
-    children: "Two or more s3dx:section nodes; each section pose is s3dx:transform.",
+      "Skins ordered section planes. blend is the shape approach law only (when the profile morphs); it does not change side vertex normals. Circles/arcs shade smooth; arc↔line joins stay hard. Optional child path guides how section origins travel between poses (guide loft); orientation stays from each section transform.",
+    children:
+      "Two or more s3dx:section nodes; each section pose is s3dx:transform. Optional one s3dx:path centerline.",
     params: {
       blend:
-        "Approach law f(t) for profile morph between adjacent sections: linear|sine|cosine|tan|cotan. Centers still advance uniformly in t.",
+        "Approach law f(t) for profile morph between adjacent sections: linear|sine|cosine|tan|cotan. Centers advance in t (line or guide path).",
       solid: "true closes with flat end caps.",
     },
   },
   sweep: {
     coords:
-      "Section rides the child path. orient=frenet frames the section on the curve tangent.",
+      "Follow Path: section is the real profile+pose; path moves the origin. Profile stays normal to the tangent. Section plane must be perpendicular to the path start (coplanar → no solid). Default parallel transport banks with bends (t_in×t_out); optional refDir is FixedReference (+X).",
     children: "One s3dx:section, then one s3dx:path trajectory.",
+    params: {
+      refDir:
+        "Optional FixedReference vector in sweep-local space. When set, project onto the tangent normal plane as profile +X.",
+    },
   },
   pipe: {
     coords:
@@ -1252,7 +1256,6 @@ const ENUM_VALUES: Record<string, readonly string[]> = {
   "arc.form": ["angles", "ends", "three"],
   "path.form": ["polyline", "segments"],
   "pipe.form": ["inline", "child"],
-  "sweep.orient": ["frenet", "fixed", "parallel"],
   "sweep.outerCorner": ["round", "bevel", "miter"],
   "sweep.innerCorner": ["round", "bevel", "miter"],
   "pipe.outerCorner": ["round", "bevel", "miter"],

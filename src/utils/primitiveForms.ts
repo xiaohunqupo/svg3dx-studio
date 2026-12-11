@@ -171,7 +171,7 @@ export function isAttrActiveForForm(
   if (spec.shared.includes(attrName)) return true;
   const exclusive = spec.byForm[form] ?? [];
   if (exclusive.includes(attrName)) return true;
-  // Attr not listed in form system → always show (e.g. sweep orient).
+  // Attr not listed in form system → always show (e.g. sweep refDir).
   const allExclusive = new Set(
     Object.values(spec.byForm).flatMap((xs) => [...xs])
   );

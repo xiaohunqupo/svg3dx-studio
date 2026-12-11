@@ -51,11 +51,6 @@ const VISIBLE_WHEN: Record<string, Record<string, VisibleWhen>> = {
     points: { name: "form", values: ["polyline"], whenEmpty: "segments" },
   },
   sweep: {
-    refDir: {
-      name: "orient",
-      values: ["fixed", "parallel"],
-      whenEmpty: "frenet",
-    },
     outerCornerRadius: {
       name: "outerCorner",
       values: ["round"],

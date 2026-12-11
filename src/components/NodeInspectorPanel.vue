@@ -2237,7 +2237,6 @@ const EXPR_ATTR_SKIP = new Set([
   "opacity",
   "s3dx:transform",
   "blend",
-  "orient",
   "outerCorner",
   "innerCorner",
   "solid",

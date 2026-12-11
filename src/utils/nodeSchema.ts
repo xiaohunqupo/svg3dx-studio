@@ -1125,18 +1125,8 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
   ],
   sweep: [
     {
-      name: "orient",
-      placeholder: "frenet",
-      enumValues: ["frenet", "fixed", "parallel"],
-    },
-    {
       name: "refDir",
       placeholder: "0 0 1",
-      visibleWhen: {
-        name: "orient",
-        values: ["fixed", "parallel"],
-        whenEmpty: "frenet",
-      },
     },
     { name: "solid", placeholder: "true", boolean: true },
     {

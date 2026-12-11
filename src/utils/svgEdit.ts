@@ -83,11 +83,12 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
           <circle cx="0" cy="0" r="40"/>
         </s3dx:section>
       </s3dx:loft>`,
+  // Path starts along +Z so identity section (XY) is already ⊥ path — no implied section rewrite.
   sweep: `<s3dx:sweep>
       <s3dx:section>
         <path d="M -20 -10 L 20 -10 L 20 10 L -20 10 Z"/>
       </s3dx:section>
-      <s3dx:path form="polyline" points="0 0 0  100 0 0  100 0 100"/>
+      <s3dx:path form="polyline" points="0 0 0  0 0 100  100 0 100"/>
       </s3dx:sweep>`,
   pipe: `<s3dx:pipe form="child" radius="20" innerRadius="16">
         <s3dx:path form="polyline" points="0 0 0  100 0 0  100 0 100"/>
@@ -142,13 +143,13 @@ export const REVOLVE_SECTION_SNIPPET = `<s3dx:section s3dx:transform="matrix(1 0
           <path d="M 40 0 L 100 0 L 100 100 L 40 60 Z"/>
         </s3dx:section>`;
 
-/** Plain section for sweep / extrude / loft (no revolve orientation). */
+/** Plain section for extrude / loft / sweep (no implied orientation rewrite). */
 export const SECTION_SNIPPET = `<s3dx:section>
           <path d="M -20 -10 L 20 -10 L 20 10 L -20 10 Z"/>
         </s3dx:section>`;
 
-/** Trajectory path under sweep (polyline bend). */
-export const SWEEP_PATH_SNIPPET = `<s3dx:path form="polyline" points="0 0 0  100 0 0  100 0 100"/>`;
+/** Trajectory path under sweep (starts +Z so identity XY section is ⊥ path). */
+export const SWEEP_PATH_SNIPPET = `<s3dx:path form="polyline" points="0 0 0  0 0 100  100 0 100"/>`;
 
 /** 2D SVG leaves allowed inside `<s3dx:section>`. */
 export const SECTION_SHAPE_SNIPPETS: Record<string, string> = {
@@ -188,7 +189,7 @@ export function snippetForPathInsert(
       ? REVOLVE_SECTION_SNIPPET
       : SECTION_SNIPPET;
   }
-  if (kind === "path" && parentKind === "sweep") {
+  if (kind === "path" && (parentKind === "sweep" || parentKind === "loft")) {
     return SWEEP_PATH_SNIPPET;
   }
   if (kind in SECTION_SHAPE_SNIPPETS) return SECTION_SHAPE_SNIPPETS[kind]!;
