@@ -65,6 +65,10 @@ jobs:
       - name: npm ci
         run: npm ci
 
+      # Official draft XML is gitignored; sync (sibling or GitHub raw) before tests/build.
+      - name: Sync official standard
+        run: npm run sync:official-standard
+
       - name: Unit tests
         run: npm test
 
