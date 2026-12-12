@@ -5,6 +5,11 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "src"),
+      // svg3dx-viewer dist imports this three example font (trajectoryProxy → viewer).
+      "three/examples/fonts/helvetiker_regular.typeface.json": path.resolve(
+        __dirname,
+        "../svg3dx-viewer/src/assets/helvetiker_regular.typeface.json"
+      ),
     },
   },
   test: {

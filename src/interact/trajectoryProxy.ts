@@ -15,7 +15,9 @@ import {
 import { pathDForCanvas, pointsForCanvas } from "@/utils/pathDEdit";
 import {
   EDITOR_GUIDE_LINE_COLOR,
+  paramValuesAtPath,
   parentTreePath,
+  resolveSectionToken,
   type SectionTransformEvalToken,
 } from "./sectionProxy";
 
@@ -52,7 +54,7 @@ export function isPathElementPath(
   return nodeKindAtPath(content, path)?.kind === "path";
 }
 
-/** Nearest ancestor that is sweep/pipe (hosts a trajectory). */
+/** Nearest ancestor that is sweep/pipe/loft (hosts a trajectory). */
 export function trajectoryHostPath(
   content: string,
   path: string | null | undefined
@@ -66,7 +68,7 @@ export function trajectoryHostPath(
   return null;
 }
 
-/** Direct child `<s3dx:path>` tree paths under a sweep/pipe. */
+/** Direct child `<s3dx:path>` tree paths under a sweep/pipe/loft. */
 export function listPathChildPaths(
   content: string,
   parentPath: string
@@ -76,25 +78,12 @@ export function listPathChildPaths(
     .filter((p): p is string => !!p);
 }
 
-function resolveToken(
-  raw: string,
-  evalToken?: SectionTransformEvalToken
-): number | null {
-  const t = raw.trim();
-  if (!t) return null;
-  const n = Number(t);
-  if (Number.isFinite(n)) return n;
-  if (!evalToken) return null;
-  const resolved = evalToken(t);
-  return resolved != null && Number.isFinite(resolved) ? resolved : null;
-}
-
 function asStringEvalToken(
-  evalToken?: SectionTransformEvalToken
-): ((tok: string) => string | null) | undefined {
-  if (!evalToken) return undefined;
+  evalToken: SectionTransformEvalToken | undefined,
+  params: ReadonlyMap<string, string>
+): (tok: string) => string | null {
   return (tok: string) => {
-    const n = evalToken(tok);
+    const n = resolveSectionToken(tok, evalToken, params);
     return n != null && Number.isFinite(n) ? String(n) : null;
   };
 }
@@ -102,14 +91,13 @@ function asStringEvalToken(
 /** Flatten `points="…"` with `var` / `calc` resolution into a number list. */
 function resolvePointsAttr(
   raw: string | undefined,
-  evalToken?: SectionTransformEvalToken
+  evalToken: SectionTransformEvalToken | undefined,
+  params: ReadonlyMap<string, string>
 ): number[] {
   if (!raw?.trim()) return [];
-  const strEval = asStringEvalToken(evalToken);
-  const numeric = strEval ? pointsForCanvas(raw, strEval) : raw;
+  const numeric = pointsForCanvas(raw, asStringEvalToken(evalToken, params));
   const out: number[] = [];
-  for (const tok of numeric.trim().split(/[\s,]+/)) {
-    if (!tok) continue;
+  for (const tok of splitVecTokens(numeric)) {
     const n = Number(tok);
     if (!Number.isFinite(n)) return [];
     out.push(n);
@@ -136,13 +124,14 @@ const PATH_VEC_ATTRS = new Set([
  */
 function resolveVecAttr(
   raw: string,
-  evalToken?: SectionTransformEvalToken
+  evalToken: SectionTransformEvalToken | undefined,
+  params: ReadonlyMap<string, string>
 ): number[] | null {
   const toks = splitVecTokens(raw);
   if (toks.length < 3) return null;
   const out: number[] = [];
   for (const tok of toks) {
-    const n = resolveToken(tok, evalToken);
+    const n = resolveSectionToken(tok, evalToken, params);
     if (n == null || !Number.isFinite(n)) return null;
     out.push(n);
   }
@@ -152,27 +141,28 @@ function resolveVecAttr(
 function attrMapAsValue(
   local: string,
   attrs: Record<string, string>,
-  evalToken?: SectionTransformEvalToken
+  evalToken: SectionTransformEvalToken | undefined,
+  params: ReadonlyMap<string, string>
 ): Record<string, Value> {
   const out: Record<string, Value> = { tag: local };
-  const strEval = asStringEvalToken(evalToken);
+  const strEval = asStringEvalToken(evalToken, params);
   for (const [k, v] of Object.entries(attrs)) {
     if (k === "d") {
-      out[k] = strEval ? pathDForCanvas(v, strEval) : v;
+      out[k] = pathDForCanvas(v, strEval);
       continue;
     }
     if (k === "points") {
-      out[k] = strEval ? pointsForCanvas(v, strEval) : v;
+      out[k] = pointsForCanvas(v, strEval);
       continue;
     }
     if (PATH_VEC_ATTRS.has(k)) {
-      const vec = resolveVecAttr(v, evalToken);
+      const vec = resolveVecAttr(v, evalToken, params);
       if (vec) {
         out[k] = vec;
         continue;
       }
     }
-    const n = resolveToken(v, evalToken);
+    const n = resolveSectionToken(v, evalToken, params);
     if (n != null) {
       out[k] = n;
       continue;
@@ -183,7 +173,7 @@ function attrMapAsValue(
 }
 
 /**
- * Build the same path Value shape core eval folds into sweep/pipe params.
+ * Build the same path Value shape core eval folds into sweep/pipe/loft params.
  */
 export function pathValueFromDocument(
   content: string,
@@ -191,7 +181,15 @@ export function pathValueFromDocument(
   evalToken?: SectionTransformEvalToken
 ): Value | null {
   const attrs = readAttrsAtPath(content, pathPath) ?? {};
-  const form = (attrs.form ?? "polyline").trim() || "polyline";
+  const params = paramValuesAtPath(content, pathPath);
+  let form = (attrs.form ?? "").trim();
+  // Match documentChain / nsdef: omitted form + line/arc children → segments.
+  if (!form) {
+    const kids = listChildOpensAtPath(content, pathPath);
+    form = kids.some((k) => k.local === "line" || k.local === "arc")
+      ? "segments"
+      : "polyline";
+  }
 
   if (form === "segments") {
     const children = listChildOpensAtPath(content, pathPath);
@@ -200,13 +198,13 @@ export function pathValueFromDocument(
       const open = children[i]!;
       if (open.local !== "line" && open.local !== "arc") continue;
       const segAttrs = readAttrsAtPath(content, `${pathPath}.${i}`) ?? {};
-      segments.push(attrMapAsValue(open.local, segAttrs, evalToken));
+      segments.push(attrMapAsValue(open.local, segAttrs, evalToken, params));
     }
     if (!segments.length) return null;
     return { segments };
   }
 
-  const points = resolvePointsAttr(attrs.points, evalToken);
+  const points = resolvePointsAttr(attrs.points, evalToken, params);
   if (points.length < 6) return null;
   return { points };
 }
@@ -236,7 +234,7 @@ function tagTrajectoryProxy(obj: THREE.Object3D, path: string): void {
 }
 
 /**
- * Editor-only wire for a folded `<s3dx:path>` under sweep/pipe.
+ * Editor-only wire for a folded `<s3dx:path>` under sweep/pipe/loft.
  * Same red guide color as section profiles.
  */
 export class TrajectoryProxy {
@@ -268,7 +266,10 @@ export class TrajectoryProxy {
   ): void {
     this.evalToken = evalToken;
     const attrs = readAttrsAtPath(content, this.path) ?? {};
-    const T = pathLocalTransform(attrs, evalToken);
+    const params = paramValuesAtPath(content, this.path);
+    const T = pathLocalTransform(attrs, (tok) =>
+      resolveSectionToken(tok, evalToken, params)
+    );
     T.decompose(this.root.position, this.root.quaternion, this.root.scale);
     this.root.updateMatrix();
     this.syncLine(content);

@@ -141,8 +141,12 @@ function parseOpenAttrMap(attrs: string): Record<string, string> | null {
   return Object.keys(out).length ? out : null;
 }
 
-/** Param map for studio-side preview eval (cascade at `path`). */
-function paramValuesAtPath(
+/**
+ * Params visible at `path` (:root, ancestor classes, inline).
+ * Shared by section profiles and trajectory guides — session `resolveAttr`
+ * is `:root`-only, so class-scoped vars need this cascade.
+ */
+export function paramValuesAtPath(
   content: string,
   path: string
 ): Map<string, string> {
@@ -156,12 +160,12 @@ function paramValuesAtPath(
 }
 
 /**
- * Resolve one geom/transform token for section overlays.
+ * Resolve one geom/transform token for editor overlays (section + trajectory).
  * Prefer live WASM `resolveAttr` (document session); fall back to the same
  * JS preview eval the inspector uses — nested `calc`/`sqrt`/`max` often
  * succeed there when session resolve fails or params are class-scoped.
  */
-function resolveSectionToken(
+export function resolveSectionToken(
   tok: string,
   evalToken: SectionTransformEvalToken | undefined,
   params: ReadonlyMap<string, string>
@@ -354,7 +358,11 @@ export class SectionProxy {
       parentTreePath(this.path) != null
         ? nodeKindAtPath(content, parentTreePath(this.path)!)?.kind ?? null
         : null;
-    const T = sectionTransformMatrix(attrs, parentKind, evalToken);
+    // Class-scoped vars in s3dx:transform (same cascade as profile wires).
+    const params = paramValuesAtPath(content, this.path);
+    const T = sectionTransformMatrix(attrs, parentKind, (tok) =>
+      resolveSectionToken(tok, evalToken, params)
+    );
 
     // Must decompose: TransformControls / updateMatrix() read TRS, not raw .matrix.
     // Pose is only s3dx:transform (frame-first); XY plane sits at section local identity.
