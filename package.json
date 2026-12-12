@@ -1,6 +1,6 @@
 {
   "name": "svg3dx-studio",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "svg3dx Studio — embeddable Vue page library (browse / edit) + demo SPA",
   "type": "module",
   "main": "./dist-lib/index.js",
@@ -44,7 +44,7 @@
   },
   "peerDependencies": {
     "pinia": "^2.2.0",
-    "svg3dx-viewer": "^0.2.13",
+    "svg3dx-viewer": "^0.2.14",
     "tdesign-icons-vue-next": "^0.4.12",
     "tdesign-vue-next": "^1.10.0",
     "three": ">=0.160.0",
@@ -70,8 +70,8 @@
     "codemirror": "^6.0.2",
     "pinia": "^2.2.0",
     "prettier": "^3.10.2",
-    "svg3dx-ffi-wasm": "^0.2.10",
-    "svg3dx-viewer": "^0.2.13",
+    "svg3dx-ffi-wasm": "^0.2.11",
+    "svg3dx-viewer": "^0.2.14",
     "three": ">=0.160.0",
     "vue": "^3.5.47",
     "vue-router": "^4.4.0",
