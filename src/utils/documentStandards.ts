@@ -4,6 +4,7 @@
  */
 
 import type { RegistryEntry } from "@/standards/types";
+import { ensureSvgShell } from "@/utils/svgEdit";
 
 function lineEnding(content: string): string {
   return content.includes("\r\n") ? "\r\n" : "\n";
@@ -264,9 +265,11 @@ export function introduceVendorStandard(
   content: string,
   entry: RegistryEntry
 ): string {
+  // Empty editor has no `<svg>` root — same bootstrap as add-group / add-model.
+  const base = ensureSvgShell(content);
   const prefix = resolveStandardPrefix(entry);
   const xmlnsName = `xmlns:${prefix}`;
-  let next = patchRootAttr(content, xmlnsName, entry.namespace);
+  let next = patchRootAttr(base, xmlnsName, entry.namespace);
   next = upsertDocumentProfile(next, prefix, entry);
   return next;
 }

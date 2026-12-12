@@ -56,7 +56,8 @@ export function useHostDocumentLoad(options: {
     try {
       const api = options.getApi();
       if (!api || seq !== loadSeq) return;
-      if (!text.trim()) return;
+      // Empty / whitespace still must load: viewer maps non-svg3dx to an empty
+      // EvaluationResult so the scene and node tree clear (do not keep lastResult).
       api.setDocument?.(text);
       if (opts.skip) {
         lastContent = text;

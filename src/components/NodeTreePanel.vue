@@ -2333,6 +2333,8 @@ function buildDefsChildren(
   content: string,
   classById: Map<string, string>
 ): TreeItem[] {
+  if (!content.trim()) return [];
+
   const defsGroups = extractDefsGroups(content);
   const evalById = new Map<string, GeometryInstruction>();
   for (const inst of result.instructions) {
@@ -2375,23 +2377,12 @@ function buildTree(
   );
   const classRules = extractClassRules(content);
 
-  // XML is source of truth. Do not fall back to eval materials when XML is
-  // empty — that resurrects deleted material nodes in the tree.
-  const docTextures = content ? extractDocumentTextures(content) : [];
-  const docMaterials = content
-    ? extractDocumentMaterials(content)
-    : (result.materials ?? []).map((m) => ({
-        id: m.id,
-        color: Array.isArray(m.color) ? m.color.join(" ") : undefined,
-        metalness:
-          m.metalness !== undefined && m.metalness !== null
-            ? String(m.metalness)
-            : undefined,
-        roughness:
-          m.roughness !== undefined && m.roughness !== null
-            ? String(m.roughness)
-            : undefined,
-      }));
+  // XML is source of truth. Empty source must not fall back to eval materials /
+  // models / defs — that resurrects deleted nodes after the editor is cleared.
+  const hasXml = !!content.trim();
+  const docTextures = hasXml ? extractDocumentTextures(content) : [];
+  const docMaterials = hasXml ? extractDocumentMaterials(content) : [];
+  const treeModels = hasXml ? result.models : [];
 
   const sections: TreeItem[] = [
     {
@@ -2425,7 +2416,7 @@ function buildTree(
       value: "models",
       label: tagLabel("models"),
       meta: { kind: "section", icon: ModelIcon, action: "add-model" },
-      children: result.models.map((m) => ({
+      children: treeModels.map((m) => ({
         value: `model:${m.id}`,
         label: m.id,
         meta: {
@@ -2437,7 +2428,7 @@ function buildTree(
         },
         children: (() => {
           // Prefer XML order so empty/invalid href uses remain visible in the tree.
-          const fromXml = content ? extractModelUses(content, m.id) : [];
+          const fromXml = hasXml ? extractModelUses(content, m.id) : [];
           const rows =
             fromXml.length > 0
               ? fromXml
@@ -2703,7 +2694,12 @@ watch(
 watch(
   () => props.content,
   (content, prev) => {
-    if (!props.result || !content || content === prev) return;
+    if (!props.result || content === prev) return;
+    // Empty / whitespace source must rebuild so stale eval nodes leave the tree.
+    if (!content.trim()) {
+      rebuildTree();
+      return;
+    }
     if (
       prev &&
       styleCategoriesKey(prev) === styleCategoriesKey(content) &&

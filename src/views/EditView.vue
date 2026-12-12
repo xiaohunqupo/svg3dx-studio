@@ -17,7 +17,11 @@ import {
   MessagePlugin,
   type DropdownOption,
 } from "tdesign-vue-next";
-import { clearGltfCache, type EvaluationResult } from "svg3dx-viewer";
+import {
+  clearGltfCache,
+  emptyEvaluationResult,
+  type EvaluationResult,
+} from "svg3dx-viewer";
 import AppMenus from "@/components/AppMenus.vue";
 import AiChatHeaderButton from "@/components/AiChatHeaderButton.vue";
 import AboutMenu from "@/components/AboutMenu.vue";
@@ -1642,6 +1646,12 @@ function recordHistory(prev: string): void {
 watch(draftContent, (next, prev) => {
   if (prev === undefined || next === prev) return;
   recordHistory(prev);
+  // Model panel may be hidden (no InteractHost onResult). Still clear the
+  // left tree when the source is emptied so nodes do not linger.
+  if (!next.trim() && result.value) {
+    result.value = emptyEvaluationResult();
+    syncActiveModelFromResult(result.value);
+  }
 });
 
 async function applyHistoryContent(

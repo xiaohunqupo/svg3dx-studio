@@ -198,7 +198,8 @@ export function snippetForPathInsert(
   return fromDefault ?? null;
 }
 
-function ensureSvgShell(content: string): string {
+/** Minimal svg3dx shell when the editor is empty (same path as add-node). */
+export function ensureSvgShell(content: string): string {
   const trimmed = content.trim();
   if (trimmed.includes("<svg")) return content;
   return `<?xml version="1.0" encoding="UTF-8"?>
