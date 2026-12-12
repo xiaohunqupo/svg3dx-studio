@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-12
+
+Requires `svg3dx-viewer@^0.2.15` and `svg3dx-ffi-wasm@^0.2.11`.
+
+### Changed
+
+- Depends on `svg3dx-viewer@^0.2.15` (guided loft path-frame interpolation and shared ring normals)
+- GitHub Pages and Copilot Worker publish from `release/0.2.15`
+
 ## [0.2.14] - 2026-12-12
 
 Requires `svg3dx-viewer@^0.2.14` and `svg3dx-ffi-wasm@^0.2.11`.
@@ -240,6 +249,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.15]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.14...v0.2.15
 [0.2.14]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.13...v0.2.14
 [0.2.13]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.11...v0.2.12
