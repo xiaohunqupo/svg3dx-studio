@@ -5,6 +5,7 @@ import {
   CatalogIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  CloseIcon,
   DeleteIcon,
 } from "tdesign-icons-vue-next";
 import { storeToRefs } from "pinia";
@@ -121,6 +122,10 @@ import {
 } from "@/utils/primitiveForms";
 import { enumDisplayLabel } from "@/nsdef/parse";
 import { isExprCapableAttrType } from "@/nsdef/types";
+import {
+  formatHandleAttrError,
+  type HandleAttrError,
+} from "@/utils/sourceDiagnostics";
 
 const props = defineProps<{
   selected: TreeSelectPayload | null;
@@ -128,6 +133,8 @@ const props = defineProps<{
   selectedPaths?: string[];
   /** Raw SVG — source of truth for editable attributes. */
   content?: string;
+  /** Attribute errors for the selected node (param name turns red + X). */
+  attrErrors?: HandleAttrError[];
   /** Document base URL for external texture / glTF hrefs. */
   documentBaseUrl?: string;
   /** Package sidecar blob URLs (`path → blob:`). */
@@ -308,6 +315,18 @@ function nodeTypeRaw(node: GeometryInstruction): string {
 function withTypeTip(row: FieldRow, raw: string): FieldRow {
   row.valueTitle = raw;
   return row;
+}
+
+function attrErrorFor(name: string): HandleAttrError | undefined {
+  const list = props.attrErrors;
+  if (!list?.length) return undefined;
+  const key = name.trim().toLowerCase();
+  return list.find((e) => e.attribute.trim().toLowerCase() === key);
+}
+
+function attrErrorTitle(name: string): string | undefined {
+  const err = attrErrorFor(name);
+  return err ? formatHandleAttrError(err) : undefined;
 }
 
 function fieldDisplayName(name: string, field?: AttrField): string {
@@ -2994,8 +3013,10 @@ defineExpose({ applyTransformPreview });
                   class="name"
                   :class="{
                     'name--with-action': row.field.name === 's3dx:transform',
+                    'is-error': !!attrErrorFor(row.field.name),
                   }"
                   :title="
+                    attrErrorTitle(row.field.name) ||
                     row.field.description ||
                     (fieldDisplayName(row.field.name, row.field) !==
                     row.field.name
@@ -3003,9 +3024,17 @@ defineExpose({ applyTransformPreview });
                       : undefined)
                   "
                 >
-                  <span class="name-label">{{
-                    fieldDisplayName(row.field.name, row.field)
-                  }}</span>
+                  <span class="name-text">
+                    <span class="name-label">{{
+                      fieldDisplayName(row.field.name, row.field)
+                    }}</span>
+                    <CloseIcon
+                      v-if="attrErrorFor(row.field.name)"
+                      class="name-error-mark"
+                      size="14px"
+                      :aria-label="attrErrorTitle(row.field.name)"
+                    />
+                  </span>
                   <t-button
                     v-if="row.field.name === 's3dx:transform'"
                     size="small"
@@ -3738,6 +3767,15 @@ defineExpose({ applyTransformPreview });
   gap: 2px;
 }
 
+/* Label + error X stay together; transform chevron can still sit on the right. */
+.name-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .name-label {
   min-width: 0;
   overflow: hidden;
@@ -3745,8 +3783,19 @@ defineExpose({ applyTransformPreview });
   white-space: nowrap;
 }
 
+.name.is-error,
+.name.is-error .name-label {
+  color: var(--td-error-color);
+}
+
+.name-error-mark {
+  flex-shrink: 0;
+  color: var(--td-error-color);
+}
+
 .name-action {
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .value {

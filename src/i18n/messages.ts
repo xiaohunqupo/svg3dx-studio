@@ -355,8 +355,18 @@ export const messages: Record<Locale, MessageTree> = {
         attr: { unknown: "`{attribute}` 不是 {kind} 的属性" },
         id: { duplicate: "id '{id}' 重复（已在 {handle} 使用）" },
         prism: {
-          "sides-too-few": "prism 的 sides 须为 ≥3 的整数，否则无法生成网格",
-          "radius-non-positive": "prism 的 radius 须为正数，否则无法生成网格",
+          "sides-too-few": "{kind} 的 sides 须为 ≥3 的整数，否则无法生成网格",
+          "radius-non-positive": "{kind} 的 radius 须为正数，否则无法生成网格",
+        },
+        dim: {
+          "non-positive": "{kind} 的 {attribute} 须为正数，否则无法生成网格",
+        },
+        angle: {
+          zero: "{kind} 的 angle 不能为 0，否则无法生成网格",
+        },
+        cone: {
+          "topDiameter-negative":
+            "{kind} 的 topDiameter 须 ≥ 0（0 表示尖顶），否则无法生成网格",
         },
         use: {
           "unknown-target": "use 的 href 无效或未指向 defs 下的 <g>",
@@ -806,9 +816,20 @@ export const messages: Record<Locale, MessageTree> = {
         id: { duplicate: "id '{id}' is already used at {handle}" },
         prism: {
           "sides-too-few":
-            "prism sides must be an integer ≥ 3 or it produces no mesh",
+            "{kind} sides must be an integer ≥ 3 or it produces no mesh",
           "radius-non-positive":
-            "prism radius must be positive or it produces no mesh",
+            "{kind} radius must be positive or it produces no mesh",
+        },
+        dim: {
+          "non-positive":
+            "{kind} {attribute} must be positive or it produces no mesh",
+        },
+        angle: {
+          zero: "{kind} angle must be non-zero or it produces no mesh",
+        },
+        cone: {
+          "topDiameter-negative":
+            "{kind} topDiameter must be ≥ 0 (0 = pointed tip) or it produces no mesh",
         },
         use: {
           "unknown-target":

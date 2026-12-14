@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Node tree: consume eval wrapper slots for `if` / `loop` / `use` when overlaying markup, so a following `revolve` / solid is no longer mislabeled as a group
+- `validate_document` / schema: flag non-positive length, diameter, radius, and height (spec §3.2.2), including `extrude.length`; flag explicit `angle="0"` on sector-cylinder / torus / revolve. Cone `topDiameter` may be 0. Prism height no longer documented as clamped. Skip `var()` / `calc()` — only plain numeric literals are checked. Source-gutter copy uses `app.sourceDiag.dim|angle|cone.*` (zh/en).
+- Document attribute errors: mark the matching tree node (icon + label) and the inspector param name in error color with an X mark (tooltip uses the same localized diag text).
+
 ## [0.2.15] - 2026-12-12
 
 Requires `svg3dx-viewer@^0.2.15` and `svg3dx-ffi-wasm@^0.2.11`.

@@ -54,6 +54,10 @@ import type { RegistryEntry } from "@/standards/types";
 import { useChatStore } from "@/stores/chat";
 import { FileNameConflictError, useFilesStore } from "@/stores/files";
 import { documentDraftGate } from "@/nsdef/documentDraft";
+import {
+  collectHandleAttrErrors,
+  type HandleAttrError,
+} from "@/utils/sourceDiagnostics";
 import { nextCopyFileName } from "@/utils/emptyDocument";
 import {
   pickDropdownSubmenuDirection,
@@ -279,6 +283,34 @@ watch(selected, (s) => {
   if (!s) selectedPaths.value = [];
 });
 const draftContent = ref("");
+/**
+ * Path → attribute errors from validateDocument (debounced with source gutter).
+ * Tree / inspector mark matching nodes and param names in error color.
+ */
+const handleAttrErrors = ref(new Map<string, HandleAttrError[]>());
+let handleErrorTimer: ReturnType<typeof setTimeout> | null = null;
+function refreshHandleAttrErrors(content: string): void {
+  handleAttrErrors.value = collectHandleAttrErrors(content);
+}
+function scheduleHandleAttrErrors(content: string): void {
+  if (handleErrorTimer != null) clearTimeout(handleErrorTimer);
+  handleErrorTimer = setTimeout(() => {
+    handleErrorTimer = null;
+    refreshHandleAttrErrors(content);
+  }, 400);
+}
+watch(
+  draftContent,
+  (c) => {
+    scheduleHandleAttrErrors(c);
+  },
+  { immediate: true }
+);
+const selectedAttrErrors = computed(() => {
+  const path = selected.value && "path" in selected.value ? selected.value.path : "";
+  if (!path) return [] as HandleAttrError[];
+  return handleAttrErrors.value.get(path) ?? [];
+});
 /** Document-level undo / redo stacks (snapshots of draftContent). */
 const undoStack = ref<string[]>([]);
 const redoStack = ref<string[]>([]);
@@ -3271,6 +3303,10 @@ watch(midBoth, async () => {
 });
 
 onBeforeUnmount(() => {
+  if (handleErrorTimer != null) {
+    clearTimeout(handleErrorTimer);
+    handleErrorTimer = null;
+  }
   registerStudioEditBridge(null);
   window.removeEventListener("pointermove", onResizeMove);
   window.removeEventListener("pointerup", stopResize);
@@ -3386,6 +3422,7 @@ onBeforeUnmount(() => {
               class="tree"
               :result="result"
               :content="draftContent"
+              :error-paths="handleAttrErrors"
               :loading="contentLoading"
               :file-name="file.name"
               :dirty="dirty"
@@ -3588,6 +3625,7 @@ onBeforeUnmount(() => {
                 :selected="selected"
                 :selected-paths="selectedPaths"
                 :content="draftContent"
+                :attr-errors="selectedAttrErrors"
                 :document-base-url="file.documentBaseUrl"
                 :document-asset-urls="documentAssetUrls"
                 :resolve-attr="resolveMetadataAttr"

@@ -9,7 +9,7 @@ import {
   type DocumentIssue,
   type IssueRepair,
 } from "@/chat/documentQuery";
-import { t } from "@/i18n";
+import { attrLabel, elementLabel, t } from "@/i18n";
 import { messages, type MessageTree } from "@/i18n/messages";
 import {
   isCoreNamespaceBinding,
@@ -56,15 +56,22 @@ export function formatSourceDiagMessage(issue: SourceLineIssue): string {
   ) {
     return issue.message;
   }
+  const rawKind =
+    (typeof issue.params?.kind === "string" && issue.params.kind) ||
+    "";
+  const rawAttr =
+    (typeof issue.params?.attribute === "string" && issue.params.attribute) ||
+    issue.attribute;
   return t(key, {
-    attribute: issue.attribute,
     handle: issue.handle,
     fix: issue.fix,
     name: issue.attribute,
     detail: issue.message,
-    kind: "",
     id: "",
     ...(issue.params ?? {}),
+    // Localized after raw params so UI shows 旋转体 / 角度, not revolve / angle.
+    kind: rawKind ? elementLabel(rawKind) : "",
+    attribute: rawAttr ? attrLabel(rawAttr) : issue.attribute,
   });
 }
 
@@ -601,4 +608,56 @@ export function collectLineDiagnostics(
   collectSemanticIssues(content, maxPerLine, byLine);
 
   return [...byLine.values()].sort((a, b) => a.line - b.line);
+}
+
+/** Per-attribute error on a tree path (node inspector / tree highlight). */
+export type HandleAttrError = {
+  attribute: string;
+  code: string;
+  message: string;
+  fix: string;
+  params?: Record<string, string | number>;
+};
+
+/**
+ * Map tree path → attribute errors from `validateDocument` (errors only).
+ * Used by the node tree (path red) and inspector (param name + X).
+ */
+export function collectHandleAttrErrors(
+  content: string
+): Map<string, HandleAttrError[]> {
+  const out = new Map<string, HandleAttrError[]>();
+  if (!content.trim()) return out;
+  const report = validateDocument(content);
+  for (const issue of report.issues) {
+    if (issue.severity !== "error" || !issue.handle) continue;
+    const attr = (issue.attribute ?? "").trim();
+    if (!attr) continue;
+    const row: HandleAttrError = {
+      attribute: attr,
+      code: issue.code,
+      message: issue.message,
+      fix: issue.fix,
+      params: semanticParams(issue),
+    };
+    const list = out.get(issue.handle);
+    if (list) list.push(row);
+    else out.set(issue.handle, [row]);
+  }
+  return out;
+}
+
+/** Localized tooltip for a handle/attribute error (same keys as source gutter). */
+export function formatHandleAttrError(err: HandleAttrError): string {
+  return formatSourceDiagMessage({
+    handle: "",
+    attribute: err.attribute,
+    code: err.code,
+    message: err.message,
+    fix: err.fix,
+    params: err.params,
+    from: 0,
+    to: 0,
+    line: 0,
+  });
 }

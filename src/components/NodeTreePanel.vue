@@ -256,6 +256,11 @@ const props = defineProps<{
   result: EvaluationResult | null;
   /** Raw SVG text — used to list style classes applied on groups. */
   content?: string;
+  /**
+   * Tree paths with validateDocument attribute errors (icon + label turn red).
+   * Map values are unused here — presence of the key is enough.
+   */
+  errorPaths?: Map<string, unknown> | Set<string>;
   /** Show panel skeleton while document is evaluating. */
   loading?: boolean;
   /** Current document file name shown in the panel head. */
@@ -1237,6 +1242,11 @@ function ancestorPaths(path: string): string[] {
   return parts;
 }
 
+function pathHasError(path: string | undefined): boolean {
+  if (!path || !props.errorPaths) return false;
+  return props.errorPaths.has(path);
+}
+
 function drillMark(data: TreeItem | undefined): number | null {
   const path = data?.value;
   if (!path) return null;
@@ -2199,22 +2209,28 @@ function mapGeometry(
   if (content) {
     const markupKids = childrenFromPathMarkup(content, path, classById);
     const evalKids = childrenOf(inst);
-    // Eval skips animate* / control-flow; walk eval kids only for geometry rows.
+    // Pair markup rows with eval siblings. Core emits one wrapper Group per
+    // if / loop / use (stable indices); keep those markup rows but still
+    // consume the eval slot so following solids (e.g. revolve) stay aligned.
     let evalIdx = 0;
     children = markupKids.map((item) => {
+      const kind =
+        item.meta.node?.type === "primitive" ? item.meta.node.kind : "";
       // Never replace a markup `<s3dx:use>` with the inlined eval group.
       if (
         item.meta.action === "use-more" ||
         item.meta.node?.type === "instance"
       ) {
+        evalIdx++;
         return item;
       }
-      // if / loop / animate* expand away or are omitted in eval — keep markup.
-      if (
-        item.meta.node?.type === "primitive" &&
-        (CONTROL_FLOW_KIND_SET.has(item.meta.node.kind) ||
-          ANIM_KIND_SET.has(item.meta.node.kind))
-      ) {
+      // if / loop: keep markup UI; consume the wrapper Group from eval.
+      if (kind && CONTROL_FLOW_KIND_SET.has(kind)) {
+        evalIdx++;
+        return item;
+      }
+      // animate* are not geometry instructions — do not consume eval slots.
+      if (kind && ANIM_KIND_SET.has(kind)) {
         return item;
       }
       const ev = evalKids[evalIdx++];
@@ -2695,8 +2711,8 @@ watch(
   () => props.content,
   (content, prev) => {
     if (!props.result || content === prev) return;
-    // Empty / whitespace source must rebuild so stale eval nodes leave the tree.
-    if (!content.trim()) {
+    // Empty / whitespace / missing source must rebuild so stale eval nodes leave the tree.
+    if (content == null || !content.trim()) {
       rebuildTree();
       return;
     }
@@ -3941,6 +3957,9 @@ defineExpose({
           :class="{
             'is-renaming':
               renamingPath === (node.data as TreeItem | undefined)?.value,
+            'is-error': pathHasError(
+              (node.data as TreeItem | undefined)?.value
+            ),
           }"
         >
           <component
@@ -4665,6 +4684,12 @@ defineExpose({
   flex-shrink: 0;
   width: 16px;
   height: 16px;
+}
+
+:deep(.tree-label.is-error .tree-type-icon),
+:deep(.tree-label.is-error .tree-label-text),
+:deep(.tree-label.is-error .tree-label-hint) {
+  color: var(--td-error-color);
 }
 
 /*

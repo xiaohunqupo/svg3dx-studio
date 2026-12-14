@@ -24,6 +24,7 @@ import {
   collectElementIds,
   snippetForPathInsert,
 } from "@/utils/svgEdit";
+import { isPlainNumberAttr } from "@/utils/shapeSvgEditor";
 
 export type NodeRole =
   | "definition"
@@ -1295,6 +1296,31 @@ const REQUIRED_PARAMS: Record<string, readonly string[]> = {
   texture: ["id", "fn"],
 };
 
+/**
+ * Spec §3.2.2: length / diameter / radius (and axial height) must be > 0.
+ * Cone `topDiameter` may be 0 (pointed tip) and is checked separately.
+ */
+const POSITIVE_DIM_BY_KIND: Record<string, readonly string[]> = {
+  box: ["length", "width", "height"],
+  cylinder: ["diameter", "height"],
+  sphere: ["radius"],
+  cone: ["bottomDiameter", "height"],
+  torus: ["diameter1", "diameter2"],
+  wedge: ["length", "width", "height"],
+  pyramid: ["length", "width", "height"],
+  prism: ["radius", "height"],
+  "sector-cylinder": ["diameter", "height"],
+  pipe: ["radius"],
+  extrude: ["length"],
+};
+
+/** Explicit angle="0" is degenerate (omitted → evaluator default 360). */
+const NONZERO_ANGLE_KINDS = new Set([
+  "sector-cylinder",
+  "torus",
+  "revolve",
+]);
+
 const MATERIAL_MAP_ATTRS = new Set([
   "colorMap",
   "metalnessMap",
@@ -1430,12 +1456,17 @@ function schemaParam(
   } else if (kind === "prism" && name === "sides") {
     onInvalid =
       "sides must be an integer ≥ 3 (truncates toward zero). Values below 3 produce no mesh.";
-  } else if (kind === "prism" && name === "radius") {
+  } else if (
+    (POSITIVE_DIM_BY_KIND[kind] ?? []).includes(name) ||
+    (kind === "cone" && name === "topDiameter")
+  ) {
     onInvalid =
-      "radius must be positive. Non-positive radius produces no mesh.";
-  } else if (kind === "prism" && name === "height") {
+      kind === "cone" && name === "topDiameter"
+        ? "topDiameter must be ≥ 0 (0 = pointed tip). A negative value produces no mesh."
+        : `${name} must be positive (spec §3.2.2). Non-positive values produce no mesh.`;
+  } else if (name === "angle" && NONZERO_ANGLE_KINDS.has(kind)) {
     onInvalid =
-      "height is required (recommended insert 100). A non-positive height is clamped to a tiny extrusion.";
+      "angle must be non-zero (omit for the default 360° sweep). angle=0 produces no mesh.";
   } else if (type === "enum" || type === "boolean") {
     onInvalid = `Use one of: ${values!.join(", ")}.`;
   } else if (type === "xyz") {
@@ -1465,7 +1496,8 @@ function schemaParam(
     onInvalid,
   };
   if (kind === "prism" && name === "sides") param.min = 3;
-  if (kind === "prism" && name === "radius") param.min = 0;
+  if ((POSITIVE_DIM_BY_KIND[kind] ?? []).includes(name)) param.min = 0;
+  if (kind === "cone" && name === "topDiameter") param.min = 0;
   // Optional nsdef default = when-omitted evaluator value.
   if (meta && !meta.required && meta.defaultValue) {
     param.whenOmitted = meta.defaultValue;
@@ -2050,12 +2082,7 @@ export function validateDocument(content: string): {
 
     if (node.kind === "prism") {
       const sidesRaw = attrs.sides ?? "";
-      const sides = Number.parseFloat(sidesRaw);
-      if (
-        sidesRaw.trim() === "" ||
-        !Number.isFinite(sides) ||
-        Math.trunc(sides) < 3
-      ) {
+      if (sidesRaw.trim() === "") {
         pushIssue(issues, {
           handle: node.handle,
           id: node.id,
@@ -2066,20 +2093,83 @@ export function validateDocument(content: string): {
           message: "prism sides must be an integer ≥ 3 or it produces no mesh.",
           fix: "Set sides to an integer ≥ 3 (e.g. 6).",
         });
+      } else if (isPlainNumberAttr(sidesRaw)) {
+        const sides = Number.parseFloat(sidesRaw);
+        if (!Number.isFinite(sides) || Math.trunc(sides) < 3) {
+          pushIssue(issues, {
+            handle: node.handle,
+            id: node.id,
+            kind: node.kind,
+            attribute: "sides",
+            code: "prism.sides-too-few",
+            severity: "error",
+            message: "prism sides must be an integer ≥ 3 or it produces no mesh.",
+            fix: "Set sides to an integer ≥ 3 (e.g. 6).",
+          });
+        }
       }
-      const radiusRaw = attrs.radius ?? "";
-      const radius = Number.parseFloat(radiusRaw);
-      if (radiusRaw.trim() === "" || !Number.isFinite(radius) || !(radius > 0)) {
-        pushIssue(issues, {
-          handle: node.handle,
-          id: node.id,
-          kind: node.kind,
-          attribute: "radius",
-          code: "prism.radius-non-positive",
-          severity: "error",
-          message: "prism radius must be positive or it produces no mesh.",
-          fix: "Set radius to a positive number (e.g. 50).",
-        });
+    }
+
+    const positiveAttrs = POSITIVE_DIM_BY_KIND[node.kind];
+    if (positiveAttrs) {
+      for (const attr of positiveAttrs) {
+        const raw = attrs[attr] ?? "";
+        if (raw.trim() === "") continue; // required-missing is reported elsewhere
+        // Only plain numeric literals — skip var()/calc(); evaluator resolves those.
+        if (!isPlainNumberAttr(raw)) continue;
+        const value = Number.parseFloat(raw);
+        if (!Number.isFinite(value) || !(value > 0)) {
+          pushIssue(issues, {
+            handle: node.handle,
+            id: node.id,
+            kind: node.kind,
+            attribute: attr,
+            code: "dim.non-positive",
+            severity: "error",
+            message: `${node.kind} ${attr} must be positive or it produces no mesh.`,
+            fix: `Set ${attr} to a positive number.`,
+          });
+        }
+      }
+    }
+
+    if (node.kind === "cone") {
+      const raw = attrs.topDiameter ?? "";
+      if (raw.trim() !== "" && isPlainNumberAttr(raw)) {
+        const value = Number.parseFloat(raw);
+        if (!Number.isFinite(value) || value < 0) {
+          pushIssue(issues, {
+            handle: node.handle,
+            id: node.id,
+            kind: node.kind,
+            attribute: "topDiameter",
+            code: "cone.topDiameter-negative",
+            severity: "error",
+            message:
+              "cone topDiameter must be ≥ 0 (0 = pointed tip) or it produces no mesh.",
+            fix: "Set topDiameter to 0 or a positive number.",
+          });
+        }
+      }
+    }
+
+    if (NONZERO_ANGLE_KINDS.has(node.kind)) {
+      const raw = attrs.angle ?? "";
+      // Only flag literal angle="0"; var(--A) / calc(...) are runtime values.
+      if (raw.trim() !== "" && isPlainNumberAttr(raw)) {
+        const value = Number.parseFloat(raw);
+        if (!Number.isFinite(value) || value === 0) {
+          pushIssue(issues, {
+            handle: node.handle,
+            id: node.id,
+            kind: node.kind,
+            attribute: "angle",
+            code: "angle.zero",
+            severity: "error",
+            message: `${node.kind} angle must be non-zero or it produces no mesh.`,
+            fix: "Omit angle (defaults to 360) or set a non-zero sweep.",
+          });
+        }
       }
     }
 
