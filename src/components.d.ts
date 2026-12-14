@@ -15,6 +15,7 @@ declare module 'vue' {
     AnimationTimelineBar: typeof import('./components/AnimationTimelineBar.vue')['default']
     AppearancePreview: typeof import('./components/AppearancePreview.vue')['default']
     AppMenus: typeof import('./components/AppMenus.vue')['default']
+    AttrNameTooltip: typeof import('./components/AttrNameTooltip.vue')['default']
     BlendAttrSelect: typeof import('./components/BlendAttrSelect.vue')['default']
     BrowsePageSkeleton: typeof import('./components/skeletons/BrowsePageSkeleton.vue')['default']
     CornerAttrSelect: typeof import('./components/CornerAttrSelect.vue')['default']

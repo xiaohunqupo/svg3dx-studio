@@ -20,8 +20,10 @@ export type AttrField = {
   placeholder?: string;
   /** From nsdef `use="required"` — must stay in XML; do not blank as default. */
   required?: boolean;
-  /** Short help under the input (enum meaning, units, etc.). */
+  /** Short help (enum meaning, units, etc.) — English from nsdef `description`. */
   description?: string;
+  /** Chinese help from nsdef `description-zh`. */
+  descriptionZh?: string;
   /** Fixed enum choices — inspector shows a select; values are XML identifiers. */
   enumValues?: readonly string[];
   /** Optional UI labels parallel to `enumValues` (from nsdef `enum-display`). */
@@ -66,7 +68,11 @@ export type AttrField = {
 
 /** Common 3D transform on every geometry element. */
 export const TRANSFORM_FIELDS: AttrField[] = [
-  { name: "s3dx:transform", placeholder: "1 0 0 0 1 0 0 0 1 0 0 0" },
+  {
+    name: "s3dx:transform",
+    attrType: "matrix12",
+    placeholder: "1 0 0 0 1 0 0 0 1 0 0 0",
+  },
 ];
 
 /**
@@ -905,10 +911,10 @@ function iterTransformFuncs(
  */
 export const APPEARANCE_FIELDS: AttrField[] = [
   // HEX8 placeholder / swatch hint; XML store form is DEFAULT_FILL_RGBA.
-  { name: "fill", placeholder: DEFAULT_FILL_HEX8 },
+  { name: "fill", attrType: "color", placeholder: DEFAULT_FILL_HEX8 },
   /** Placeholder is localized via `materialLabel('default')` in the inspector. */
-  { name: "material" },
-  { name: "opacity", placeholder: "1" },
+  { name: "material", attrType: "string" },
+  { name: "opacity", attrType: "number", placeholder: "1" },
 ];
 
 export const APPEARANCE_ATTR_NAMES = new Set(

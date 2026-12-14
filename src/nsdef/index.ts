@@ -22,11 +22,14 @@ import type {
 import { S3DX_DRAFT_02, SVG_NS } from "@/nsdef/types";
 
 let cached: ParsedNsdef | null = null;
+let cachedSource: string | null = null;
 
 /** Fixed core table for the Studio 0.2 exploration track. */
 export function getCoreNsdef(): ParsedNsdef {
-  if (!cached) {
-    cached = parseNsdefXml(officialNsdef());
+  const source = officialNsdef();
+  if (!cached || cachedSource !== source) {
+    cached = parseNsdefXml(source);
+    cachedSource = source;
   }
   return cached;
 }
@@ -283,6 +286,42 @@ export function attrFields(
   return applyAttrOverlays(kind, fields);
 }
 
+/**
+ * Locale-aware attr meaning from the core nsdef (element + extends shared).
+ * Falls back to any shared set that declares the name (e.g. drawable / animTiming).
+ */
+export function nsdefAttrDescription(
+  kind: string | undefined,
+  name: string,
+  locale: string
+): string {
+  const attrName = name.trim();
+  if (!attrName) return "";
+  const nsdef = getCoreNsdef();
+  const pick = (description?: string, descriptionZh?: string): string => {
+    if (locale === "zh" && descriptionZh?.trim()) return descriptionZh.trim();
+    return description?.trim() || "";
+  };
+  if (kind?.trim()) {
+    const el = nsdef.elements[kind.trim()];
+    if (el) {
+      const hit = resolvedAttrs(nsdef, el).find((a) => a.name === attrName);
+      if (hit) {
+        const text = pick(hit.description, hit.descriptionZh);
+        if (text) return text;
+      }
+    }
+  }
+  for (const sh of Object.values(nsdef.shared)) {
+    const hit = sh.attrs.find((a) => a.name === attrName);
+    if (hit) {
+      const text = pick(hit.description, hit.descriptionZh);
+      if (text) return text;
+    }
+  }
+  return "";
+}
+
 /** Appearance fields from drawable shared set. */
 export function appearanceFields(): NsdefAttrField[] {
   const nsdef = getCoreNsdef();
@@ -293,17 +332,30 @@ export function appearanceFields(): NsdefAttrField[] {
     .map((a) => ({
       name: a.name,
       attrType: a.type,
+      placeholder: a.defaultValue,
+      required: a.use === "required",
       title: a.title,
       titleZh: a.titleZh,
+      description: a.description,
+      descriptionZh: a.descriptionZh,
     }));
 }
 
 export function transformFields(): NsdefAttrField[] {
+  const nsdef = getCoreNsdef();
+  const a = nsdef.shared.drawable?.attrs.find(
+    (x) => x.name === "s3dx:transform"
+  );
   return [
     {
       name: "s3dx:transform",
-      attrType: "matrix12",
-      placeholder: "1 0 0 0 1 0 0 0 1 0 0 0",
+      attrType: a?.type ?? "matrix12",
+      placeholder: a?.defaultValue ?? "1 0 0 0 1 0 0 0 1 0 0 0",
+      required: a?.use === "required",
+      title: a?.title,
+      titleZh: a?.titleZh,
+      description: a?.description,
+      descriptionZh: a?.descriptionZh,
     },
   ];
 }

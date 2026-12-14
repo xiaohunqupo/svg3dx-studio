@@ -18,6 +18,7 @@ import {
 } from "tdesign-vue-next";
 import type { TreeSelectPayload } from "@/components/NodeTreePanel.vue";
 import AppearancePreview from "@/components/AppearancePreview.vue";
+import AttrNameTooltip from "@/components/AttrNameTooltip.vue";
 import StyleParamEditor from "@/components/StyleParamEditor.vue";
 import BlendAttrSelect from "@/components/BlendAttrSelect.vue";
 import CornerAttrSelect from "@/components/CornerAttrSelect.vue";
@@ -333,6 +334,22 @@ function fieldDisplayName(name: string, field?: AttrField): string {
   if (field?.labelKey) return attrLabel(field.labelKey);
   return attrLabel(name);
 }
+
+/** nsdef element kind for property-name tip descriptions. */
+const tipKind = computed((): string | undefined => {
+  const sel = props.selected;
+  if (!sel) return undefined;
+  if (sel.kind === "material") return "material";
+  if (sel.kind === "texture") return "texture";
+  if (sel.kind === "model") return "model";
+  if (sel.kind !== "geometry") return undefined;
+  const node = sel.node;
+  if (node.type === "primitive") return node.kind;
+  if (node.type === "group") return undefined;
+  if (node.type === "bool_op") return `bool-${node.op}`;
+  if (node.type === "instance") return "use";
+  return undefined;
+});
 
 function attrLookup(
   xmlAttrs: Record<string, string> | null,
@@ -1446,6 +1463,8 @@ type MetadataAttrRow = {
   label: string;
   /** nsdef description / description-zh for tooltip. */
   help: string;
+  /** Tip field metadata for AttrNameTooltip input rules. */
+  tipField: AttrField;
   raw: string;
   /** Locale display for enum tokens (`enum-display` / `enum-display-zh`). */
   display: string | null;
@@ -1472,6 +1491,19 @@ function metadataAttrRows(entry: HostMetadataEntry): MetadataAttrRow[] {
       (locale.value === "zh" && def?.descriptionZh?.trim()) ||
       def?.description?.trim() ||
       "";
+    const tipField: AttrField = {
+      name,
+      attrType: def?.type,
+      required: def?.use === "required",
+      placeholder: def?.defaultValue,
+      description: def?.description,
+      descriptionZh: def?.descriptionZh,
+      enumValues: def?.enumValues,
+      enumDisplays: def?.enumDisplays,
+      enumDisplaysZh: def?.enumDisplaysZh,
+      boolean: def?.type === "boolean",
+      pointAttr: def?.type === "point",
+    };
     let display: string | null = null;
     if (def?.type === "enum" && raw.trim()) {
       const shown = enumDisplayLabel(def, raw.trim(), locale.value);
@@ -1484,7 +1516,7 @@ function metadataAttrRows(entry: HostMetadataEntry): MetadataAttrRow[] {
       if (r?.ok) resolved = formatResolvedValue(r.value);
       else if (r && !r.ok) warning = r.warning;
     }
-    rows.push({ name, label, help, raw, display, resolved, warning });
+    rows.push({ name, label, help, tipField, raw, display, resolved, warning });
   }
   return rows;
 }
@@ -2465,9 +2497,13 @@ defineExpose({ applyTransformPreview });
               class="param-row"
               :class="{ 'readonly-row': field.readonly }"
             >
-              <span class="name" :title="field.name">{{
-                fieldDisplayName(field.name)
-              }}</span>
+              <span class="name">
+                <AttrNameTooltip :kind="tipKind" :field="field">
+                  <span class="name-label">{{
+                    fieldDisplayName(field.name)
+                  }}</span>
+                </AttrNameTooltip>
+              </span>
               <span
                 v-if="field.readonly"
                 class="value"
@@ -2512,9 +2548,13 @@ defineExpose({ applyTransformPreview });
               class="param-row"
               :class="{ 'readonly-row': field.readonly }"
             >
-              <span class="name" :title="field.name">{{
-                fieldDisplayName(field.name)
-              }}</span>
+              <span class="name">
+                <AttrNameTooltip :kind="tipKind" :field="field">
+                  <span class="name-label">{{
+                    fieldDisplayName(field.name)
+                  }}</span>
+                </AttrNameTooltip>
+              </span>
               <span
                 v-if="field.readonly"
                 class="value"
@@ -2566,17 +2606,12 @@ defineExpose({ applyTransformPreview });
               :key="field.key"
               class="param-row"
             >
-              <span
-                class="name"
-                :title="
-                  fieldDisplayName(field.name) !== field.name
-                    ? field.name
-                    : undefined
-                "
-              >
-                <span class="name-label">{{
-                  fieldDisplayName(field.name)
-                }}</span>
+              <span class="name name--with-action">
+                <AttrNameTooltip :kind="tipKind" :field="field">
+                  <span class="name-label">{{
+                    fieldDisplayName(field.name)
+                  }}</span>
+                </AttrNameTooltip>
                 <t-button
                   size="small"
                   variant="text"
@@ -2649,7 +2684,17 @@ defineExpose({ applyTransformPreview });
               :key="key"
               class="param-row"
             >
-              <span class="name">{{ fieldDisplayName(key) }}</span>
+              <span class="name">
+                <AttrNameTooltip :kind="tipKind"
+                  :field="{
+                    name: key,
+                    attrType: 'vector',
+                    placeholder: transformPartPlaceholder(key),
+                  }"
+                >
+                  <span class="name-label">{{ fieldDisplayName(key) }}</span>
+                </AttrNameTooltip>
+              </span>
               <div class="value-cell">
                 <VecRgbInput
                   v-model="transformParts[key]"
@@ -2673,7 +2718,17 @@ defineExpose({ applyTransformPreview });
               :key="key"
               class="param-row"
             >
-              <span class="name">{{ fieldDisplayName(key) }}</span>
+              <span class="name">
+                <AttrNameTooltip :kind="tipKind"
+                  :field="{
+                    name: key,
+                    attrType: 'vector',
+                    placeholder: transformTrsPlaceholder(key),
+                  }"
+                >
+                  <span class="name-label">{{ fieldDisplayName(key) }}</span>
+                </AttrNameTooltip>
+              </span>
               <div class="value-cell">
                 <VecRgbInput
                   v-model="transformTrs[key]"
@@ -2723,9 +2778,13 @@ defineExpose({ applyTransformPreview });
               class="param-row"
               :class="{ 'readonly-row': field.readonly }"
             >
-              <span class="name" :title="field.name">{{
-                fieldDisplayName(field.name)
-              }}</span>
+              <span class="name">
+                <AttrNameTooltip :kind="tipKind" :field="field">
+                  <span class="name-label">{{
+                    fieldDisplayName(field.name)
+                  }}</span>
+                </AttrNameTooltip>
+              </span>
               <span
                 v-if="field.readonly"
                 class="value"
@@ -2801,9 +2860,13 @@ defineExpose({ applyTransformPreview });
               class="param-row"
               :class="{ 'readonly-row': field.readonly }"
             >
-              <span class="name" :title="field.name">{{
-                fieldDisplayName(field.name)
-              }}</span>
+              <span class="name">
+                <AttrNameTooltip :kind="tipKind" :field="field">
+                  <span class="name-label">{{
+                    fieldDisplayName(field.name)
+                  }}</span>
+                </AttrNameTooltip>
+              </span>
               <span
                 v-if="field.readonly"
                 class="value"
@@ -2959,9 +3022,19 @@ defineExpose({ applyTransformPreview });
                 v-else-if="row.kind === 'transform-part'"
                 class="param-row transform-part-row"
               >
-                <span class="name" :title="row.key">{{
-                  fieldDisplayName(row.key)
-                }}</span>
+                <span class="name">
+                  <AttrNameTooltip :kind="tipKind"
+                    :field="{
+                      name: row.key,
+                      attrType: 'vector',
+                      placeholder: transformPartPlaceholder(row.key),
+                    }"
+                  >
+                    <span class="name-label">{{
+                      fieldDisplayName(row.key)
+                    }}</span>
+                  </AttrNameTooltip>
+                </span>
                 <div class="value-cell">
                   <VecRgbInput
                     v-model="transformParts[row.key]"
@@ -2984,9 +3057,19 @@ defineExpose({ applyTransformPreview });
                 v-else-if="row.kind === 'transform-trs'"
                 class="param-row transform-part-row"
               >
-                <span class="name" :title="row.key">{{
-                  fieldDisplayName(row.key)
-                }}</span>
+                <span class="name">
+                  <AttrNameTooltip :kind="tipKind"
+                    :field="{
+                      name: row.key,
+                      attrType: 'vector',
+                      placeholder: transformTrsPlaceholder(row.key),
+                    }"
+                  >
+                    <span class="name-label">{{
+                      fieldDisplayName(row.key)
+                    }}</span>
+                  </AttrNameTooltip>
+                </span>
                 <div class="value-cell">
                   <VecRgbInput
                     v-model="transformTrs[row.key]"
@@ -3015,26 +3098,23 @@ defineExpose({ applyTransformPreview });
                     'name--with-action': row.field.name === 's3dx:transform',
                     'is-error': !!attrErrorFor(row.field.name),
                   }"
-                  :title="
-                    attrErrorTitle(row.field.name) ||
-                    row.field.description ||
-                    (fieldDisplayName(row.field.name, row.field) !==
-                    row.field.name
-                      ? row.field.name
-                      : undefined)
-                  "
                 >
-                  <span class="name-text">
-                    <span class="name-label">{{
-                      fieldDisplayName(row.field.name, row.field)
-                    }}</span>
-                    <CloseIcon
-                      v-if="attrErrorFor(row.field.name)"
-                      class="name-error-mark"
-                      size="14px"
-                      :aria-label="attrErrorTitle(row.field.name)"
-                    />
-                  </span>
+                  <AttrNameTooltip :kind="tipKind"
+                    :field="row.field"
+                    :error="attrErrorFor(row.field.name)"
+                  >
+                    <span class="name-text">
+                      <span class="name-label">{{
+                        fieldDisplayName(row.field.name, row.field)
+                      }}</span>
+                      <CloseIcon
+                        v-if="attrErrorFor(row.field.name)"
+                        class="name-error-mark"
+                        size="14px"
+                        :aria-label="attrErrorTitle(row.field.name)"
+                      />
+                    </span>
+                  </AttrNameTooltip>
                   <t-button
                     v-if="row.field.name === 's3dx:transform'"
                     size="small"
@@ -3372,9 +3452,6 @@ defineExpose({ applyTransformPreview });
                       }
                     "
                   />
-                  <div v-if="row.field.description" class="field-desc">
-                    {{ row.field.description }}
-                  </div>
                 </div>
               </div>
             </template>
@@ -3450,11 +3527,14 @@ defineExpose({ applyTransformPreview });
                 :key="`${entry.childIndex}:${row.name}`"
                 class="param-row metadata-attr-row"
               >
-                <span
-                  class="name"
-                  :title="row.help || row.name"
-                  >{{ row.label }}</span
-                >
+                <span class="name">
+                  <AttrNameTooltip :kind="tipKind"
+                    :field="row.tipField"
+                    :help="row.help || undefined"
+                  >
+                    <span class="name-label">{{ row.label }}</span>
+                  </AttrNameTooltip>
+                </span>
                 <div class="value-cell metadata-attr-value">
                   <div class="metadata-value-line">
                     <span class="metadata-raw" :title="row.raw">{{
@@ -3743,12 +3823,6 @@ defineExpose({ applyTransformPreview });
 
 .value-action {
   flex-shrink: 0;
-}
-
-.field-desc {
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--td-text-color-secondary);
 }
 
 .name {
