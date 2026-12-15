@@ -9,11 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.16] - 2026-12-15
+
+Requires `svg3dx-viewer@^0.2.16` and `svg3dx-ffi-wasm@^0.2.11`.
+
+### Added
+
+- TipIconButton / TreeNodeTooltip; replace native `title` tips across panels; i18n tree tab / node tips and localized nsdef element titles
+- AttrNameTooltip in the node inspector (attribute description + input rules); nsdef field metadata with locale-aware descriptions
+- ViewerHost / useHostDocumentLoad `documentKey`: hard `loadSvg` + camera fit on file switch, soft `applySvg` for same-document edits
+- BrowseView keeps ViewerHost mounted (`v-show` + `@result` / `@error`) to avoid remount flash of a stale scene
+
 ### Fixed
 
 - Node tree: consume eval wrapper slots for `if` / `loop` / `use` when overlaying markup, so a following `revolve` / solid is no longer mislabeled as a group
-- `validate_document` / schema: flag non-positive length, diameter, radius, and height (spec §3.2.2), including `extrude.length`; flag explicit `angle="0"` on sector-cylinder / torus / revolve. Cone `topDiameter` may be 0. Prism height no longer documented as clamped. Skip `var()` / `calc()` — only plain numeric literals are checked. Source-gutter copy uses `app.sourceDiag.dim|angle|cone.*` (zh/en).
-- Document attribute errors: mark the matching tree node (icon + label) and the inspector param name in error color with an X mark (tooltip uses the same localized diag text).
+- `validate_document` / schema: flag non-positive length, diameter, radius, and height (spec §3.2.2), including `extrude.length`; flag explicit `angle="0"` on sector-cylinder / torus / revolve. Cone `topDiameter` may be 0. Prism height no longer documented as clamped. Skip `var()` / `calc()` — only plain numeric literals are checked. Source-gutter copy uses `app.sourceDiag.dim|angle|cone.*` (zh/en)
+- Document attribute errors: mark the matching tree node (icon + label) and the inspector param name in error color with an X mark (tooltip uses the same localized diag text)
+- Clear stale nodes and viewer result when source is empty; bootstrap SVG shell for vendor standards
+- Highlight / drill rebind runs from `onResult` instead of after `loadSvg` / `applySvg` / `setParams`
+
+### Changed
+
+- Depends on `svg3dx-viewer@^0.2.16` (anim-loop pause, GPU probe, in-place NodeChange, quality persistence)
+- GitHub Pages and Copilot Worker publish from `release/0.2.16`
 
 ## [0.2.15] - 2026-12-12
 
@@ -255,6 +273,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.16]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.15...v0.2.16
 [0.2.15]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.14...v0.2.15
 [0.2.14]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.13...v0.2.14
 [0.2.13]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.12...v0.2.13
