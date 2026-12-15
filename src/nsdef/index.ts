@@ -286,6 +286,16 @@ export function attrFields(
   return applyAttrOverlays(kind, fields);
 }
 
+/** Locale-aware element title from the core nsdef (`title` / `title-zh`). */
+export function nsdefElementTitle(kind: string | undefined, locale: string): string {
+  const key = kind?.trim();
+  if (!key) return "";
+  const el = getCoreNsdef().elements[key];
+  if (!el) return "";
+  if (locale === "zh" && el.titleZh?.trim()) return el.titleZh.trim();
+  return el.title?.trim() || "";
+}
+
 /**
  * Locale-aware attr meaning from the core nsdef (element + extends shared).
  * Falls back to any shared set that declares the name (e.g. drawable / animTiming).

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   BackwardIcon,
+  CloseIcon,
   MoreIcon,
   PauseIcon,
   PlayIcon,
@@ -16,12 +17,14 @@ import {
   type AnimationDesc,
   type EmbedViewer,
 } from "svg3dx-viewer";
+import TipIconButton from "@/components/TipIconButton.vue";
 import { useI18n } from "@/i18n";
 import {
   listAnimTimelineEntries,
   type AnimTimelineEntry,
 } from "@/utils/animTimelineEntries";
 import { formatDurationSecs } from "@/utils/animTimingFormat";
+import { menuPrefixIcon } from "@/utils/menuIcon";
 
 const props = defineProps<{
   /** Live embed viewer (Browse ViewerHost / Edit InteractHost). */
@@ -82,6 +85,7 @@ const moreOptions = computed<DropdownOption[]>(() => [
   {
     content: t("app.hide"),
     value: "hide",
+    prefixIcon: menuPrefixIcon(CloseIcon),
   },
 ]);
 
@@ -645,69 +649,75 @@ function tickStyle(secs: number): Record<string, string> {
   >
     <div class="anim-toolbar">
       <div class="anim-transport">
-        <t-button
+        <TipIconButton
           size="small"
           variant="text"
           shape="square"
-          :title="t('app.animToStart')"
+          :tip="t('app.animToStart')"
           @click="onToStart"
         >
           <template #icon><BackwardIcon /></template>
-        </t-button>
-        <t-button
+        </TipIconButton>
+        <TipIconButton
           size="small"
           variant="text"
           shape="square"
-          :title="playing ? t('app.animPause') : t('app.animPlay')"
+          :tip="playing ? t('app.animPause') : t('app.animPlay')"
           @click="togglePlay"
         >
           <template #icon>
             <PauseIcon v-if="playing" />
             <PlayIcon v-else />
           </template>
-        </t-button>
-        <t-button
+        </TipIconButton>
+        <TipIconButton
           size="small"
           variant="text"
           shape="square"
-          :title="t('app.animStop')"
+          :tip="t('app.animStop')"
           @click="onStop"
         >
           <template #icon><StopIcon /></template>
-        </t-button>
+        </TipIconButton>
       </div>
-      <div class="anim-timeblock" :title="t('app.animTime')">
-        <span class="anim-time-cur">{{ timeLabel }}</span>
-        <span class="anim-time-sep">/</span>
-        <span class="anim-time-dur">{{ durationLabel }}</span>
-      </div>
+      <t-tooltip
+        theme="light"
+        placement="bottom"
+        show-arrow
+        destroy-on-close
+        :content="t('app.animTime')"
+      >
+        <div class="anim-timeblock">
+          <span class="anim-time-cur">{{ timeLabel }}</span>
+          <span class="anim-time-sep">/</span>
+          <span class="anim-time-dur">{{ durationLabel }}</span>
+        </div>
+      </t-tooltip>
       <span class="anim-toolbar-gap" />
       <span class="anim-track-count">
         {{ t("app.animTracks", { n: tracks.length }) }}
       </span>
       <div class="anim-zoom">
-        <t-button
+        <TipIconButton
           size="small"
           variant="text"
           shape="square"
           :disabled="!canZoomOut"
-          :title="t('app.animZoomOut')"
-          :aria-label="t('app.animZoomOut')"
+          :tip="t('app.animZoomOut')"
           @click="onZoomOut"
         >
           <template #icon><ZoomOutIcon /></template>
-        </t-button>
-        <t-button
+        </TipIconButton>
+        <TipIconButton
           size="small"
           variant="text"
           shape="square"
           :disabled="!canZoomIn"
-          :title="t('app.animZoomIn')"
-          :aria-label="t('app.animZoomIn')"
+          :tip="t('app.animZoomIn')"
           @click="onZoomIn"
         >
           <template #icon><ZoomInIcon /></template>
-        </t-button>
+        </TipIconButton>
       </div>
       <t-dropdown
         :options="moreOptions"
@@ -717,17 +727,16 @@ function tickStyle(secs: number): Record<string, string> {
         placement="bottom-right"
         @click="onMoreClick"
       >
-        <t-button
+        <TipIconButton
           class="anim-more"
           theme="default"
           shape="square"
           variant="text"
           size="small"
-          :title="t('app.moreActions')"
-          :aria-label="t('app.moreActions')"
+          :tip="t('app.moreActions')"
         >
           <template #icon><MoreIcon /></template>
-        </t-button>
+        </TipIconButton>
       </t-dropdown>
     </div>
 

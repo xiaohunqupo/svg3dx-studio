@@ -72,9 +72,14 @@ import { lintKeymap } from "@codemirror/lint";
 import { xml } from "@codemirror/lang-xml";
 import { oneDarkHighlightStyle } from "@codemirror/theme-one-dark";
 import {
+  ArrowDownIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ArrowUpIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
+  LayoutIcon,
   MoreIcon,
   SearchIcon,
   TextformatWrapIcon,
@@ -82,6 +87,7 @@ import {
 } from "tdesign-icons-vue-next";
 import type { DropdownOption } from "tdesign-vue-next";
 import SourceSkeleton from "@/components/skeletons/SourceSkeleton.vue";
+import TipIconButton from "@/components/TipIconButton.vue";
 import { useTheme } from "@/theme";
 import { useI18n } from "@/i18n";
 import { createVsCodeSearchPanel } from "@/utils/cmSearchPanel";
@@ -93,6 +99,7 @@ import {
   pickDropdownSubmenuDirection,
   type DropdownSubmenuDirection,
 } from "@/utils/dropdownSubmenuDirection";
+import { menuPrefixIcon } from "@/utils/menuIcon";
 import { searchSourceShortcut } from "@/utils/menuShortcuts";
 import {
   findRangeForTreePath,
@@ -143,7 +150,7 @@ const { t, locale } = useI18n();
 
 /** Toolbar tooltip: “搜索 (Ctrl+F)” / “Search (⌘F)”. */
 const searchSourceTitle = computed(
-  () => `${t("app.searchSource")} (${searchSourceShortcut})`
+  () => `${t("app.searchSource")}\n${searchSourceShortcut}`
 );
 
 /** CodeMirror `EditorState.phrases` keys must match English source strings. */
@@ -173,26 +180,31 @@ const moreOptions = computed<DropdownOption[]>(() => [
   {
     content: t("app.dock"),
     value: "dock",
+    prefixIcon: menuPrefixIcon(LayoutIcon),
     children: [
       {
         content: t("app.dockLeft"),
         value: "dock-left",
         active: props.dock === "left",
+        prefixIcon: menuPrefixIcon(ArrowLeftIcon),
       },
       {
         content: t("app.dockRight"),
         value: "dock-right",
         active: props.dock === "right",
+        prefixIcon: menuPrefixIcon(ArrowRightIcon),
       },
       {
         content: t("app.dockTop"),
         value: "dock-top",
         active: props.dock === "top",
+        prefixIcon: menuPrefixIcon(ArrowUpIcon),
       },
       {
         content: t("app.dockBottom"),
         value: "dock-bottom",
         active: props.dock === "bottom",
+        prefixIcon: menuPrefixIcon(ArrowDownIcon),
       },
     ],
     divider: true,
@@ -200,6 +212,7 @@ const moreOptions = computed<DropdownOption[]>(() => [
   {
     content: t("app.hide"),
     value: "hide",
+    prefixIcon: menuPrefixIcon(CloseIcon),
   },
 ]);
 
@@ -1304,42 +1317,39 @@ defineExpose({
     <div class="panel-head">
       <span class="panel-head-title">{{ heading || t("app.sourceCode") }}</span>
       <div class="panel-head-actions">
-        <t-button
+        <TipIconButton
           class="panel-tool"
           theme="default"
           shape="square"
           variant="text"
           size="small"
-          :title="t('app.formatCodePretty')"
-          :aria-label="t('app.formatCodePretty')"
+          :tip="t('app.formatCodePretty')"
           @click="onFormatClick('pretty')"
         >
-          <template #icon><TextformatWrapIcon /></template>
-        </t-button>
-        <t-button
+            <template #icon><TextformatWrapIcon /></template>
+          </TipIconButton>
+        <TipIconButton
           class="panel-tool"
           theme="default"
           shape="square"
           variant="text"
           size="small"
-          :title="t('app.formatCodeCompact')"
-          :aria-label="t('app.formatCodeCompact')"
+          :tip="t('app.formatCodeCompact')"
           @click="onFormatClick('compact')"
         >
-          <template #icon><ViewListIcon /></template>
-        </t-button>
-        <t-button
+            <template #icon><ViewListIcon /></template>
+          </TipIconButton>
+        <TipIconButton
           class="panel-tool"
           theme="default"
           shape="square"
           variant="text"
           size="small"
-          :title="searchSourceTitle"
-          :aria-label="searchSourceTitle"
+          :tip="searchSourceTitle"
           @click="onToggleSearch"
         >
-          <template #icon><SearchIcon /></template>
-        </t-button>
+            <template #icon><SearchIcon /></template>
+          </TipIconButton>
         <t-dropdown
           :options="moreOptions"
           :max-column-width="200"
@@ -1349,19 +1359,18 @@ defineExpose({
           :direction="moreMenuDirection"
           @click="onMoreClick"
         >
-          <t-button
+          <TipIconButton
             ref="moreTriggerBtn"
             class="panel-tool"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown="updateMoreMenuDirection"
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
       </div>
     </div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CloseIcon, SettingIcon } from "tdesign-icons-vue-next";
 import AiChatThreadControls from "@/components/AiChatThreadControls.vue";
+import TipIconButton from "@/components/TipIconButton.vue";
 import { useI18n } from "@/i18n";
 import { useChatStore } from "@/stores/chat";
 
@@ -21,26 +22,24 @@ const chatStore = useChatStore();
     <div class="ai-sidebar-title">{{ t("chat.title") }}</div>
     <div class="ai-sidebar-actions">
       <AiChatThreadControls v-if="showThreads" />
-      <t-button
+      <TipIconButton
         variant="text"
         shape="square"
         size="small"
-        :title="t('chat.settings')"
-        :aria-label="t('chat.settings')"
+        :tip="t('chat.settings')"
         @click="chatStore.openSettings()"
       >
         <template #icon><SettingIcon /></template>
-      </t-button>
-      <t-button
+      </TipIconButton>
+      <TipIconButton
         variant="text"
         shape="square"
         size="small"
-        :title="t('chat.close')"
-        :aria-label="t('chat.close')"
+        :tip="t('chat.close')"
         @click="chatStore.setOpen(false)"
       >
         <template #icon><CloseIcon /></template>
-      </t-button>
+      </TipIconButton>
     </div>
   </header>
 </template>

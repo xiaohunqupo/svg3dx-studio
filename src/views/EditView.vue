@@ -9,7 +9,15 @@ import {
   watch,
 } from "vue";
 import { onBeforeRouteLeave } from "vue-router";
-import { MoreIcon } from "tdesign-icons-vue-next";
+import {
+  ArrowDownIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ArrowUpIcon,
+  CloseIcon,
+  LayoutIcon,
+  MoreIcon,
+} from "tdesign-icons-vue-next";
 import {
   Button as TButton,
   DialogPlugin,
@@ -40,6 +48,7 @@ import PanelSkeleton from "@/components/skeletons/PanelSkeleton.vue";
 import ViewportSkeleton from "@/components/skeletons/ViewportSkeleton.vue";
 import InteractHost from "@/components/InteractHost.vue";
 import AnimationTimelineBar from "@/components/AnimationTimelineBar.vue";
+import TipIconButton from "@/components/TipIconButton.vue";
 import {
   registerStudioEditBridge,
   type StudioEditToolResult,
@@ -63,6 +72,7 @@ import {
   pickDropdownSubmenuDirection,
   type DropdownSubmenuDirection,
 } from "@/utils/dropdownSubmenuDirection";
+import { menuPrefixIcon } from "@/utils/menuIcon";
 import { useStandardsStore } from "@/stores/standards";
 import { STUDIO_PAGE_ISLAND_CLASS, syncIslandTheme } from "@/theme";
 import type { AddChildKind } from "@/types/file";
@@ -382,26 +392,31 @@ const nodeParamsMoreOptions = computed<DropdownOption[]>(() => [
   {
     content: t("app.dock"),
     value: "dock",
+    prefixIcon: menuPrefixIcon(LayoutIcon),
     children: [
       {
         content: t("app.dockLeft"),
         value: "dock-left",
         active: nodeParamsDock.value === "left",
+        prefixIcon: menuPrefixIcon(ArrowLeftIcon),
       },
       {
         content: t("app.dockRight"),
         value: "dock-right",
         active: nodeParamsDock.value === "right",
+        prefixIcon: menuPrefixIcon(ArrowRightIcon),
       },
       {
         content: t("app.dockTop"),
         value: "dock-top",
         active: nodeParamsDock.value === "top",
+        prefixIcon: menuPrefixIcon(ArrowUpIcon),
       },
       {
         content: t("app.dockBottom"),
         value: "dock-bottom",
         active: nodeParamsDock.value === "bottom",
+        prefixIcon: menuPrefixIcon(ArrowDownIcon),
       },
     ],
     divider: true,
@@ -409,6 +424,7 @@ const nodeParamsMoreOptions = computed<DropdownOption[]>(() => [
   {
     content: t("app.hide"),
     value: "hide",
+    prefixIcon: menuPrefixIcon(CloseIcon),
   },
 ]);
 
@@ -3603,19 +3619,18 @@ onBeforeUnmount(() => {
                   :direction="nodeParamsMoreDirection"
                   @click="onNodeParamsMoreClick"
                 >
-                  <t-button
+                  <TipIconButton
                     ref="nodeParamsMoreBtn"
                     class="panel-more"
                     theme="default"
                     shape="square"
                     variant="text"
                     size="small"
-                    :title="t('app.moreActions')"
-                    :aria-label="t('app.moreActions')"
+                    :tip="t('app.moreActions')"
                     @mousedown="updateNodeParamsMoreDirection"
                   >
                     <template #icon><MoreIcon /></template>
-                  </t-button>
+                  </TipIconButton>
                 </t-dropdown>
               </div>
               <PanelSkeleton v-if="contentLoading && !selected" :rows="5" />

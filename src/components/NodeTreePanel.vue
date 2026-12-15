@@ -109,6 +109,8 @@ import {
   listStyleCategories,
 } from "@/utils/styleClasses";
 import PanelSkeleton from "@/components/skeletons/PanelSkeleton.vue";
+import TreeNodeTooltip from "@/components/TreeNodeTooltip.vue";
+import TipIconButton from "@/components/TipIconButton.vue";
 import { locale, useI18n } from "@/i18n";
 import type { AddChildKind, GeometryKind } from "@/types/file";
 import { extractDocumentMaterials } from "@/utils/documentMaterials";
@@ -528,7 +530,9 @@ function canRenameNodeId(item: TreeItem | undefined): boolean {
   }
   if (node.type === "primitive") {
     const kind = node.kind;
-    if (kind === "animate" || kind === "animateTransform") return false;
+    // Animations expose `id` in the inspector but do not extend drawable in
+    // nsdef, so attrFields would miss it — allow rename explicitly.
+    if (kind === "animate" || kind === "animateTransform") return true;
     return attrFields(kind, { includeSharedDrawable: true }).some(
       (f) => f.name === "id"
     );
@@ -566,6 +570,17 @@ function beginRenameId(item: TreeItem): void {
     el?.focus?.();
     el?.select?.();
   });
+}
+
+/**
+ * TDesign Tree hardcodes `title={node.label}` on `.t-tree__label`, which stacks
+ * a native browser tip on top of our TreeNodeTooltip. Strip it on hover.
+ */
+function onTreeLabelMouseOver(e: MouseEvent): void {
+  const el = (e.target as HTMLElement | null)?.closest?.(".t-tree__label");
+  if (el instanceof HTMLElement && el.getAttribute("title")) {
+    el.removeAttribute("title");
+  }
 }
 
 /**
@@ -636,21 +651,25 @@ const treeTabList = computed(() => [
   {
     value: "standards" as const,
     label: t("app.treeTabStandards"),
+    tip: t("app.treeTabTipStandards"),
     icon: CatalogIcon,
   },
   {
     value: "graphics" as const,
     label: t("app.treeTabGraphics"),
+    tip: t("app.treeTabTipGraphics"),
     icon: ModelIcon,
   },
   {
     value: "appearance" as const,
     label: t("app.treeTabAppearance"),
+    tip: t("app.treeTabTipAppearance"),
     icon: PaletteIcon,
   },
   {
     value: "resources" as const,
     label: t("app.treeTabResources"),
+    tip: t("app.treeTabTipResources"),
     icon: LayersIcon,
   },
 ]);
@@ -3889,17 +3908,16 @@ defineExpose({
         placement="bottom-right"
         @click="onPanelMoreClick"
       >
-        <t-button
+        <TipIconButton
           class="panel-more"
           theme="default"
           shape="square"
           variant="text"
           size="small"
-          :title="t('app.moreActions')"
-          :aria-label="t('app.moreActions')"
+          :tip="t('app.moreActions')"
         >
-          <template #icon><MoreIcon /></template>
-        </t-button>
+            <template #icon><MoreIcon /></template>
+          </TipIconButton>
       </t-dropdown>
     </div>
     <div
@@ -3917,12 +3935,19 @@ defineExpose({
           v-for="tab in treeTabList"
           :key="tab.value"
           :value="tab.value"
-          :title="tab.label"
         >
-          <span class="tree-tab-label">
-            <component :is="tab.icon" class="tree-tab-icon" />
-            <span class="tree-tab-text">{{ tab.label }}</span>
-          </span>
+          <t-tooltip
+            :content="tab.tip"
+            theme="light"
+            placement="bottom"
+            show-arrow
+            destroy-on-close
+          >
+            <span class="tree-tab-label">
+              <component :is="tab.icon" class="tree-tab-icon" />
+              <span class="tree-tab-text">{{ tab.label }}</span>
+            </span>
+          </t-tooltip>
         </t-radio-button>
       </t-radio-group>
     </div>
@@ -3949,57 +3974,80 @@ defineExpose({
       @active="onActiveSafe"
       @expand="onExpand"
       @dblclick="onTreeDblClick"
+      @mouseover="onTreeLabelMouseOver"
     >
       <template #label="{ node }">
-        <span
-          class="tree-label"
-          :data-tree-path="(node.data as TreeItem | undefined)?.value"
-          :class="{
-            'is-renaming':
-              renamingPath === (node.data as TreeItem | undefined)?.value,
-            'is-error': pathHasError(
-              (node.data as TreeItem | undefined)?.value
-            ),
-          }"
+        <TreeNodeTooltip
+          :item="
+            (node.data as TreeItem | undefined)
+              ? {
+                  path: (node.data as TreeItem).value,
+                  label: (node.data as TreeItem).label,
+                  meta: (node.data as TreeItem).meta,
+                }
+              : null
+          "
+          :content="content"
+          :disabled="
+            renamingPath === (node.data as TreeItem | undefined)?.value
+          "
         >
-          <component
-            :is="(node.data as TreeItem | undefined)?.meta?.icon || WidgetIcon"
-            class="tree-type-icon"
-            :size="MENU_ICON_SIZE"
-          />
-          <input
-            v-if="renamingPath === (node.data as TreeItem | undefined)?.value"
-            ref="renameInputRef"
-            v-model="renameDraft"
-            class="tree-rename-input"
-            :aria-label="t('app.nodeId')"
-            @click.stop
-            @mousedown.stop
-            @dblclick.stop
-            @keydown="onRenameIdKeydown"
-            @blur="commitRenameId"
-          />
-          <template v-else>
-            <span
-              v-if="node.label"
-              class="tree-label-text"
-              :class="{
-                'is-use-target': (node.data as TreeItem | undefined)?.meta?.useTargetLabel,
-              }"
-            >{{ node.label }}</span>
-            <span
-              v-if="labelHint(node.data as TreeItem | undefined)"
-              class="tree-label-hint"
-            >{{ labelHint(node.data as TreeItem | undefined) }}</span>
-            <span
-              v-if="
-                (node.data as TreeItem | undefined)?.meta?.kind === 'standard' &&
-                (node.data as TreeItem | undefined)?.meta?.standardValid === false
-              "
-              class="tree-standard-invalid"
-            >{{ t("app.standardsInvalid") }}</span>
-          </template>
-        </span>
+          <span
+            class="tree-label"
+            :data-tree-path="(node.data as TreeItem | undefined)?.value"
+            :class="{
+              'is-renaming':
+                renamingPath === (node.data as TreeItem | undefined)?.value,
+              'is-error': pathHasError(
+                (node.data as TreeItem | undefined)?.value
+              ),
+            }"
+          >
+            <component
+              :is="(node.data as TreeItem | undefined)?.meta?.icon || WidgetIcon"
+              class="tree-type-icon"
+              :size="MENU_ICON_SIZE"
+            />
+            <input
+              v-if="renamingPath === (node.data as TreeItem | undefined)?.value"
+              ref="renameInputRef"
+              v-model="renameDraft"
+              class="tree-rename-input"
+              :aria-label="t('app.nodeId')"
+              @click.stop
+              @mousedown.stop
+              @dblclick.stop
+              @keydown="onRenameIdKeydown"
+              @blur="commitRenameId"
+            />
+            <template v-else>
+              <span
+                v-if="node.label"
+                class="tree-label-text"
+                :class="{
+                  'is-use-target': (node.data as TreeItem | undefined)?.meta
+                    ?.useTargetLabel,
+                }"
+                >{{ node.label }}</span
+              >
+              <span
+                v-if="labelHint(node.data as TreeItem | undefined)"
+                class="tree-label-hint"
+                >{{ labelHint(node.data as TreeItem | undefined) }}</span
+              >
+              <span
+                v-if="
+                  (node.data as TreeItem | undefined)?.meta?.kind ===
+                    'standard' &&
+                  (node.data as TreeItem | undefined)?.meta?.standardValid ===
+                    false
+                "
+                class="tree-standard-invalid"
+                >{{ t("app.standardsInvalid") }}</span
+              >
+            </template>
+          </span>
+        </TreeNodeTooltip>
       </template>
       <template #operations="{ node }">
         <span
@@ -4015,19 +4063,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onSectionRootMoreClick('defs', item, onAddGroup)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="
@@ -4040,19 +4087,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onSectionRootMoreClick('models', item, onAddModel)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="
@@ -4065,19 +4111,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onSectionRootMoreClick('textures', item, onAddTexture)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="
@@ -4090,19 +4135,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onSectionRootMoreClick('materials', item, onAddMaterial)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="
@@ -4115,21 +4159,20 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onSectionRootMoreClick('animations', item, onAddRootAnimate)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
-        <t-button
+        <TipIconButton
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-style'
           "
@@ -4138,14 +4181,13 @@ defineExpose({
           shape="square"
           variant="text"
           size="small"
-          :title="t('app.addStyleCategory')"
-          :aria-label="t('app.addStyleCategory')"
+          :tip="t('app.addStyleCategory')"
           @click="onAddStyleCategory"
           @mousedown.stop
         >
           <template #icon><AddIcon /></template>
-        </t-button>
-        <t-button
+        </TipIconButton>
+        <TipIconButton
           v-else-if="
             (node.data as TreeItem | undefined)?.meta?.action === 'add-standard'
           "
@@ -4154,13 +4196,12 @@ defineExpose({
           shape="square"
           variant="text"
           size="small"
-          :title="t('app.standardsAddTooltip')"
-          :aria-label="t('app.standardsAdd')"
+          :tip="t('app.standardsAddTooltip')"
           @click="openAddStandards"
           @mousedown.stop
         >
           <template #icon><AddIcon /></template>
-        </t-button>
+        </TipIconButton>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'model-more'"
           :options="modelMoreOptionsFor((node.data as TreeItem).value)"
@@ -4170,19 +4211,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onModelMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'use-more'"
@@ -4193,19 +4233,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onUseMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'add-child'"
@@ -4217,19 +4256,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onGroupMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'revolve-more'"
@@ -4240,19 +4278,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onRevolveMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'sweep-more'"
@@ -4263,19 +4300,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onSweepMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'loft-more'"
@@ -4286,19 +4322,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onLoftMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'section-more'"
@@ -4310,19 +4345,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onSectionMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'path-more'"
@@ -4333,19 +4367,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onPathMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'container-more'"
@@ -4357,19 +4390,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onContainerMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'geom-more'"
@@ -4380,19 +4412,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onGeomMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'material-more'"
@@ -4403,19 +4434,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onMaterialMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'texture-more'"
@@ -4426,19 +4456,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onTextureMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'style-more'"
@@ -4449,19 +4478,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onStyleMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <t-dropdown
           v-else-if="(node.data as TreeItem | undefined)?.meta?.action === 'standard-more'"
@@ -4472,19 +4500,18 @@ defineExpose({
           placement="bottom-right"
           @click="(item) => onStandardMoreClick(node.data as TreeItem, item)"
         >
-          <t-button
+          <TipIconButton
             class="tree-action"
             theme="default"
             shape="square"
             variant="text"
             size="small"
-            :title="t('app.moreActions')"
-            :aria-label="t('app.moreActions')"
+            :tip="t('app.moreActions')"
             @mousedown.stop
             @click.stop
           >
             <template #icon><MoreIcon /></template>
-          </t-button>
+          </TipIconButton>
         </t-dropdown>
         <span v-else class="tree-action-spacer" aria-hidden="true" />
       </template>
@@ -4699,6 +4726,15 @@ defineExpose({
  * as a direct `.t-tree__label > span`, and width:100% blows the box up.
  */
 :deep(.tree-body .t-tree__label > span:not(.t-checkbox__input)) {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+}
+
+:deep(.tree-node-tip-trigger) {
   display: flex;
   flex: 1 1 auto;
   align-items: center;

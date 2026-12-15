@@ -19,6 +19,7 @@ import {
 import type { TreeSelectPayload } from "@/components/NodeTreePanel.vue";
 import AppearancePreview from "@/components/AppearancePreview.vue";
 import AttrNameTooltip from "@/components/AttrNameTooltip.vue";
+import TipIconButton from "@/components/TipIconButton.vue";
 import StyleParamEditor from "@/components/StyleParamEditor.vue";
 import BlendAttrSelect from "@/components/BlendAttrSelect.vue";
 import CornerAttrSelect from "@/components/CornerAttrSelect.vue";
@@ -3476,19 +3477,18 @@ defineExpose({ applyTransformPreview });
                 :direction="metadataAddDirection"
                 @click="onMetadataAddClick"
               >
-                <t-button
+                <TipIconButton
                   ref="metadataAddBtn"
                   size="small"
                   variant="text"
                   shape="square"
                   class="metadata-add-btn"
-                  :title="t('app.addMetadata')"
-                  :aria-label="t('app.addMetadata')"
+                  :tip="t('app.addMetadata')"
                   @mousedown="updateMetadataAddDirection"
                   @click.stop.prevent
                 >
                   <template #icon><AddIcon /></template>
-                </t-button>
+                </TipIconButton>
               </t-dropdown>
             </div>
           </template>
@@ -3509,17 +3509,16 @@ defineExpose({ applyTransformPreview });
                   metadataEntryLabel(entry)
                 }}</span>
                 <div class="value-cell metadata-entry-value">
-                  <t-button
+                  <TipIconButton
                     size="small"
                     variant="text"
                     shape="square"
                     theme="danger"
-                    :title="t('app.deleteNode')"
-                    :aria-label="t('app.deleteNode')"
+                    :tip="t('app.deleteNode')"
                     @click="onDeleteMetadataEntry(entry)"
                   >
                     <template #icon><DeleteIcon /></template>
-                  </t-button>
+                  </TipIconButton>
                 </div>
               </div>
               <div

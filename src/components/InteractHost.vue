@@ -13,6 +13,7 @@ import { elementLabel, useI18n } from "@/i18n";
 import { nodeKindAtPath } from "@/utils/nodeXmlEdit";
 import { useTheme } from "@/theme";
 import { readViewportBackground } from "@/utils/viewportTheme";
+import TipIconButton from "@/components/TipIconButton.vue";
 import {
   FrameHighlightIcon,
   TransformMoveIcon,
@@ -340,40 +341,55 @@ defineExpose({
       size="small"
       @change="onTransformModeRadio"
     >
-      <t-radio-button
-        value="translate"
-        :title="`${t('app.transformTranslate')} (${t('app.transformTranslateHint')})`"
-      >
-        <TransformMoveIcon :size="16" />
+      <t-radio-button value="translate">
+        <t-tooltip theme="light" placement="bottom" show-arrow destroy-on-close>
+          <template #content>
+            <div class="tip-icon-btn__content">{{
+              `${t("app.transformTranslate")}\n${t("app.transformTranslateHint")}`
+            }}</div>
+          </template>
+          <span class="xform-tip-hit">
+            <TransformMoveIcon :size="16" />
+          </span>
+        </t-tooltip>
       </t-radio-button>
-      <t-radio-button
-        v-if="!pointGizmo"
-        value="rotate"
-        :title="`${t('app.transformRotate')} (${t('app.transformRotateHint')})`"
-      >
-        <TransformRotateIcon :size="16" />
+      <t-radio-button v-if="!pointGizmo" value="rotate">
+        <t-tooltip theme="light" placement="bottom" show-arrow destroy-on-close>
+          <template #content>
+            <div class="tip-icon-btn__content">{{
+              `${t("app.transformRotate")}\n${t("app.transformRotateHint")}`
+            }}</div>
+          </template>
+          <span class="xform-tip-hit">
+            <TransformRotateIcon :size="16" />
+          </span>
+        </t-tooltip>
       </t-radio-button>
-      <t-radio-button
-        v-if="!pointGizmo"
-        value="scale"
-        :title="`${t('app.transformScale')} (${t('app.transformScaleHint')})`"
-      >
-        <TransformScaleIcon :size="16" />
+      <t-radio-button v-if="!pointGizmo" value="scale">
+        <t-tooltip theme="light" placement="bottom" show-arrow destroy-on-close>
+          <template #content>
+            <div class="tip-icon-btn__content">{{
+              `${t("app.transformScale")}\n${t("app.transformScaleHint")}`
+            }}</div>
+          </template>
+          <span class="xform-tip-hit">
+            <TransformScaleIcon :size="16" />
+          </span>
+        </t-tooltip>
       </t-radio-button>
     </t-radio-group>
-    <t-button
+    <TipIconButton
       class="frame-toggle"
       variant="base"
       shape="square"
       size="small"
       :theme="frameOnHighlight ? 'primary' : 'default'"
       :aria-pressed="frameOnHighlight"
-      :aria-label="t('app.frameOnHighlight')"
-      :title="t('app.frameOnHighlight')"
+      :tip="t('app.frameOnHighlight')"
       @click="onFrameOnHighlightToggle"
     >
       <FrameHighlightIcon :size="16" />
-    </t-button>
+    </TipIconButton>
   </div>
 </template>
 
@@ -485,6 +501,14 @@ defineExpose({
   min-width: var(--xform-toolbar-slot);
   padding: 0;
   line-height: 1;
+}
+
+.xform-tip-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
 }
 
 .xform-toolbar :deep(.t-radio-button svg) {

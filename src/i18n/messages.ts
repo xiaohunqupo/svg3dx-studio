@@ -48,6 +48,14 @@ export const messages: Record<Locale, MessageTree> = {
       treeTabGraphics: "图形",
       treeTabAppearance: "外观",
       treeTabResources: "资源",
+      treeTabTipStandards:
+        "标准命名空间：内置官方 svg3dx 核心，以及为本文件引入的厂商标准。",
+      treeTabTipGraphics:
+        "图形结构：模型视图与定义集中的组 / 体元，是建模与装配的主树。",
+      treeTabTipAppearance:
+        "外观与参数：材质库、贴图库，以及 :root / class 参数作用域。",
+      treeTabTipResources:
+        "旁路资源：包内解压或外部挂接的 glTF、贴图等，供 href 引用。",
       treeTabEmpty: "此页暂无内容",
       smartToolbar: "智能工具栏",
       smartToolbarEmpty: "选择节点以显示操作",
@@ -261,6 +269,52 @@ export const messages: Record<Locale, MessageTree> = {
       attrTipDesc: "说明",
       attrTipSpec: "输入规范",
       attrTipError: "错误",
+      treeTipParams: "参数",
+      treeTipType: "类型：{value}",
+      treeTipId: "标识：{value}",
+      treeTipClass: "分类：{value}",
+      treeTipParam: "{name}：{value}",
+      treeTipAnim: "动画",
+      treeTipNamespace: "命名空间：{value}",
+      treeTipPath: "路径：{value}",
+      treeTipStyleRoot:
+        "svg3dx 文档级默认参数（:root 中的 --名）。图元尺寸、条件等可用 var(--名) 引用；也可被全局动画或外部传参覆盖。",
+      treeTipStyleClass:
+        "svg3dx 命名参数 / 外观作用域。节点写上对应 class 后，子树求值时使用其中的 --参数与材质等声明。",
+      treeTipResourceFolder:
+        "资源目录节点。用于整理 glTF、贴图等旁路文件；图元 href / 贴图路径按相对路径解析到此树。",
+      treeTipResourceGroup:
+        "资源分组。按来源归类旁路文件（包内解压或外部挂接）。",
+      treeTipResourceFile:
+        "单个旁路资源文件。可被 s3dx:gltf、贴图 href 等引用；路径相对当前文档或包根。",
+      treeTipStandard:
+        "本文件已绑定的一份命名空间标准。提供可插入的元素、属性与厂商元数据约定。",
+      treeTipStandardOfficial:
+        "官方 svg3dx 核心标准（内置）。定义体元、构造、材质等基础词汇；不可移除。",
+      treeTipStandardVendor:
+        "厂商标准命名空间。引入后可使用该标准声明的设备 / 元数据等扩展元素。",
+      treeTipSection: {
+        models:
+          "svg3dx 模型视图集合（s3dx:model）。每个模型是一套显示 / 装配视角，通过 use 引用定义集中的组，而不是再复制几何。",
+        defs:
+          "svg3dx 几何定义集。存放可复用的组与体元；模型与其它 use 通过 #id 引用这里的结构，定义本身通常不作为当前活动视图绘制。",
+        materials:
+          "svg3dx 文档材质库（s3dx:materials / s3dx:material）。图元用 material=\"url(#id)\" 引用，定义底色、金属度、粗糙度与贴图通道。",
+        textures:
+          "svg3dx 文档贴图库（s3dx:textures / s3dx:texture）。程序贴图或外部图像，供材质的 colorMap 等通道以 url(#id) 引用。",
+        style:
+          "svg3dx 参数与外观声明区。:root 提供文档级默认参数；分类规则按 class 作用到组 / 图元，供尺寸与条件表达式引用。",
+        animations:
+          "文档根级参数动画（s3dx:animate）。按时间线改写文档级 --参数，从而驱动参数化几何与条件。",
+        standards:
+          "本文件绑定的标准命名空间。官方核心已内置；可再引入厂商标准以扩展元素表与元数据。",
+        resources:
+          "与当前 svg3dx 文档关联的旁路资源树。glTF、贴图等不写进主 XML 的文件放在这里，供 href 引用。",
+        "resources:package":
+          "从 .svg3dxz 包解压出的资源。路径相对包根（入口 main.svg3dx）；随包分发、与配方一体。",
+        "resources:external":
+          "外部挂接或文件夹导入的资源。不属于当前包解压内容，便于本地联调或共用资产。",
+      },
       attrTipXmlName: "属性名：{name}",
       attrTipType: "类型：{type}",
       attrTipRequired: "必填",
@@ -540,6 +594,14 @@ export const messages: Record<Locale, MessageTree> = {
       treeTabGraphics: "Graphics",
       treeTabAppearance: "Appearance",
       treeTabResources: "Resources",
+      treeTabTipStandards:
+        "Namespace standards: built-in official svg3dx core plus vendor standards introduced for this file.",
+      treeTabTipGraphics:
+        "Graphics structure: model views and defs groups / primitives — the main modeling and assembly tree.",
+      treeTabTipAppearance:
+        "Appearance and parameters: materials, textures, and :root / class parameter scopes.",
+      treeTabTipResources:
+        "Sidecar assets: package-unpacked or externally attached glTF, textures, and similar href targets.",
       treeTabEmpty: "Nothing on this page",
       smartToolbar: "Smart toolbar",
       smartToolbarEmpty: "Select a node for actions",
@@ -753,6 +815,52 @@ export const messages: Record<Locale, MessageTree> = {
       attrTipDesc: "Description",
       attrTipSpec: "Input rules",
       attrTipError: "Error",
+      treeTipParams: "Parameters",
+      treeTipType: "Type: {value}",
+      treeTipId: "Id: {value}",
+      treeTipClass: "Class: {value}",
+      treeTipParam: "{name}: {value}",
+      treeTipAnim: "Animation",
+      treeTipNamespace: "Namespace: {value}",
+      treeTipPath: "Path: {value}",
+      treeTipStyleRoot:
+        "Document-level default svg3dx parameters (--name under :root). Geometry sizes and conditions can reference them with var(--name); global animate or external params may override them.",
+      treeTipStyleClass:
+        "A named svg3dx parameter / appearance scope. Nodes with this class evaluate their subtree using the --params and material-related declarations declared here.",
+      treeTipResourceFolder:
+        "A folder in the asset tree for organizing sidecars such as glTF and textures; element href / texture paths resolve relative to this tree.",
+      treeTipResourceGroup:
+        "A resource group that classifies sidecars by origin (unpacked package vs externally attached).",
+      treeTipResourceFile:
+        "One sidecar asset file. Referenced by s3dx:gltf, texture href, and similar; paths are relative to the document or package root.",
+      treeTipStandard:
+        "A namespace namespace standard bound to this file. Supplies insertable elements, attributes, and vendor metadata contracts.",
+      treeTipStandardOfficial:
+        "Official svg3dx core standard (built in). Defines primitives, constructs, materials, and related vocabulary; cannot be removed.",
+      treeTipStandardVendor:
+        "A vendor standard namespace. After introduction, its equipment / metadata elements become available in this document.",
+      treeTipSection: {
+        models:
+          "svg3dx model views (s3dx:model). Each model is a display / assembly viewpoint that references defs groups via use instead of duplicating geometry.",
+        defs:
+          "svg3dx geometry definitions. Reusable groups and primitives; models and other use elements reference them by #id. Definitions themselves are usually not drawn as the active view.",
+        materials:
+          "svg3dx document materials (s3dx:materials / s3dx:material). Elements reference them with material=\"url(#id)\" for base color, metalness, roughness, and map channels.",
+        textures:
+          "svg3dx document textures (s3dx:textures / s3dx:texture). Procedural or image textures referenced as url(#id) from material map attributes such as colorMap.",
+        style:
+          "Where svg3dx parameters and appearance are declared. :root holds document-level defaults; class rules apply to groups/primitives via class and feed size/condition expressions.",
+        animations:
+          "Document-root parameter animations (s3dx:animate). Timeline overrides of document-level --params that drive parametric geometry and conditions.",
+        standards:
+          "Namespace standards bound to this file. The official core is built in; vendor standards can be introduced to extend the element table and metadata.",
+        resources:
+          "Sidecar asset tree for the current svg3dx document. Files such as glTF and textures that are not inline in the main XML live here for href references.",
+        "resources:package":
+          "Assets unpacked from a .svg3dxz package. Paths are relative to the package root (entry main.svg3dx) and travel with the recipe.",
+        "resources:external":
+          "Externally attached or folder-imported assets. Not part of the current package unpack; useful for local linking or shared assets.",
+      },
       attrTipXmlName: "Attribute: {name}",
       attrTipType: "Type: {type}",
       attrTipRequired: "Required",

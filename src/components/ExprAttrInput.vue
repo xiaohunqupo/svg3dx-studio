@@ -518,17 +518,24 @@ onBeforeUnmount(() => {
         @select="onSelectOrKeyup"
       />
       <div v-if="showClear || showExpand" class="trailing-btns">
-        <button
+        <t-tooltip
           v-if="showExpand"
-          type="button"
-          class="trail-btn expand-btn"
-          tabindex="-1"
-          :title="t('app.exprExpand')"
-          :aria-label="t('app.exprExpand')"
-          @mousedown="onExpand"
+          theme="light"
+          placement="top"
+          show-arrow
+          destroy-on-close
+          :content="t('app.exprExpand')"
         >
-          <FullscreenIcon />
-        </button>
+          <button
+            type="button"
+            class="trail-btn expand-btn"
+            tabindex="-1"
+            :aria-label="t('app.exprExpand')"
+            @mousedown="onExpand"
+          >
+            <FullscreenIcon />
+          </button>
+        </t-tooltip>
         <button
           v-if="showClear"
           type="button"

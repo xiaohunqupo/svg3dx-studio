@@ -20,6 +20,7 @@ import {
 import { type DropdownOption, type TreeNodeModel } from "tdesign-vue-next";
 import { useI18n, locale } from "@/i18n";
 import ExprAttrInput from "@/components/ExprAttrInput.vue";
+import TipIconButton from "@/components/TipIconButton.vue";
 import VecRgbInput from "@/components/VecRgbInput.vue";
 import SmartNodeToolbar from "@/components/SmartNodeToolbar.vue";
 import type { SmartToolbarSpec } from "@/components/NodeTreePanel.vue";
@@ -2410,19 +2411,18 @@ onBeforeUnmount(() => {
               placement="bottom-right"
               @click="onRootMoreClick"
             >
-              <t-button
+              <TipIconButton
                 class="tree-action"
                 theme="default"
                 shape="square"
                 variant="text"
                 size="small"
-                :title="t('app.moreActions')"
-                :aria-label="t('app.moreActions')"
+                :tip="t('app.moreActions')"
                 @mousedown.stop
                 @click.stop
               >
                 <template #icon><MoreIcon /></template>
-              </t-button>
+              </TipIconButton>
             </t-dropdown>
             <t-dropdown
               v-else
@@ -2439,19 +2439,18 @@ onBeforeUnmount(() => {
                   )
               "
             >
-              <t-button
+              <TipIconButton
                 class="tree-action"
                 theme="default"
                 shape="square"
                 variant="text"
                 size="small"
-                :title="t('app.moreActions')"
-                :aria-label="t('app.moreActions')"
+                :tip="t('app.moreActions')"
                 @mousedown.stop
                 @click.stop
               >
                 <template #icon><MoreIcon /></template>
-              </t-button>
+              </TipIconButton>
             </t-dropdown>
           </template>
         </t-tree>
@@ -2476,19 +2475,18 @@ onBeforeUnmount(() => {
               :style="{ width: `${scaleBar.px}px` }"
             />
           </div>
-          <t-button
+          <TipIconButton
             class="frame-toggle"
             variant="base"
             shape="square"
             size="small"
             :theme="frameOnHighlight ? 'primary' : 'default'"
             :aria-pressed="frameOnHighlight"
-            :aria-label="t('app.frameOnHighlight')"
-            :title="t('app.frameOnHighlight')"
+            :tip="t('app.frameOnHighlight')"
             @click="onFrameOnHighlightToggle"
           >
             <FrameHighlightIcon :size="16" />
-          </t-button>
+          </TipIconButton>
         </div>
         <input ref="textRef" class="hidden-text" aria-hidden="true" />
       </section>

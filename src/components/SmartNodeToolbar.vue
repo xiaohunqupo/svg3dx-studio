@@ -8,6 +8,7 @@ import {
 } from "tdesign-icons-vue-next";
 import type { DropdownOption } from "tdesign-vue-next";
 import type { SmartToolbarSpec } from "@/components/NodeTreePanel.vue";
+import TipIconButton from "@/components/TipIconButton.vue";
 import { useI18n } from "@/i18n";
 
 const props = defineProps<{
@@ -72,11 +73,11 @@ function optionLabel(opt: DropdownOption): string {
   return String(opt.value ?? "");
 }
 
-/** Tooltip / aria: `复制 (Ctrl+C)` when the option carries a shortcut. */
+/** Tooltip: label, then shortcut on a second line when present. */
 function optionTitle(opt: DropdownOption): string {
   const label = optionLabel(opt);
   const shortcut = (opt as ToolbarOptionMeta).shortcut?.trim();
-  return shortcut ? `${label} (${shortcut})` : label;
+  return shortcut ? `${label}\n${shortcut}` : label;
 }
 
 function optionKey(opt: DropdownOption, index: number): string {
@@ -169,18 +170,17 @@ function onMenuClick(item: DropdownOption): void {
     -->
     <div class="smart-tools">
       <template v-if="spec.mode === 'add'">
-        <t-button
+        <TipIconButton
           class="smart-tool"
           theme="default"
           variant="text"
           shape="square"
           size="small"
-          :title="spec.title"
-          :aria-label="spec.title"
+          :tip="spec.title"
           @click="spec.run()"
         >
           <AddIcon size="16px" />
-        </t-button>
+        </TipIconButton>
       </template>
       <template v-else-if="spec.mode === 'menu'">
         <div
@@ -198,14 +198,13 @@ function onMenuClick(item: DropdownOption): void {
             placement="bottom"
             @click="onMenuClick"
           >
-            <t-button
+            <TipIconButton
               class="smart-tool smart-tool--menu"
               theme="default"
               variant="text"
               shape="rectangle"
               size="small"
-              :title="entry.title"
-              :aria-label="entry.title"
+              :tip="entry.title"
             >
               <span class="smart-tool-face">
                 <span class="smart-tool-glyph">
@@ -214,9 +213,9 @@ function onMenuClick(item: DropdownOption): void {
                 </span>
                 <ChevronDownIcon class="smart-tool-caret" size="12px" />
               </span>
-            </t-button>
+            </TipIconButton>
           </t-dropdown>
-          <t-button
+          <TipIconButton
             v-else
             class="smart-tool"
             :theme="entry.danger ? 'danger' : 'default'"
@@ -224,13 +223,12 @@ function onMenuClick(item: DropdownOption): void {
             shape="square"
             size="small"
             :disabled="entry.disabled"
-            :title="entry.title"
-            :aria-label="entry.title"
+            :tip="entry.title"
             @click="onLeafClick(entry.option)"
           >
             <VNodeHost v-if="entry.icon" :node="entry.icon" />
             <MoreIcon v-else size="16px" />
-          </t-button>
+          </TipIconButton>
           <span
             v-if="entry.dividerAfter"
             class="smart-tool-divider"
@@ -241,18 +239,17 @@ function onMenuClick(item: DropdownOption): void {
       </template>
     </div>
 
-    <t-button
+    <TipIconButton
       class="smart-hide"
       theme="default"
       variant="text"
       shape="square"
       size="small"
-      :title="t('app.hide')"
-      :aria-label="t('app.hide')"
+      :tip="t('app.hide')"
       @click="emit('hide')"
     >
       <CloseIcon size="14px" />
-    </t-button>
+    </TipIconButton>
   </div>
 </template>
 

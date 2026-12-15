@@ -9,6 +9,7 @@ import {
   useThreads,
   type Thread,
 } from "@copilotkit/vue/v2";
+import TipIconButton from "@/components/TipIconButton.vue";
 import { useI18n } from "@/i18n";
 import { useChatStore } from "@/stores/chat";
 
@@ -147,16 +148,15 @@ async function loadPreview(id: string): Promise<void> {
 </script>
 
 <template>
-  <t-button
+  <TipIconButton
     variant="text"
     shape="square"
     size="small"
-    :title="t('chat.newThread')"
-    :aria-label="t('chat.newThread')"
+    :tip="t('chat.newThread')"
     @click="newThread"
   >
     <template #icon><ChatAddIcon /></template>
-  </t-button>
+  </TipIconButton>
   <t-popup
     :visible="historyVisible"
     trigger="click"
@@ -165,18 +165,17 @@ async function loadPreview(id: string): Promise<void> {
     :overlay-inner-style="{ padding: '0' }"
     @visible-change="onHistoryVisible"
   >
-    <t-button
+    <TipIconButton
       variant="text"
       shape="square"
       size="small"
       class="ai-thread-history-btn"
       :class="{ 'is-open': historyVisible }"
-      :title="t('chat.history')"
-      :aria-label="t('chat.history')"
+      :tip="t('chat.history')"
       :aria-expanded="historyVisible"
     >
       <template #icon><ChatBubbleHistoryIcon /></template>
-    </t-button>
+    </TipIconButton>
     <template #content>
       <div class="ai-thread-menu" role="menu" :aria-label="t('chat.history')">
         <div class="ai-thread-menu-title">{{ t("chat.history") }}</div>

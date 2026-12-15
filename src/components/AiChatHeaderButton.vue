@@ -1,26 +1,38 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { ChatBubbleIcon } from "tdesign-icons-vue-next";
 import { useI18n } from "@/i18n";
 import { useChatStore } from "@/stores/chat";
 
 const { t } = useI18n();
 const chatStore = useChatStore();
+
+const tip = computed(() =>
+  chatStore.open ? t("chat.close") : t("chat.open")
+);
 </script>
 
 <template>
-  <t-button
-    class="ai-header-trigger"
-    :class="{ 'is-active': chatStore.open }"
-    variant="text"
-    shape="square"
-    size="small"
-    :title="chatStore.open ? t('chat.close') : t('chat.open')"
-    :aria-label="chatStore.open ? t('chat.close') : t('chat.open')"
-    :aria-pressed="chatStore.open"
-    @click="chatStore.toggle()"
+  <t-tooltip
+    :content="tip"
+    theme="light"
+    placement="bottom"
+    show-arrow
+    destroy-on-close
   >
-    <template #icon><ChatBubbleIcon /></template>
-  </t-button>
+    <t-button
+      class="ai-header-trigger"
+      :class="{ 'is-active': chatStore.open }"
+      variant="text"
+      shape="square"
+      size="small"
+      :aria-label="tip"
+      :aria-pressed="chatStore.open"
+      @click="chatStore.toggle()"
+    >
+      <template #icon><ChatBubbleIcon /></template>
+    </t-button>
+  </t-tooltip>
 </template>
 
 <style scoped>

@@ -209,6 +209,10 @@ export async function createInteract(
     onEditSection,
     ...viewerOptions
   } = options;
+  // Param animation soft-reloads replace Object3Ds inside the viewer; Interact
+  // must rebind outline/gizmo on every result, including those it did not drive.
+  let viewport: InteractViewport | null = null;
+  const userOnResult = viewerOptions.onResult;
   const viewer = await createViewer(container, {
     // Params overlay on by default (settings can hide) — Browse ViewerHost matches.
     paramsBar: true,
@@ -219,8 +223,12 @@ export async function createInteract(
     viewHelperClick: false,
     // Short hold so RMB click / double-click drill-up still work alongside walk.
     firstPersonWalkHoldMs: 180,
+    onResult: (result) => {
+      viewport?.afterViewerResult();
+      userOnResult?.(result);
+    },
   });
-  return new InteractViewport(viewer, {
+  viewport = new InteractViewport(viewer, {
     onPick,
     onTransformPreview,
     onTransformCommit,
@@ -228,6 +236,7 @@ export async function createInteract(
     onDrillChange,
     onEditSection,
   });
+  return viewport;
 }
 
 function isTransformablePath(path: string | null | undefined): boolean {
@@ -2786,5 +2795,16 @@ export class InteractViewport {
   private reapplyHighlight(): void {
     this.applyHighlight();
     this.syncTransformTarget();
+  }
+
+  /**
+   * Viewer soft-rebinds (param animation, setParams, …) dispose and rebuild
+   * meshes. OutlinePass / TransformControls still hold the old Object3Ds until
+   * we re-resolve from `highlightPath`. Skip auto-frame — playback must not
+   * steal the camera every sample.
+   */
+  afterViewerResult(): void {
+    this.applyVisibility();
+    this.reapplyHighlight();
   }
 }

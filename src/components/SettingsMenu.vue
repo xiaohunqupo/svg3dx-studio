@@ -34,16 +34,23 @@ function commitVendorBase(): void {
 
 <template>
   <t-popup trigger="click" placement="bottom-right" :overlay-inner-style="{ padding: 0 }">
-    <t-button
-      class="settings-trigger"
-      variant="text"
-      shape="square"
-      size="small"
-      :title="t('app.settings')"
-      :aria-label="t('app.settings')"
+    <t-tooltip
+      :content="t('app.settings')"
+      theme="light"
+      placement="bottom"
+      show-arrow
+      destroy-on-close
     >
-      <template #icon><SettingIcon /></template>
-    </t-button>
+      <t-button
+        class="settings-trigger"
+        variant="text"
+        shape="square"
+        size="small"
+        :aria-label="t('app.settings')"
+      >
+        <template #icon><SettingIcon /></template>
+      </t-button>
+    </t-tooltip>
     <template #content>
       <t-space class="settings-panel" direction="vertical" size="large" role="menu">
         <div class="settings-row">

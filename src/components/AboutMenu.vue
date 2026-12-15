@@ -39,16 +39,23 @@ function openRepo(url: string): void {
     placement="bottom-right"
     :overlay-inner-style="{ padding: 0 }"
   >
-    <t-button
-      class="about-trigger"
-      variant="text"
-      shape="square"
-      size="small"
-      :title="t('app.about')"
-      :aria-label="t('app.about')"
+    <t-tooltip
+      :content="t('app.about')"
+      theme="light"
+      placement="bottom"
+      show-arrow
+      destroy-on-close
     >
-      <template #icon><InfoCircleIcon /></template>
-    </t-button>
+      <t-button
+        class="about-trigger"
+        variant="text"
+        shape="square"
+        size="small"
+        :aria-label="t('app.about')"
+      >
+        <template #icon><InfoCircleIcon /></template>
+      </t-button>
+    </t-tooltip>
     <template #content>
       <div class="about-panel" role="menu" :aria-label="t('app.about')">
         <div class="about-header">
