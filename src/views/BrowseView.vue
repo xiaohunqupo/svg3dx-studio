@@ -89,50 +89,74 @@ const workspaceEl = ref<HTMLElement | null>(null);
 const browsePageEl = ref<HTMLElement | null>(null);
 const aiMountEl = ref<HTMLElement | null>(null);
 
-/** Deferred preview surface — selection updates immediately; mount waits for assets. */
+/**
+ * Deferred preview surface — selection updates immediately; assets load async.
+ * ViewerHost stays mounted for the workspace lifetime (hide + clear when idle).
+ */
 const previewReady = ref(false);
 const previewContent = ref("");
 const previewBaseUrl = ref<string | undefined>(undefined);
 const previewAssets = ref<Record<string, string>>({});
-const previewFileId = ref<string | null>(null);
+/** Active preview file id; empty string = cleared scene (no selection). */
+const previewFileId = ref("");
 let previewSeq = 0;
+/** `previewSeq` that may reveal the viewer once `@result` arrives (0 = none). */
+let revealSeq = 0;
 
 const showEmpty = computed(() => store.ready && store.isEmpty);
 const showPreviewSkeleton = computed(
   () => !!store.activeId && !previewReady.value
 );
-const workspaceStyle = computed(() => ({
-  gridTemplateColumns: `${sidebarWidth.value}px 0px minmax(0, 1fr)`,
-}));
+const showViewerSurface = computed(
+  () => !!store.activeId && previewReady.value
+);
+const workspaceStyle = computed(() =>
+  showEmpty.value
+    ? { gridTemplateColumns: "minmax(0, 1fr)" }
+    : {
+        gridTemplateColumns: `${sidebarWidth.value}px 0px minmax(0, 1fr)`,
+      }
+);
 
-function resetPreviewSurface(): void {
-  previewReady.value = false;
-  previewContent.value = "";
-  previewFileId.value = null;
-  previewAssets.value = {};
-  previewBaseUrl.value = undefined;
-}
-
-/**
- * Async browse preview: bump seq to cancel in-flight work, show skeleton,
- * pull sidecars, then mount ViewerHost the same way as before.
- */
-async function schedulePreviewLoad(fileId: string | null): Promise<void> {
-  const seq = ++previewSeq;
-  resetPreviewSurface();
-  if (!fileId) return;
-
-  // Yield so tree selection + skeleton paint before IndexedDB / viewer work.
+async function yieldPreviewPaint(): Promise<void> {
   await nextTick();
   await new Promise<void>((resolve) => {
     requestAnimationFrame(() => resolve());
   });
-  if (seq !== previewSeq || store.activeId !== fileId) return;
+}
+
+/**
+ * Async browse preview: hide first, then load/clear on the standing ViewerHost
+ * (no remount). Empty library still keeps the host warm under the drop overlay.
+ * Reveal only on `@result` so a prior scene is never shown under the new id.
+ */
+async function schedulePreviewLoad(fileId: string | null): Promise<void> {
+  const seq = ++previewSeq;
+  revealSeq = 0;
+  // Hide immediately so the next frame can paint overlay / skeleton first.
+  previewReady.value = false;
+  await yieldPreviewPaint();
+  if (seq !== previewSeq) return;
+
+  if (!fileId) {
+    // Clear scene after hide; EmbedViewer stays mounted for the next selection.
+    previewContent.value = "";
+    previewFileId.value = "";
+    previewAssets.value = {};
+    previewBaseUrl.value = undefined;
+    return;
+  }
+
+  if (store.activeId !== fileId) return;
 
   // Viewer loadSvg/reload clears the glTF module cache; no extra clear here.
 
   const file = store.files.find((f) => f.id === fileId);
-  if (!file) return;
+  if (!file) {
+    // Selection vanished (deleted mid-flight) — don't leave the skeleton up.
+    if (seq === previewSeq) previewReady.value = true;
+    return;
+  }
 
   let assets: Record<string, string> = {};
   try {
@@ -140,19 +164,32 @@ async function schedulePreviewLoad(fileId: string | null): Promise<void> {
   } catch (e) {
     if (seq !== previewSeq) return;
     MessagePlugin.error(e instanceof Error ? e.message : String(e));
+    // Avoid an infinite skeleton when sidecars fail; show the standing host.
+    if (seq === previewSeq) previewReady.value = true;
     return;
   }
   if (seq !== previewSeq || store.activeId !== fileId) return;
 
+  // documentKey + content change → hard loadSvg on the existing EmbedViewer.
   previewFileId.value = fileId;
   previewBaseUrl.value = file.documentBaseUrl;
   previewAssets.value = assets;
   previewContent.value = file.content;
+  revealSeq = seq;
 }
 
-function onPreviewSpaceReady(): void {
-  if (previewFileId.value !== store.activeId || !previewContent.value) return;
+/** Show viewer only after the standing host finishes the load for `revealSeq`. */
+function onPreviewResult(): void {
+  if (!revealSeq || revealSeq !== previewSeq) return;
+  if (!store.activeId || previewFileId.value !== store.activeId) return;
+  if (!previewContent.value) return;
   previewReady.value = true;
+}
+
+/** Same reveal gate as `@result` — load errors must not leave the skeleton up. */
+function onPreviewError(message: string): void {
+  MessagePlugin.error(message);
+  if (revealSeq && revealSeq === previewSeq) previewReady.value = true;
 }
 
 async function refreshPreviewAssets(): Promise<void> {
@@ -438,43 +475,21 @@ async function onMainDrop(e: DragEvent): Promise<void> {
         <div class="browse-main">
           <BrowsePageSkeleton v-if="!store.ready" />
 
-          <div v-else-if="showEmpty" class="empty-stage">
-            <slot name="empty">
-              <FileDropZone @files="onFiles" />
-              <div class="empty-extra">
-                <t-button theme="primary" variant="outline" @click="createEmptyFile">
-                  <template #icon><AddIcon /></template>
-                  {{ t("browse.createFile") }}
-                </t-button>
-                <t-link
-                  v-if="showOfficialSamples"
-                  theme="primary"
-                  :disabled="loadingSamples"
-                  @click="loadSample"
-                >
-                  <template #prefix-icon><FolderOpenIcon /></template>
-                  {{
-                    loadingSamples
-                      ? t("browse.fetchingSamples")
-                      : t("browse.fetchSamples")
-                  }}
-                </t-link>
-              </div>
-            </slot>
-          </div>
-
           <div
             v-else
             ref="workspaceEl"
             class="workspace"
-            :class="{ 'drag-over': dragOverMain, resizing: resizing === 'files' }"
+            :class="{
+              'drag-over': dragOverMain,
+              resizing: resizing === 'files',
+            }"
             :style="workspaceStyle"
             @dragenter.prevent="dragOverMain = true"
             @dragover.prevent="dragOverMain = true"
             @dragleave.prevent="dragOverMain = false"
             @drop.prevent="onMainDrop"
           >
-            <slot name="sidebar">
+            <slot v-if="!showEmpty" name="sidebar">
               <FileListPanel
                 class="sidebar"
                 :files="store.files"
@@ -488,6 +503,7 @@ async function onMainDrop(e: DragEvent): Promise<void> {
               />
             </slot>
             <div
+              v-if="!showEmpty"
               class="resize-handle"
               role="separator"
               aria-orientation="vertical"
@@ -499,15 +515,44 @@ async function onMainDrop(e: DragEvent): Promise<void> {
               <slot name="viewport-chrome">
                 <div v-if="dragOverMain" class="drop-mask">{{ t("browse.dropToAdd") }}</div>
                 <ViewportSkeleton v-if="showPreviewSkeleton" />
+                <!--
+                  Always mounted once store is ready (incl. empty library): keep
+                  layout size with visibility hide so WebGL can warm async.
+                -->
                 <ViewerHost
-                  v-if="previewContent"
-                  :key="previewFileId ?? 'preview'"
+                  class="viewport-viewer"
+                  :class="{ 'is-hidden': !showViewerSurface }"
                   :content="previewContent"
+                  :document-key="previewFileId"
                   :document-base-url="previewBaseUrl"
                   :document-asset-urls="previewAssets"
-                  @error="(m) => MessagePlugin.error(m)"
-                  @space-ready="onPreviewSpaceReady"
+                  @error="onPreviewError"
+                  @result="onPreviewResult"
                 />
+                <div v-if="showEmpty" class="empty-stage">
+                  <slot name="empty">
+                    <FileDropZone @files="onFiles" />
+                    <div class="empty-extra">
+                      <t-button theme="primary" variant="outline" @click="createEmptyFile">
+                        <template #icon><AddIcon /></template>
+                        {{ t("browse.createFile") }}
+                      </t-button>
+                      <t-link
+                        v-if="showOfficialSamples"
+                        theme="primary"
+                        :disabled="loadingSamples"
+                        @click="loadSample"
+                      >
+                        <template #prefix-icon><FolderOpenIcon /></template>
+                        {{
+                          loadingSamples
+                            ? t("browse.fetchingSamples")
+                            : t("browse.fetchSamples")
+                        }}
+                      </t-link>
+                    </div>
+                  </slot>
+                </div>
                 <div v-else-if="!store.activeId" class="viewport-empty">
                   <t-empty :title="t('browse.selectToPreview')" />
                 </div>
@@ -624,7 +669,9 @@ async function onMainDrop(e: DragEvent): Promise<void> {
 }
 
 .empty-stage {
-  flex: 1;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -692,11 +739,25 @@ async function onMainDrop(e: DragEvent): Promise<void> {
   overflow: hidden;
 }
 
+.viewport-viewer {
+  position: absolute;
+  inset: 0;
+}
+
+/* Keep box size for WebGL init; v-show/display:none would collapse to 0×0. */
+.viewport-viewer.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .viewport-empty {
-  height: 100%;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   display: grid;
   place-items: center;
   color: var(--td-text-color-secondary);
+  background: var(--td-bg-color-page);
 }
 
 .drop-mask {

@@ -25,6 +25,12 @@ export function useHostDocumentLoad(options: {
   documentAssetUrls:
     | Ref<Record<string, string> | undefined>
     | (() => Record<string, string> | undefined);
+  /**
+   * Stable document identity (e.g. file id). When it changes, load with
+   * `loadSvg` (hard) instead of soft `applySvg`, so Browse file switches
+   * reuse one EmbedViewer without remounting (keeps display quality etc.).
+   */
+  documentKey?: Ref<string | null | undefined> | (() => string | null | undefined);
   getApi: () => HostDocumentApi | null;
   onError?: (message: string) => void;
   afterLoad?: () => void;
@@ -46,6 +52,12 @@ export function useHostDocumentLoad(options: {
   function readAssetUrls(): Record<string, string> | undefined {
     const a = options.documentAssetUrls;
     return typeof a === "function" ? a() : a.value;
+  }
+
+  function readDocumentKey(): string | null | undefined {
+    const k = options.documentKey;
+    if (k === undefined) return undefined;
+    return typeof k === "function" ? k() : k.value;
   }
 
   async function loadContent(
@@ -85,17 +97,36 @@ export function useHostDocumentLoad(options: {
     }
   }
 
+  function documentKeyChanged(
+    cur: string | null | undefined,
+    prev: string | null | undefined | unknown
+  ): boolean {
+    // Only hosts that pass `documentKey` opt into hard loads on identity change.
+    if (options.documentKey === undefined) return false;
+    if (prev === undefined) return false;
+    return cur !== prev;
+  }
+
   function watchContent(): void {
     watch(
-      () => readContent(),
-      (text, prev) => {
-        const from = typeof prev === "string" ? prev : lastContent;
-        if (text === from) return;
-        if (isEvalNoopChange(from, text)) {
+      () => ({ key: readDocumentKey(), text: readContent() }),
+      (cur, prev) => {
+        const text = cur.text;
+        const from =
+          prev && typeof prev.text === "string" ? prev.text : lastContent;
+        const keyChanged = documentKeyChanged(cur.key, prev?.key);
+        if (text === from && !keyChanged) return;
+        if (!keyChanged && isEvalNoopChange(from, text)) {
           void loadContent(text, { skip: true });
           return;
         }
-        // Always soft-rebind for in-session edits (transform / attrs / style).
+        if (keyChanged) {
+          // Browse (or host) switched documents — hard load + re-fit camera.
+          hasFitted = false;
+          void loadContent(text, { soft: false });
+          return;
+        }
+        // Same document: soft-rebind for in-session edits (transform / attrs).
         // Hard loadSvg was clearing studio extraDefs and made 定义集 solids
         // vanish until the tree selection was clicked again.
         void loadContent(text, { soft: true });
@@ -105,20 +136,23 @@ export function useHostDocumentLoad(options: {
 
   function watchAssetsAndBase(): void {
     watch(
-      () => readAssetUrls(),
-      () => {
+      () => ({ key: readDocumentKey(), assets: readAssetUrls() }),
+      (cur, prev) => {
         if (!options.getApi() || !readContent()) return;
-        // Sidecar map often arrives after first mount (file switch) — re-fit
-        // so the camera is not stuck on an empty / wrong first bind.
+        // Document switch hard-load already picks up the new sidecar map.
+        if (documentKeyChanged(cur.key, prev?.key)) return;
+        // Sidecar map often arrives after first mount — re-fit so the camera
+        // is not stuck on an empty / wrong first bind.
         hasFitted = false;
         void loadContent(readContent(), { soft: true });
       },
       { deep: true }
     );
     watch(
-      () => readBaseUrl(),
-      () => {
+      () => ({ key: readDocumentKey(), base: readBaseUrl() }),
+      (cur, prev) => {
         if (!options.getApi() || !readContent()) return;
+        if (documentKeyChanged(cur.key, prev?.key)) return;
         hasFitted = false;
         void loadContent(readContent(), { soft: true });
       }

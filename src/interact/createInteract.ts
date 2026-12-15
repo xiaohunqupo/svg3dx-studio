@@ -711,8 +711,7 @@ export class InteractViewport {
       await this.syncExtraDefsForView({ reload: false });
     }
     const result = await this.viewer.loadSvg(svgText, options);
-    this.reapplyHighlight();
-    this.reapplyDrill();
+    // Highlight / drill rebind via onResult → afterViewerResult.
     await this.ensureExtraDefForCurrentView();
     return result;
   }
@@ -733,8 +732,7 @@ export class InteractViewport {
     this.viewer.setHelperFrame(null);
     await this.syncExtraDefsForView({ reload: false });
     const result = await this.viewer.applySvg(svgText, options);
-    this.reapplyHighlight();
-    this.reapplyDrill();
+    // Highlight / drill rebind via onResult → afterViewerResult.
     await this.ensureExtraDefForCurrentView();
     return result;
   }
@@ -747,8 +745,7 @@ export class InteractViewport {
     this.viewer.setHelperFrame(null);
     await this.syncExtraDefsForView({ reload: false });
     const result = await this.viewer.setParams(params);
-    this.reapplyHighlight();
-    this.reapplyDrill();
+    // Highlight / drill rebind via onResult → afterViewerResult.
     await this.ensureExtraDefForCurrentView();
     return result;
   }

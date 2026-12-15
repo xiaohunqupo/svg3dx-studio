@@ -13,6 +13,11 @@ import { readViewportBackground } from "@/utils/viewportTheme";
 const props = withDefaults(
   defineProps<{
     content: string;
+    /**
+     * Stable document id. When it changes, hard-reload via `loadSvg` so hosts
+     * can reuse one EmbedViewer across file switches (keeps display settings).
+     */
+    documentKey?: string | null;
     /** Prefer this `s3dx:model` id when evaluating / displaying. */
     model?: string;
     paramsEl?: HTMLElement | null;
@@ -24,6 +29,7 @@ const props = withDefaults(
     documentAssetUrls?: Record<string, string>;
   }>(),
   {
+    documentKey: undefined,
     model: undefined,
     paramsEl: null,
     background: undefined,
@@ -81,6 +87,7 @@ async function ensureViewer(): Promise<EmbedViewer | null> {
 
 const docLoad = useHostDocumentLoad({
   content: toRef(props, "content"),
+  documentKey: toRef(props, "documentKey"),
   documentBaseUrl: toRef(props, "documentBaseUrl"),
   documentAssetUrls: toRef(props, "documentAssetUrls"),
   getApi: () =>
@@ -103,7 +110,14 @@ async function loadContent(
 }
 
 onMounted(() => {
-  void loadContent(props.content);
+  // createViewer is async: parent may assign content/key while it is still
+  // in flight (watch would see getApi() === null and drop the load). Always
+  // finish with the latest props after the embed exists.
+  void (async () => {
+    await ensureViewer();
+    if (!host.value || !embed) return;
+    await docLoad.loadContent(props.content, { soft: false });
+  })();
 });
 
 docLoad.watchContent();
