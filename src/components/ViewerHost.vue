@@ -147,6 +147,19 @@ onBeforeUnmount(() => {
   embed = null;
 });
 
+// EmbedViewer methods are not patched onto the live instance by Vite HMR —
+// dispose and recreate so paint/ViewHelper fixes (and local viewer swaps) apply.
+// Edit's InteractHost already remounts; Browse keeps a standing host otherwise.
+if (import.meta.hot) {
+  const remountViewer = () => {
+    const text = props.content;
+    embed?.dispose();
+    embed = null;
+    void loadContent(text, { soft: false });
+  };
+  import.meta.hot.accept("svg3dx-viewer", remountViewer);
+}
+
 defineExpose({
   async reload() {
     await ensureViewer();
