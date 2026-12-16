@@ -93,6 +93,8 @@ export function useHostDocumentLoad(options: {
       lastContent = text;
       options.afterLoad?.();
     } catch (e) {
+      // HMR remount / newer load invalidated this attempt — do not toast.
+      if (seq !== loadSeq) return;
       options.onError?.(e instanceof Error ? e.message : String(e));
     }
   }
@@ -175,6 +177,9 @@ export function useHostDocumentLoad(options: {
   }
 
   function resetFit(): void {
+    // Invalidate in-flight loads so a late fitCamera:false cannot stick
+    // after HMR remount asked for a fresh fit.
+    loadSeq++;
     hasFitted = false;
   }
 

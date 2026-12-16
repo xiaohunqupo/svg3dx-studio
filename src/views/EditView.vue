@@ -3335,6 +3335,12 @@ onBeforeUnmount(() => {
   chatStore.setMountEl(null);
   clearGltfCache();
 });
+
+// Keep this page mounted when the viewer package hot-updates; InteractHost
+// remounts the viewport. Without this accept, Vite reloads EditView mid-recreate.
+if (import.meta.hot) {
+  import.meta.hot.accept("svg3dx-viewer", () => {});
+}
 </script>
 
 <template>

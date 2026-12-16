@@ -80,6 +80,10 @@ const transformMode = ref<TransformMode>("translate");
 const frameOnHighlight = ref(true);
 const drillCrumbs = ref<{ path: string; label: string; pending?: boolean }[]>([]);
 let interact: InteractViewport | null = null;
+/** HMR may replace the import binding; keep a mutable factory for remounts. */
+let createInteractImpl = createInteract;
+/** Drop overlapping ensureInteract() results from rapid HMR accepts. */
+let ensureGen = 0;
 /** Suppress re-entrant pick→select→highlight loops. */
 let applyingHighlight = false;
 
@@ -128,7 +132,8 @@ function onFrameOnHighlightToggle(): void {
 async function ensureInteract(): Promise<InteractViewport | null> {
   if (interact) return interact;
   if (!host.value) return null;
-  interact = await createInteract(host.value, {
+  const gen = ++ensureGen;
+  const created = await createInteractImpl(host.value, {
     paramsEl: props.paramsEl ?? undefined,
     background: resolveBackground(),
     model: props.model,
@@ -154,6 +159,11 @@ async function ensureInteract(): Promise<InteractViewport | null> {
       emit("editSection", { path });
     },
   });
+  if (!host.value || gen !== ensureGen) {
+    created.dispose();
+    return null;
+  }
+  interact = created;
   interact.setFrameOnHighlight(frameOnHighlight.value);
   emit("ready", interact);
   emit("spaceReady");
@@ -218,7 +228,7 @@ async function loadContent(
   text: string,
   options: { soft?: boolean; skip?: boolean } = {}
 ): Promise<void> {
-  await ensureInteract();
+  if (!(await ensureInteract())) return;
   await docLoad.loadContent(text, options);
 }
 
@@ -256,12 +266,15 @@ onBeforeUnmount(() => {
 });
 
 // Class methods on InteractViewport are not patched onto the live instance by
-// Vite HMR — dispose and recreate so helper-frame / drill fixes take effect.
+// Vite HMR — take the new module's createInteract and recreate.
 if (import.meta.hot) {
-  const remountInteract = () => {
+  const remountInteract = (mod?: unknown) => {
+    const next = mod as { createInteract?: typeof createInteract } | undefined;
+    if (next?.createInteract) createInteractImpl = next.createInteract;
     const text = props.content;
     interact?.dispose();
     interact = null;
+    docLoad.resetFit();
     void loadContent(text);
   };
   import.meta.hot.accept("@/interact", remountInteract);

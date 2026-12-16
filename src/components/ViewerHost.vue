@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
 import {
   createViewer,
   type EmbedViewer,
@@ -27,6 +27,12 @@ const props = withDefaults(
     documentBaseUrl?: string;
     /** Local sidecar map: relative href → blob URL. */
     documentAssetUrls?: Record<string, string>;
+    /**
+     * When false, the host may be `visibility:hidden` (Browse warm mount).
+     * WebGL does not preserve the drawing buffer — re-paint when becoming
+     * visible again (Edit stays true).
+     */
+    active?: boolean;
   }>(),
   {
     documentKey: undefined,
@@ -35,6 +41,7 @@ const props = withDefaults(
     background: undefined,
     documentBaseUrl: undefined,
     documentAssetUrls: undefined,
+    active: true,
   }
 );
 
@@ -54,6 +61,10 @@ const emit = defineEmits<{
 
 const host = ref<HTMLElement | null>(null);
 let embed: EmbedViewer | null = null;
+/** HMR may replace the import binding; keep a mutable factory for remounts. */
+let createViewerImpl = createViewer;
+/** Drop overlapping ensureViewer() results from rapid HMR accepts. */
+let ensureGen = 0;
 
 function resolveBackground(): number | string {
   return props.background ?? readViewportBackground();
@@ -63,10 +74,24 @@ function syncBackground(): void {
   embed?.setBackground(resolveBackground());
 }
 
+/**
+ * Re-apply backdrop and redraw after CSS hide (drawing buffer may be gone).
+ * Wait for Vue to drop `visibility:hidden` so the frame is actually presented.
+ */
+function refreshWhenShown(): void {
+  if (!embed || props.active === false) return;
+  syncBackground();
+  void nextTick(() => {
+    if (!embed || props.active === false) return;
+    embed.renderNow();
+  });
+}
+
 async function ensureViewer(): Promise<EmbedViewer | null> {
   if (embed) return embed;
   if (!host.value) return null;
-  const created = await createViewer(host.value, {
+  const gen = ++ensureGen;
+  const created = await createViewerImpl(host.value, {
     paramsEl: props.paramsEl ?? undefined,
     background: resolveBackground(),
     model: props.model,
@@ -74,8 +99,8 @@ async function ensureViewer(): Promise<EmbedViewer | null> {
     onResult: (r) => emit("result", r),
     onWarnings: (w) => w.forEach((m) => console.warn("[svg3dx]", m)),
   });
-  // File switch may unmount while createViewer is still awaiting.
-  if (!host.value) {
+  // File switch / newer HMR accept may unmount while createViewer is awaiting.
+  if (!host.value || gen !== ensureGen) {
     created.dispose();
     return null;
   }
@@ -105,8 +130,11 @@ async function loadContent(
   text: string,
   options: { soft?: boolean; skip?: boolean } = {}
 ): Promise<void> {
-  await ensureViewer();
+  if (!(await ensureViewer())) return;
   await docLoad.loadContent(text, options);
+  // Load often finishes while Browse still has visibility:hidden; the active
+  // watch will refreshWhenShown. If already visible, paint with the new scene.
+  if (props.active) refreshWhenShown();
 }
 
 onMounted(() => {
@@ -117,6 +145,7 @@ onMounted(() => {
     await ensureViewer();
     if (!host.value || !embed) return;
     await docLoad.loadContent(props.content, { soft: false });
+    if (props.active) refreshWhenShown();
   })();
 });
 
@@ -138,6 +167,15 @@ watch(
   }
 );
 
+watch(
+  () => props.active,
+  (on, was) => {
+    // Browse: visibility:hidden → visible. IntersectionObserver still reports
+    // intersecting, so the viewer never invalidates on its own.
+    if (on && was === false) refreshWhenShown();
+  }
+);
+
 watch(locale, (loc) => {
   embed?.setLocale(loc);
 });
@@ -148,16 +186,17 @@ onBeforeUnmount(() => {
 });
 
 // EmbedViewer methods are not patched onto the live instance by Vite HMR —
-// dispose and recreate so paint/ViewHelper fixes (and local viewer swaps) apply.
-// Edit's InteractHost already remounts; Browse keeps a standing host otherwise.
+// take the new module's createViewer and recreate. Browse keeps a standing
+// host across file switches, so without this it would keep the old paint path.
 if (import.meta.hot) {
-  const remountViewer = () => {
+  import.meta.hot.accept("svg3dx-viewer", (mod) => {
+    if (mod?.createViewer) createViewerImpl = mod.createViewer;
     const text = props.content;
     embed?.dispose();
     embed = null;
+    docLoad.resetFit();
     void loadContent(text, { soft: false });
-  };
-  import.meta.hot.accept("svg3dx-viewer", remountViewer);
+  });
 }
 
 defineExpose({

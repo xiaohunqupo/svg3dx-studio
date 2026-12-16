@@ -300,6 +300,13 @@ onBeforeUnmount(() => {
   clearGltfCache();
 });
 
+// Keep this page mounted when the viewer package hot-updates; ViewerHost
+// remounts the EmbedViewer. Without this accept, Vite reloads BrowseView and
+// races the host recreate.
+if (import.meta.hot) {
+  import.meta.hot.accept("svg3dx-viewer", () => {});
+}
+
 watch(
   () => store.activeId,
   (id) => {
@@ -544,6 +551,7 @@ async function onMainDrop(e: DragEvent): Promise<void> {
                 <ViewerHost
                   class="viewport-viewer"
                   :class="{ 'is-hidden': !showViewerSurface }"
+                  :active="showViewerSurface"
                   :content="previewContent"
                   :document-key="previewFileId"
                   :document-base-url="previewBaseUrl"
