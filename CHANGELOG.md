@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.17] - 2026-12-16
+
+Requires `svg3dx-viewer@^0.2.17` and `svg3dx-ffi-wasm@^0.2.12`.
+
+### Added
+
+- Nested `<s3dx:svg3dx>` recipes: schema / types / tree / attr tips / i18n; BrowseView / EditView resolve sibling library docs via temporary blob URLs; browser import keeps real sidecars only (nested recipes resolve as library docs at preview); local samples `parts` directory listing
+
+### Fixed
+
+- ViewerHost Vite HMR for `svg3dx-viewer`: dispose and rebuild embed on hot update so paint / ViewHelper fixes and local viewer swaps apply in dev
+- InteractHost / viewer host rebuild behavior under Vite HMR
+
+### Changed
+
+- Depends on `svg3dx-viewer@^0.2.17` and `svg3dx-ffi-wasm@^0.2.12` (nested recipes, overlay composer pass)
+- GitHub Pages and Copilot Worker publish from `release/0.2.17`
+
 ## [0.2.16] - 2026-12-15
 
 Requires `svg3dx-viewer@^0.2.16` and `svg3dx-ffi-wasm@^0.2.11`.
@@ -273,6 +291,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.17]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.16...v0.2.17
 [0.2.16]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.15...v0.2.16
 [0.2.15]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.14...v0.2.15
 [0.2.14]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.13...v0.2.14
