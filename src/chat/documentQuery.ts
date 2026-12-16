@@ -121,6 +121,7 @@ const KIND_ATTRS: Record<string, string[]> = {
     "miterLimit",
   ],
   gltf: ["href"],
+  svg3dx: ["href", "model", "params"],
   group: [],
   use: ["href"],
   model: ["id", "mode", "active"],
@@ -364,6 +365,15 @@ const KIND_NOTES: Record<
     children: "One s3dx:path when form=child.",
   },
   gltf: { coords: "External triangle asset. href is a document-relative path such as assets/model.glb." },
+  svg3dx: {
+    coords:
+      "Nested svg3dx recipe. href is a document-relative .svg3dx/.svg path (not .svg3dxz). model is the bare id of a child <s3dx:model>. Optional params injects CSS-like --name:value overrides into the child root.",
+    params: {
+      href: "Document-relative path to another .svg3dx (or 3D-enabled .svg).",
+      model: "Bare id of a <s3dx:model> in the child document.",
+      params: "Optional --name:value; … declarations evaluated in the parent scope.",
+    },
+  },
   group: {
     coords: "Definition group under defs. A model shows it with s3dx:use href=\"#id\".",
   },
@@ -1292,6 +1302,7 @@ const REQUIRED_PARAMS: Record<string, readonly string[]> = {
   prism: ["sides", "radius", "height"],
   use: ["href"],
   gltf: ["href"],
+  svg3dx: ["href", "model"],
   material: ["id"],
   texture: ["id", "fn"],
 };

@@ -22,7 +22,8 @@ export type GeometryKind =
   | "loft"
   | "sweep"
   | "pipe"
-  | "gltf";
+  | "gltf"
+  | "svg3dx";
 
 /** Bool / logic / loop containers (draft §5–7). */
 export type ContainerKind =

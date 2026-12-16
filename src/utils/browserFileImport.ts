@@ -215,6 +215,12 @@ function matchingDocsForAsset(
   return candidates.filter((d) => d.browseFolder.length === maxLen);
 }
 
+/**
+ * Plan folder / multi-file import.
+ * Only real sidecars (glTF / images / …) are attached here.
+ * Nested `<s3dx:svg3dx>` recipes stay as library documents and are resolved
+ * at preview time (see `nestedRecipeResolve.ts`).
+ */
 export function planBrowserImport(
   items: BrowserImportItem[]
 ): PlannedBrowserImport {
@@ -235,7 +241,6 @@ export function planBrowserImport(
 
   const assets: PlannedAssetImport[] = [];
   for (const item of items) {
-    // Include image / .bin sidecars — not only glTF (e.g. materials-maps textures).
     if (!isSidecarAssetFileName(item.file.name)) continue;
     const relativePath = item.relativePath.replace(/\\/g, "/");
     const targets = matchingDocsForAsset(docs, relativePath);

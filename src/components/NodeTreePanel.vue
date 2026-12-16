@@ -1393,6 +1393,8 @@ function kindIcon(kind: string): Component {
       return SweepIcon;
     case "gltf":
       return LayersIcon;
+    case "svg3dx":
+      return Link1Icon;
     case "group":
       return GroupIcon;
     case "bool-union":
@@ -1424,7 +1426,7 @@ function geometryIcon(inst: GeometryInstruction): Component {
     if (inst.op === "subtract") return BoolSubtractIcon;
     return BoolIntersectIcon;
   }
-  if (inst.type === "instance") return Link1Icon;
+  if (inst.type === "instance" || inst.type === "svg3dx_ref") return Link1Icon;
   return kindIcon(inst.kind);
 }
 
@@ -2120,6 +2122,8 @@ function labelOf(inst: GeometryInstruction, useId?: string): string {
       return elementLabel(`bool-${inst.op}`);
     case "instance":
       return useId?.trim() || (inst.group_id ? `#${inst.group_id}` : "");
+    case "svg3dx_ref":
+      return inst.id?.trim() || elementLabel("svg3dx");
     default:
       return "?";
   }

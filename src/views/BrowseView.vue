@@ -31,6 +31,10 @@ import {
   putDocumentAsset,
 } from "@/utils/documentAssets";
 import {
+  buildLibraryNestedRecipeUrls,
+  revokeEphemeralNestedRecipeUrls,
+} from "@/utils/nestedRecipeResolve";
+import {
   fetchOfficialSamples,
   preferredSampleName,
 } from "@/utils/officialSamples";
@@ -140,6 +144,7 @@ async function schedulePreviewLoad(fileId: string | null): Promise<void> {
 
   if (!fileId) {
     // Clear scene after hide; EmbedViewer stays mounted for the next selection.
+    revokeEphemeralNestedRecipeUrls();
     previewContent.value = "";
     previewFileId.value = "";
     previewAssets.value = {};
@@ -169,6 +174,17 @@ async function schedulePreviewLoad(fileId: string | null): Promise<void> {
     return;
   }
   if (seq !== previewSeq || store.activeId !== fileId) return;
+
+  // Nested <s3dx:svg3dx> recipes: ephemeral blob URLs from sibling library docs.
+  const nested = buildLibraryNestedRecipeUrls(
+    file.content,
+    getBrowseFolder(file),
+    store.files,
+    assets
+  );
+  if (Object.keys(nested).length) {
+    assets = { ...assets, ...nested };
+  }
 
   // documentKey + content change → hard loadSvg on the existing EmbedViewer.
   previewFileId.value = fileId;
@@ -275,6 +291,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   previewSeq += 1;
+  revokeEphemeralNestedRecipeUrls();
   window.removeEventListener("pointermove", onResizeMove);
   window.removeEventListener("pointerup", stopResize);
   window.removeEventListener("pointercancel", stopResize);
@@ -372,8 +389,13 @@ async function importItems(items: BrowserImportItem[]): Promise<void> {
       attachedNames.push(asset.file.name);
     }
     if (attached > 0) {
+      const unique = [...new Set(attachedNames)];
+      const names =
+        unique.length <= 8
+          ? unique.join(", ")
+          : `${unique.slice(0, 8).join(", ")}…`;
       MessagePlugin.success(
-        t("app.gltfAttached", { name: attachedNames.join(", ") })
+        t("browse.assetsAttached", { n: unique.length, names })
       );
     }
   }

@@ -1,4 +1,5 @@
 import { ref, watch, type Ref } from "vue";
+import type { StudioDocument } from "@/repos/types";
 import {
   buildDocumentAssetUrls,
   defaultAssetHref,
@@ -10,13 +11,31 @@ import {
   type DocumentAssetEntry,
   type DocumentAssetRecord,
 } from "@/utils/documentAssets";
+import { getBrowseFolder } from "@/utils/browserFileImport";
+import {
+  buildLibraryNestedRecipeUrls,
+  revokeEphemeralNestedRecipeUrls,
+} from "@/utils/nestedRecipeResolve";
+
+export type DocumentAssetsNestContext = {
+  /** Draft / document XML used to discover `<s3dx:svg3dx href>`. */
+  content: () => string;
+  /** Full library — sibling docs supply nested recipes at preview time. */
+  files: () => StudioDocument[];
+};
 
 /**
  * Blob-URL map + attach/export helpers for the active Studio document.
  * Clears the map synchronously when `fileId` changes so hosts never bind the
  * previous document's sidecars during the async refresh window.
+ *
+ * When `nest` is provided, nested `<s3dx:svg3dx>` recipes are resolved to
+ * ephemeral blob URLs from sibling library documents (not persisted sidecars).
  */
-export function useDocumentAssets(fileId: Ref<string | null | undefined>) {
+export function useDocumentAssets(
+  fileId: Ref<string | null | undefined>,
+  nest?: DocumentAssetsNestContext
+) {
   const documentAssetUrls = ref<Record<string, string>>({});
   const documentAssetEntries = ref<DocumentAssetEntry[]>([]);
   let refreshSeq = 0;
@@ -25,22 +44,40 @@ export function useDocumentAssets(fileId: Ref<string | null | undefined>) {
     const id = fileId.value;
     const seq = ++refreshSeq;
     if (!id) {
+      revokeEphemeralNestedRecipeUrls();
       documentAssetUrls.value = {};
       documentAssetEntries.value = [];
       return;
     }
-    const [next, entries] = await Promise.all([
+    const [persisted, entries] = await Promise.all([
       buildDocumentAssetUrls(id),
       listDocumentAssetEntries(id),
     ]);
     // Ignore stale refreshes after a fast file switch.
     if (seq !== refreshSeq || fileId.value !== id) return;
+
+    let next = persisted;
+    if (nest) {
+      const files = nest.files();
+      const doc = files.find((f) => f.id === id);
+      const nested = buildLibraryNestedRecipeUrls(
+        nest.content(),
+        doc ? getBrowseFolder(doc) : "",
+        files,
+        persisted
+      );
+      if (Object.keys(nested).length) {
+        next = { ...persisted, ...nested };
+      }
+    }
+
     documentAssetUrls.value = next;
     documentAssetEntries.value = entries;
   }
 
   function clearDocumentAssetUrls(): void {
     refreshSeq++;
+    revokeEphemeralNestedRecipeUrls();
     documentAssetUrls.value = {};
     documentAssetEntries.value = [];
   }

@@ -209,7 +209,15 @@ export function mimeForAssetPath(path: string): string {
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
   if (lower.endsWith(".webp")) return "image/webp";
   if (lower.endsWith(".ktx2")) return "image/ktx2";
+  if (lower.endsWith(".svg3dx") || lower.endsWith(".svg")) {
+    return "image/svg+xml; charset=utf-8";
+  }
   return "application/octet-stream";
+}
+
+/** Nested `<s3dx:svg3dx>` recipe files (not packages). */
+export function isNestedRecipeFileName(name: string): boolean {
+  return /\.(svg3dx|svg)$/i.test(name) && !/\.svg3dxz$/i.test(name);
 }
 
 export type PackageAssetInput = {

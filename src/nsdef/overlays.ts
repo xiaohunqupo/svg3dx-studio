@@ -18,6 +18,7 @@ const PLACEHOLDERS: Record<string, Record<string, string>> = {
   },
   path: { form: "segments" },
   gltf: { href: "assets/model.glb" },
+  svg3dx: { href: "parts/child.svg3dx", model: "solid-view" },
   material: { color: "#808080", metalness: "0", roughness: "0.5" },
 };
 

@@ -799,7 +799,10 @@ const {
   refreshDocumentAssetUrls,
   pickAndAttachGltf,
   listReferencedAssets,
-} = useDocumentAssets(activeFileId);
+} = useDocumentAssets(activeFileId, {
+  content: () => draftContent.value,
+  files: () => store.files,
+});
 const isPackageDocument = computed(() =>
   /\.svg3dxz$/i.test(file.value?.name ?? "")
 );

@@ -548,6 +548,7 @@ export const messages: Record<Locale, MessageTree> = {
       fetchingSamplesStatus: "正在获取官方示例…",
       samplesLoaded: "已获取 {n} 个官方示例",
       filesAdded: "已添加 {n} 个文件",
+      assetsAttached: "已挂接 {n} 个资源（{names}）",
       noSvgFiles:
         "未识别到 .svg / .svg3dx / .svg3dxz 文件（.glb/.gltf/贴图需先选中文档再挂接）",
       selectFileFirst: "请先选择文件",
@@ -1104,6 +1105,7 @@ export const messages: Record<Locale, MessageTree> = {
       fetchingSamplesStatus: "Fetching official samples…",
       samplesLoaded: "Loaded {n} official samples",
       filesAdded: "Added {n} files",
+      assetsAttached: "Attached {n} asset(s) ({names})",
       noSvgFiles:
         "No .svg / .svg3dx / .svg3dxz files found (.glb/.gltf/textures need an active document first)",
       gltfNeedsDocument:

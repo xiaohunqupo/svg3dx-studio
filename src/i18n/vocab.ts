@@ -43,6 +43,7 @@ export const ELEMENT_LABELS = {
   sweep: { zh: "扫掠体", en: "Sweep" },
   pipe: { zh: "圆管", en: "Pipe" },
   gltf: { zh: "glTF 引用", en: "glTF" },
+  svg3dx: { zh: "嵌套配方", en: "Nested svg3dx" },
   section: { zh: "截面", en: "Section" },
   "bool-union": { zh: "并集", en: "Union" },
   "bool-subtract": { zh: "差集", en: "Subtract" },

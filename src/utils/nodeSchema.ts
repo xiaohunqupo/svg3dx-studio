@@ -1213,6 +1213,11 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
     },
   ],
   gltf: [{ name: "href", placeholder: "assets/model.glb" }],
+  svg3dx: [
+    { name: "href", placeholder: "parts/child.svg3dx" },
+    { name: "model", placeholder: "solid-view" },
+    { name: "params", placeholder: "--D:80" },
+  ],
   /** Control-flow containers — draft §5. */
   if: [{ name: "test", placeholder: "true" }],
   "if-not": [{ name: "test", placeholder: "true" }],

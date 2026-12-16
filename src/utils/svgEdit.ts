@@ -94,6 +94,7 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
         <s3dx:path form="polyline" points="0 0 0  100 0 0  100 0 100"/>
       </s3dx:pipe>`,
   gltf: `<s3dx:gltf href="assets/model.glb"/>`,
+  svg3dx: `<s3dx:svg3dx href="parts/child.svg3dx" model="solid-view"/>`,
 };
 
 /** Empty pose socket (draft 0.2 role=locator). */
@@ -823,9 +824,10 @@ export const MODELING_MENU: AddChildMenuItem[] = [
   { kind: "pipe", labelZh: "圆管", labelEn: "Pipe" },
 ];
 
-/** External triangle asset — draft §3.2.5. */
+/** External triangle asset / nested recipe — draft §3.2.5 / §3.2.7. */
 export const ASSET_MENU: AddChildMenuItem[] = [
   { kind: "gltf", labelZh: "glTF 引用", labelEn: "glTF" },
+  { kind: "svg3dx", labelZh: "嵌套配方", labelEn: "Nested svg3dx" },
 ];
 
 /** Boolean ops — 并集 / 差集 / 交集. */

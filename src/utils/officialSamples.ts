@@ -25,7 +25,7 @@ const SAMPLES_API =
 const ASSETS_API =
   `https://api.github.com/repos/xiaohunqupo/svg3dx/contents/${SAMPLES_DIR}/assets?ref=main`;
 
-/** Document base for relative `s3dx:gltf` / image hrefs in official samples. */
+/** Document base for relative `s3dx:gltf` / image / nested recipe hrefs. */
 export const OFFICIAL_SAMPLES_BASE_URL =
   `https://raw.githubusercontent.com/xiaohunqupo/svg3dx/main/${SAMPLES_DIR}/`;
 
@@ -49,8 +49,8 @@ export type OfficialSample = {
   documentBaseUrl?: string;
   /**
    * Sidecars for the document. Packages: unzipped entries.
-   * Loose samples: shared `assets/*` referenced by the XML (so preview works
-   * without depending on a live documentBaseUrl fetch).
+   * Loose samples: shared `assets/*` only — nested `parts/*` resolve via
+   * `documentBaseUrl` at preview time (no import-time attach).
    */
   packageAssets?: OfficialSampleAsset[];
 };
@@ -145,6 +145,22 @@ async function downloadSamples(
   return samples.sort(sortSamples);
 }
 
+async function loadLocalSharedAssets(
+  draft: string
+): Promise<OfficialSampleAsset[]> {
+  try {
+    const res = await fetch(
+      `/svg3dx-samples/?list=assets&draft=${draft}`
+    );
+    if (!res.ok) return [];
+    const entries = (await res.json()) as GithubContentEntry[];
+    if (!Array.isArray(entries)) return [];
+    return await downloadSharedAssets(entries);
+  } catch {
+    return [];
+  }
+}
+
 /** Prefer local `samples/draft-*` during vite dev (sibling svg3dx repo). */
 async function fetchLocalSamples(): Promise<OfficialSample[] | null> {
   if (!import.meta.env.DEV) return null;
@@ -157,20 +173,7 @@ async function fetchLocalSamples(): Promise<OfficialSample[] | null> {
     const files = entries.filter(isSampleFile);
     if (!files.length) return null;
 
-    let sharedAssets: OfficialSampleAsset[] = [];
-    try {
-      const assetsRes = await fetch(
-        `/svg3dx-samples/?list=assets&draft=${draft}`
-      );
-      if (assetsRes.ok) {
-        const assetEntries = (await assetsRes.json()) as GithubContentEntry[];
-        if (Array.isArray(assetEntries)) {
-          sharedAssets = await downloadSharedAssets(assetEntries);
-        }
-      }
-    } catch {
-      /* Loose samples can still try documentBaseUrl. */
-    }
+    const sharedAssets = await loadLocalSharedAssets(draft);
 
     return downloadSamples(
       files,

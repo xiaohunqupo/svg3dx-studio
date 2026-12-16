@@ -114,11 +114,15 @@ export default defineConfig(({ command }) => ({
           const rel = decodeURIComponent(url.pathname);
           // Directory listing for local official-sample fetch (draft track).
           const listMode = url.searchParams.get("list");
-          if (listMode === "1" || listMode === "assets") {
+          if (listMode === "1" || listMode === "assets" || listMode === "parts") {
             const draft = url.searchParams.get("draft") || "0.2";
             const draftDir = path.join(samplesDir, `draft-${draft}`);
             const dir =
-              listMode === "assets" ? path.join(draftDir, "assets") : draftDir;
+              listMode === "assets"
+                ? path.join(draftDir, "assets")
+                : listMode === "parts"
+                  ? path.join(draftDir, "parts")
+                  : draftDir;
             if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
               res.statusCode = 404;
               res.end(JSON.stringify({ error: `missing ${dir}` }));
@@ -129,13 +133,17 @@ export default defineConfig(({ command }) => ({
               .filter((n) =>
                 listMode === "assets"
                   ? /\.(glb|gltf|png|jpe?g|webp)$/i.test(n)
-                  : /\.(svg3dx|svg|svg3dxz)$/i.test(n)
+                  : listMode === "parts"
+                    ? /\.(svg3dx|svg)$/i.test(n)
+                    : /\.(svg3dx|svg|svg3dxz)$/i.test(n)
               )
               .sort();
             const urlPrefix =
               listMode === "assets"
                 ? `/svg3dx-samples/draft-${draft}/assets`
-                : `/svg3dx-samples/draft-${draft}`;
+                : listMode === "parts"
+                  ? `/svg3dx-samples/draft-${draft}/parts`
+                  : `/svg3dx-samples/draft-${draft}`;
             res.setHeader("Content-Type", "application/json; charset=utf-8");
             res.end(
               JSON.stringify(
