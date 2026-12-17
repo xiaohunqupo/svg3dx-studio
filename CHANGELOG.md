@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.20] - 2026-12-17
+
+Requires `svg3dx-viewer@^0.2.20` and `svg3dx-ffi-wasm@^0.2.13`.
+
+### Added
+
+- Extrude `dir` in node schema / document-query attribute tips
+
+### Changed
+
+- Depends on `svg3dx-viewer@^0.2.20` (soft `applySvg` incremental scene patch) and `svg3dx-ffi-wasm@^0.2.13`
+- GitHub Pages and Copilot Worker publish from `release/0.2.20`
+
 ## [0.2.19] - 2026-12-17
 
 Requires `svg3dx-viewer@^0.2.19` and `svg3dx-ffi-wasm@^0.2.12`.
@@ -314,6 +327,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.20]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.19...v0.2.20
 [0.2.19]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.18...v0.2.19
 [0.2.18]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.17...v0.2.18
 [0.2.17]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.16...v0.2.17
