@@ -551,7 +551,6 @@ async function onMainDrop(e: DragEvent): Promise<void> {
                 <ViewerHost
                   class="viewport-viewer"
                   :class="{ 'is-hidden': !showViewerSurface }"
-                  :active="showViewerSurface"
                   :content="previewContent"
                   :document-key="previewFileId"
                   :document-base-url="previewBaseUrl"

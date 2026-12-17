@@ -784,7 +784,13 @@ async function onSourceCursorPath(path: string | null): Promise<void> {
 const bootstrapping = ref(true);
 
 const file = computed(() => store.getById(props.id) ?? null);
-const dirty = computed(() => file.value?.dirty || draftContent.value !== (file.value?.content ?? ""));
+// Compare LF forms: syncFromStore / CodeMirror always normalize CRLF, so raw
+// stored `\r\n` must not count as an unsaved edit.
+const dirty = computed(
+  () =>
+    !!file.value?.dirty ||
+    draftContent.value !== normalizeXmlNewlines(file.value?.content ?? "")
+);
 const pageReady = computed(() => store.ready && !!file.value && !bootstrapping.value);
 /** Draft 0.2 nsdef drives insert/inspector; 0.1 (and other) show an explicit hint. */
 const draftGate = computed(() => documentDraftGate(draftContent.value));
@@ -914,7 +920,7 @@ onMounted(async () => {
   window.addEventListener("keydown", onEditKeydown, true);
   bootstrapping.value = true;
   if (!store.ready) await store.hydrate();
-  syncFromStore();
+  await syncFromStore();
   await refreshDocumentAssetUrls();
   bootstrapping.value = false;
 
@@ -1663,7 +1669,7 @@ watch(
   () => props.id,
   () => {
     // InteractHost remount (`:key="file.id"`) → loadSvg clears glTF cache.
-    syncFromStore();
+    void syncFromStore();
   }
 );
 
@@ -1855,7 +1861,7 @@ function onEditKeydown(e: KeyboardEvent): void {
   }
 }
 
-function syncFromStore(): void {
+async function syncFromStore(): Promise<void> {
   const f = store.getById(props.id);
   if (!f) {
     MessagePlugin.warning(t("app.fileMissing"));
@@ -1866,7 +1872,12 @@ function syncFromStore(): void {
   historyReady = false;
   applyingHistory = true;
   // Keep LF so source offsets match CodeMirror (which always normalizes CRLF).
-  draftContent.value = normalizeXmlNewlines(f.content);
+  const normalized = normalizeXmlNewlines(f.content);
+  draftContent.value = normalized;
+  // Persist LF quietly so the next open matches draft without marking dirty.
+  if (f.content !== normalized) {
+    await store.updateContent(f.id, normalized, false);
+  }
   applyingHistory = false;
   resetHistory();
   selected.value = null;

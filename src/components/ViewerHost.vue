@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
+import { onBeforeUnmount, onMounted, ref, toRef, watch } from "vue";
 import {
   createViewer,
   type EmbedViewer,
@@ -27,12 +27,6 @@ const props = withDefaults(
     documentBaseUrl?: string;
     /** Local sidecar map: relative href → blob URL. */
     documentAssetUrls?: Record<string, string>;
-    /**
-     * When false, the host may be `visibility:hidden` (Browse warm mount).
-     * WebGL does not preserve the drawing buffer — re-paint when becoming
-     * visible again (Edit stays true).
-     */
-    active?: boolean;
   }>(),
   {
     documentKey: undefined,
@@ -41,7 +35,6 @@ const props = withDefaults(
     background: undefined,
     documentBaseUrl: undefined,
     documentAssetUrls: undefined,
-    active: true,
   }
 );
 
@@ -72,19 +65,6 @@ function resolveBackground(): number | string {
 
 function syncBackground(): void {
   embed?.setBackground(resolveBackground());
-}
-
-/**
- * Re-apply backdrop and redraw after CSS hide (drawing buffer may be gone).
- * Wait for Vue to drop `visibility:hidden` so the frame is actually presented.
- */
-function refreshWhenShown(): void {
-  if (!embed || props.active === false) return;
-  syncBackground();
-  void nextTick(() => {
-    if (!embed || props.active === false) return;
-    embed.renderNow();
-  });
 }
 
 async function ensureViewer(): Promise<EmbedViewer | null> {
@@ -132,9 +112,6 @@ async function loadContent(
 ): Promise<void> {
   if (!(await ensureViewer())) return;
   await docLoad.loadContent(text, options);
-  // Load often finishes while Browse still has visibility:hidden; the active
-  // watch will refreshWhenShown. If already visible, paint with the new scene.
-  if (props.active) refreshWhenShown();
 }
 
 onMounted(() => {
@@ -145,7 +122,6 @@ onMounted(() => {
     await ensureViewer();
     if (!host.value || !embed) return;
     await docLoad.loadContent(props.content, { soft: false });
-    if (props.active) refreshWhenShown();
   })();
 });
 
@@ -164,15 +140,6 @@ watch(
   [colorScheme, () => props.background],
   () => {
     syncBackground();
-  }
-);
-
-watch(
-  () => props.active,
-  (on, was) => {
-    // Browse: visibility:hidden → visible. IntersectionObserver still reports
-    // intersecting, so the viewer never invalidates on its own.
-    if (on && was === false) refreshWhenShown();
   }
 );
 
@@ -214,6 +181,11 @@ defineExpose({
 </script>
 
 <template>
+  <!--
+    Mount node is host-owned (Vue may rewrite className for Browse is-hidden).
+    createViewer keeps `.svg3dx-viewer-root` on an internal child so chrome CSS
+    stays scoped when the host class changes.
+  -->
   <div ref="host" class="viewer-host" />
 </template>
 

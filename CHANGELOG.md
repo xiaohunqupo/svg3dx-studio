@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- ViewerHost: drop `active` / `refreshWhenShown`; Browse may keep `visibility:hidden` warm-up — `svg3dx-viewer` now owns an internal `.svg3dx-viewer-root` and redraws on CSS reveal
+
 ## [0.2.17] - 2026-12-16
 
 Requires `svg3dx-viewer@^0.2.17` and `svg3dx-ffi-wasm@^0.2.12`.
