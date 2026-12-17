@@ -1115,7 +1115,10 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
       },
     },
   ],
-  extrude: [{ name: "length", placeholder: "100" }],
+  extrude: [
+    { name: "length", placeholder: "100" },
+    { name: "dir", placeholder: "0 0 1" },
+  ],
   revolve: [
     { name: "angle", placeholder: "360" },
     { name: "solid", placeholder: "true", boolean: true },

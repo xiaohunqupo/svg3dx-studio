@@ -98,7 +98,7 @@ const KIND_ATTRS: Record<string, string[]> = {
     "major",
   ],
   path: ["form", "points", "d"],
-  extrude: ["length"],
+  extrude: ["length", "dir"],
   revolve: ["angle", "solid"],
   loft: ["solid", "blend"],
   sweep: [
