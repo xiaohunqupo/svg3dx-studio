@@ -9,9 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.18] - 2026-12-17
+
+Requires `svg3dx-viewer@^0.2.18` and `svg3dx-ffi-wasm@^0.2.12`.
+
 ### Changed
 
 - ViewerHost: drop `active` / `refreshWhenShown`; Browse may keep `visibility:hidden` warm-up — `svg3dx-viewer` now owns an internal `.svg3dx-viewer-root` and redraws on CSS reveal
+- Depends on `svg3dx-viewer@^0.2.18` (viewer-root mount, CSS hide/show resize)
+- GitHub Pages and Copilot Worker publish from `release/0.2.18`
+
+### Fixed
+
+- EditView: normalize CRLF for dirty checks and persist LF back to the store
 
 ## [0.2.17] - 2026-12-16
 
@@ -295,6 +305,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.18]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.17...v0.2.18
 [0.2.17]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.16...v0.2.17
 [0.2.16]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.15...v0.2.16
 [0.2.15]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.14...v0.2.15
