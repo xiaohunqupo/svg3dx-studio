@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { trajectoryPathsToShow } from "../src/interact/drillNav";
 import {
   listPathChildPaths,
   pathValueFromDocument,
@@ -89,5 +90,55 @@ describe("trajectory pathValueFromDocument", () => {
     expect(value?.segments).toHaveLength(1);
     expect(value!.segments[0]!.tag).toBe("line");
     expect(value!.segments[0]!.to).toEqual([100, 0, 0]);
+  });
+});
+
+describe("trajectoryPathsToShow", () => {
+  const standaloneGroup = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
+  <defs>
+    <g id="g-single_rear" class="single_rear">
+      <s3dx:arc form="angles" radius="50" startAngle="0" angle="360"/>
+      <s3dx:path form="polyline" points="0 10 0  20 0 0"/>
+      <s3dx:path form="polyline" points="0 -10 0  -20 0 0"/>
+      <s3dx:arc form="angles" radius="30" startAngle="0" angle="90"/>
+    </g>
+  </defs>
+</svg>`;
+
+  it("does not red-overlay standalone path children under a plain group", () => {
+    // Drilling into g-single_rear used to treat every child <s3dx:path> as a
+    // sweep trajectory (red), while sibling arcs stayed default fill.
+    expect(
+      trajectoryPathsToShow(standaloneGroup, "defs:g-single_rear", null, null)
+    ).toEqual([]);
+    expect(
+      trajectoryPathsToShow(
+        standaloneGroup,
+        "defs:g-single_rear",
+        "defs:g-single_rear.1",
+        null
+      )
+    ).toEqual([]);
+  });
+
+  it("still overlays path children of sweep/pipe/loft", () => {
+    const loft = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:s3dx="urn:s3dx:draft:0.2">
+  <defs>
+    <g id="main">
+      <s3dx:loft>
+        <s3dx:section><circle r="10"/></s3dx:section>
+        <s3dx:path form="polyline" points="0 0 0  100 0 0"/>
+      </s3dx:loft>
+    </g>
+  </defs>
+</svg>`;
+    expect(trajectoryPathsToShow(loft, "defs:main.0", null, null)).toEqual([
+      "defs:main.0.1",
+    ]);
+    expect(
+      trajectoryPathsToShow(loft, null, "defs:main.0.1", null)
+    ).toEqual(["defs:main.0.1"]);
   });
 });

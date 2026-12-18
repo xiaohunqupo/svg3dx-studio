@@ -181,8 +181,10 @@ export function sectionPathsToShow(
 }
 
 /**
- * Sweep/pipe `<s3dx:path>` overlays for the current level / selection.
- * Paths are folded into the solid at eval — editor draws them like section wires.
+ * Sweep/pipe/loft `<s3dx:path>` overlays for the current level / selection.
+ * Those paths are folded into the solid at eval — editor draws them like
+ * section wires. Standalone `<s3dx:path>` under a plain group already become
+ * scene Lines (default fill); they must not get a red trajectory overlay.
  */
 export function trajectoryPathsToShow(
   document: string,
@@ -196,10 +198,12 @@ export function trajectoryPathsToShow(
   const addFor = (tip: string | null) => {
     if (!tip) return;
     if (isPathElementPath(document, tip)) {
-      out.add(tip);
+      // Only overlay when folded into a trajectory host (no eval Line).
+      if (trajectoryHostPath(document, tip)) out.add(tip);
       return;
     }
-    const host = trajectoryHostPath(document, tip) ?? tip;
+    const host = trajectoryHostPath(document, tip);
+    if (!host) return;
     for (const p of listPathChildPaths(document, host)) out.add(p);
   };
 
