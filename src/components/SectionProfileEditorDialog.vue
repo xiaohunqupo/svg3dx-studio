@@ -2475,18 +2475,25 @@ onBeforeUnmount(() => {
               :style="{ width: `${scaleBar.px}px` }"
             />
           </div>
-          <TipIconButton
-            class="frame-toggle"
-            variant="base"
-            shape="square"
-            size="small"
-            :theme="frameOnHighlight ? 'primary' : 'default'"
-            :aria-pressed="frameOnHighlight"
-            :tip="t('app.frameOnHighlight')"
-            @click="onFrameOnHighlightToggle"
-          >
-            <FrameHighlightIcon :size="16" />
-          </TipIconButton>
+          <!--
+            Anchor on a plain absolute host — TipIconButton's t-tooltip wrapper
+            sits in the flex-centered stage and would otherwise pin the control
+            to the canvas middle (right of origin).
+          -->
+          <div class="frame-toggle">
+            <TipIconButton
+              class="frame-toggle__btn"
+              variant="base"
+              shape="square"
+              size="small"
+              :theme="frameOnHighlight ? 'primary' : 'default'"
+              :aria-pressed="frameOnHighlight"
+              :tip="t('app.frameOnHighlight')"
+              @click="onFrameOnHighlightToggle"
+            >
+              <FrameHighlightIcon :size="16" />
+            </TipIconButton>
+          </div>
         </div>
         <input ref="textRef" class="hidden-text" aria-hidden="true" />
       </section>
@@ -2796,7 +2803,7 @@ onBeforeUnmount(() => {
   color: var(--td-text-color-secondary);
   font-variant-numeric: tabular-nums;
 }
-/* Match InteractHost / viewer settings btn (28×28, 16px icon). */
+/* Bottom-right of the stage (not the flex-centered tooltip reference). */
 .frame-toggle {
   position: absolute;
   right: 12px;
@@ -2804,10 +2811,15 @@ onBeforeUnmount(() => {
   z-index: 2;
   width: 28px;
   height: 28px;
-  min-width: 28px;
-  padding: 0;
 }
-.frame-toggle :deep(svg) {
+.frame-toggle__btn {
+  box-sizing: border-box;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  padding: 0 !important;
+}
+.frame-toggle__btn :deep(svg) {
   display: block;
   width: 16px;
   height: 16px;

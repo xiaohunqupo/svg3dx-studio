@@ -5,9 +5,12 @@ import {
   browseFitClipPlanes,
   createViewer,
   getPickData,
+  materialLibraryFromResult,
   matchesHighlight,
   pickPathFromObject,
+  refreshConstructSectionTransform,
   SelectionHighlight,
+  SVG3DX_CONSTRUCT_LIVE,
   type CreateViewerOptions,
   type EmbedViewer,
   type EvaluationResult,
@@ -38,6 +41,7 @@ import {
   createSectionProxy,
   isConstructSection,
   isSectionPath,
+  listSectionChildPaths,
   parentTreePath,
   sectionAncestorPath,
   SectionProxy,
@@ -1579,13 +1583,74 @@ export class InteractViewport {
   }
 
   private scheduleTransformPreview(): void {
-    if (!this.onTransformPreview) return;
     if (this.transformPreviewRaf) return;
     this.transformPreviewRaf = requestAnimationFrame(() => {
       this.transformPreviewRaf = 0;
+      // Construct section drag: rebuild parent solid in place (no document write).
+      this.refreshConstructSolidLive();
+      if (!this.onTransformPreview) return;
       const payload = this.readTransformPayload();
-      if (payload) this.onTransformPreview?.(payload);
+      if (payload) this.onTransformPreview(payload);
     });
+  }
+
+  /**
+   * While dragging a construct `<s3dx:section>`, swap the parent solid's
+   * geometry to match the live proxy pose (extrude/revolve/loft/sweep).
+   */
+  private refreshConstructSolidLive(): void {
+    const path = this.highlightPath;
+    if (!path || !this.document) return;
+    if (!isConstructSection(this.document, path)) return;
+    const proxy = this.sectionProxies.get(path);
+    if (!proxy || this.transform.object !== proxy.root) return;
+
+    const parentPath = parentTreePath(path);
+    if (!parentPath) return;
+    // Loft `params.sections` is section-only order (skips path siblings).
+    const sectionOrdinal = listSectionChildPaths(this.document, parentPath).indexOf(
+      path
+    );
+    if (sectionOrdinal < 0) return;
+
+    proxy.root.updateMatrix();
+    const transformM = matrix4ToMat4x3(proxy.root.matrix);
+    const solid = this.findConstructLiveRoot(parentPath);
+    if (!solid) return;
+    const library = materialLibraryFromResult(
+      this.viewer.getResult()?.materials
+    );
+    if (
+      refreshConstructSectionTransform(
+        solid,
+        sectionOrdinal,
+        transformM,
+        library
+      )
+    ) {
+      this.viewer.invalidate();
+    }
+  }
+
+  /** Shallowest scene object for `parentPath` tagged with construct live data. */
+  private findConstructLiveRoot(parentPath: string): THREE.Object3D | null {
+    const root = this.viewer.viewer.root;
+    let best: THREE.Object3D | null = null;
+    let bestDepth = Infinity;
+    root.traverse((obj) => {
+      if (!obj.userData?.[SVG3DX_CONSTRUCT_LIVE]) return;
+      const chain = this.chainFor(obj);
+      if (!this.inCurrentView(chain)) return;
+      const last = chain[chain.length - 1]?.path;
+      if (last !== parentPath) return;
+      let depth = 0;
+      for (let p = obj.parent; p; p = p.parent) depth += 1;
+      if (depth < bestDepth) {
+        bestDepth = depth;
+        best = obj;
+      }
+    });
+    return best;
   }
 
   private cancelTransformPreview(): void {
