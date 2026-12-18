@@ -28,7 +28,8 @@ export const SECTION_SHAPE_EDIT_TAGS = new Set([
 ]);
 
 const GEOM_ATTRS: Record<string, string[]> = {
-  path: ["d"],
+  // fill-rule: SVG paint on path (nonzero|evenodd); holes from multi-subpath `d`.
+  path: ["d", "fill-rule"],
   circle: ["cx", "cy", "r"],
   ellipse: ["cx", "cy", "rx", "ry"],
   rect: ["x", "y", "width", "height", "rx", "ry"],
@@ -896,7 +897,6 @@ export function buildShapeXml(
 const PROFILE_PRESENTATION_ATTRS = new Set([
   "fill",
   "fill-opacity",
-  "fill-rule",
   "stroke",
   "stroke-width",
   "stroke-opacity",

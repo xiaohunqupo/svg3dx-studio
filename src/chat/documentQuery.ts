@@ -97,7 +97,9 @@ const KIND_ATTRS: Record<string, string[]> = {
     "to",
     "major",
   ],
-  path: ["form", "points", "d"],
+  // `d` / `fill-rule`: also cover unprefixed SVG `<path>` under section
+  // (walk kind is `path`, same local name as s3dx:path).
+  path: ["form", "points", "d", "fill-rule"],
   extrude: ["length", "dir"],
   revolve: ["angle", "solid"],
   loft: ["solid", "blend"],
@@ -176,7 +178,7 @@ const KIND_ATTRS: Record<string, string[]> = {
     "strength",
   ],
   section: [],
-  "svg-path": ["d"],
+  "svg-path": ["d", "fill-rule"],
   "svg-circle": ["cx", "cy", "r"],
   circle: ["cx", "cy", "r"],
   "svg-rect": ["x", "y", "width", "height"],
@@ -325,8 +327,20 @@ const KIND_NOTES: Record<
   },
   path: {
     coords:
-      "form=segments uses child s3dx:line / s3dx:arc. form=polyline uses points as XYZ triplets.",
+      "form=segments uses child s3dx:line / s3dx:arc. form=polyline uses points as XYZ triplets. Under section, unprefixed SVG path uses d + optional fill-rule (nonzero|evenodd) for holed profiles.",
     children: "line and arc children when form=segments.",
+    params: {
+      "fill-rule":
+        "SVG paint on section profile paths: nonzero | evenodd (default nonzero). Multi-subpath d + evenodd makes holes.",
+    },
+  },
+  "svg-path": {
+    coords:
+      "SVG path under s3dx:section (profile in section XY). Multi-subpath d + fill-rule for holes.",
+    params: {
+      d: "SVG path data (M/L/H/V/Z; curves flattened for solids).",
+      "fill-rule": "nonzero | evenodd (default nonzero).",
+    },
   },
   extrude: {
     coords:
@@ -1266,6 +1280,8 @@ const ENUM_VALUES: Record<string, readonly string[]> = {
   "line.form": ["length", "ends"],
   "arc.form": ["angles", "ends", "three"],
   "path.form": ["polyline", "segments"],
+  "path.fill-rule": ["nonzero", "evenodd"],
+  "svg-path.fill-rule": ["nonzero", "evenodd"],
   "pipe.form": ["inline", "child"],
   "sweep.outerCorner": ["round", "bevel", "miter"],
   "sweep.innerCorner": ["round", "bevel", "miter"],

@@ -1042,6 +1042,26 @@ function childrenFromPathMarkup(
         ),
       ];
     }
+    // Must run before PRIMITIVE_KIND_SET: `section` is now a GeometryKind
+    // (standalone face), but SVG profile kids stay in the section editor only.
+    if (local === "section") {
+      const elemId = attrOf(attrs, "id") ?? undefined;
+      const classAttr = attrOf(attrs, "class");
+      return [
+        {
+          value: path,
+          label: elemId ?? elementLabel("section"),
+          children: undefined,
+          meta: {
+            kind: "geometry" as const,
+            icon: LayersIcon,
+            node: syntheticPrimitive("section", parentPath),
+            className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
+            action: "section-more" as const,
+          },
+        },
+      ];
+    }
     if (PRIMITIVE_KIND_SET.has(local) || LEGACY_PRIMITIVE_KINDS.has(local)) {
       const kind = local as GeometryKind;
       const elemId = attrOf(attrs, "id") ?? undefined;
@@ -1107,25 +1127,6 @@ function childrenFromPathMarkup(
             node: syntheticPrimitive(animKind, parentPath),
             animHint: animTreeHint(animKind, attrs),
             action: "geom-more" as const,
-          },
-        },
-      ];
-    }
-    if (local === "section") {
-      const elemId = attrOf(attrs, "id") ?? undefined;
-      const classAttr = attrOf(attrs, "class");
-      // Profile shapes live in the section editor dialog — keep the main tree leaf.
-      return [
-        {
-          value: path,
-          label: elemId ?? elementLabel("section"),
-          children: undefined,
-          meta: {
-            kind: "geometry" as const,
-            icon: LayersIcon,
-            node: syntheticPrimitive("section", parentPath),
-            className: classAttr?.split(/\s+/).filter(Boolean).join(" "),
-            action: "section-more" as const,
           },
         },
       ];

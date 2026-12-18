@@ -23,7 +23,9 @@ export type GeometryKind =
   | "sweep"
   | "pipe"
   | "gltf"
-  | "svg3dx";
+  | "svg3dx"
+  /** Standalone planar face (also construct child under extrude/…). */
+  | "section";
 
 /** Bool / logic / loop containers (draft §5–7). */
 export type ContainerKind =

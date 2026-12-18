@@ -29,6 +29,7 @@
  */
 
 import {
+  isConstructSection,
   listSectionChildPaths,
   parentTreePath,
   sectionAncestorPath,
@@ -154,7 +155,9 @@ export function mergeLocationChain(
 }
 
 /**
- * Section paths that need editor overlays for the current level / selection.
+ * Construct-section paths that need editor overlays for the current level /
+ * selection. Standalone assembly sections already have an evaluated face —
+ * no red profile proxy (it would desync when the face mesh is dragged).
  */
 export function sectionPathsToShow(
   document: string,
@@ -166,15 +169,17 @@ export function sectionPathsToShow(
   const out = new Set<string>();
   const level = scopePath ?? isolationLevel;
 
+  const add = (path: string | null | undefined) => {
+    if (path && isConstructSection(document, path)) out.add(path);
+  };
+
   if (level) {
-    for (const p of listSectionChildPaths(document, level)) out.add(p);
-    const section = sectionAncestorPath(document, level);
-    if (section) out.add(section);
+    for (const p of listSectionChildPaths(document, level)) add(p);
+    add(sectionAncestorPath(document, level));
   }
 
   if (selection) {
-    const section = sectionAncestorPath(document, selection);
-    if (section) out.add(section);
+    add(sectionAncestorPath(document, selection));
   }
 
   return [...out];

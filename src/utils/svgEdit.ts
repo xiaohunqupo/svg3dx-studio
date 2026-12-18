@@ -95,6 +95,10 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
       </s3dx:pipe>`,
   gltf: `<s3dx:gltf href="assets/model.glb"/>`,
   svg3dx: `<s3dx:svg3dx href="parts/child.svg3dx" model="solid-view"/>`,
+  // Standalone zero-thickness face (same element as construct profile child).
+  section: `<s3dx:section>
+          <circle cx="0" cy="0" r="50"/>
+        </s3dx:section>`,
 };
 
 /** Empty pose socket (draft 0.2 role=locator). */
@@ -822,6 +826,7 @@ export const MODELING_MENU: AddChildMenuItem[] = [
   { kind: "loft", labelZh: "放样体", labelEn: "Loft" },
   { kind: "sweep", labelZh: "扫掠体", labelEn: "Sweep" },
   { kind: "pipe", labelZh: "圆管", labelEn: "Pipe" },
+  { kind: "section", labelZh: "截面", labelEn: "Section" },
 ];
 
 /** External triangle asset / nested recipe — draft §3.2.5 / §3.2.7. */

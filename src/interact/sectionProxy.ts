@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import {
-  PlaneHelper,
   parseSectionShapes2D,
   setPickData,
   REVOLVE_DEFAULT_SECTION_XF,
@@ -21,8 +20,6 @@ import {
 import { pathDForCanvas, pointsForCanvas } from "@/utils/pathDEdit";
 import { collectParamSourceGroups } from "@/utils/paramScope";
 
-/** Light green fill for section XOY (distinct from selection gold / world blue-gray). */
-const SECTION_PLANE_COLOR = 0x86efac;
 /**
  * Editor guide wires (section profiles, sweep/pipe trajectories).
  * Red — distinct from selection orange.
@@ -89,14 +86,6 @@ function sectionTransformMatrix(
   return new THREE.Matrix4();
 }
 
-function planeSizeFor(parent: THREE.Object3D): number {
-  const box = new THREE.Box3().setFromObject(parent);
-  if (box.isEmpty()) return 120;
-  const s = box.getSize(new THREE.Vector3());
-  const m = Math.max(s.x, s.y, s.z, 40);
-  return Math.min(Math.max(m * 1.15, 80), 400);
-}
-
 export function parentTreePath(path: string): string | null {
   const i = path.lastIndexOf(".");
   if (i < 0) return null;
@@ -106,6 +95,29 @@ export function parentTreePath(path: string): string | null {
 export function isSectionPath(content: string, path: string | null | undefined): boolean {
   if (!path || !content) return false;
   return nodeKindAtPath(content, path)?.kind === "section";
+}
+
+/** Parent kinds whose `<s3dx:section>` is a construct profile (not a standalone face). */
+const CONSTRUCT_SECTION_PARENTS = new Set([
+  "extrude",
+  "revolve",
+  "loft",
+  "sweep",
+]);
+
+/**
+ * Section under extrude/revolve/loft/sweep — editor overlays + section-local
+ * helper frame. Standalone assembly sections are ordinary planar faces.
+ */
+export function isConstructSection(
+  content: string,
+  path: string | null | undefined
+): boolean {
+  if (!isSectionPath(content, path)) return false;
+  const parent = parentTreePath(path!);
+  if (!parent) return false;
+  const kind = nodeKindAtPath(content, parent)?.kind;
+  return !!kind && CONSTRUCT_SECTION_PARENTS.has(kind);
 }
 
 /** Nearest ancestor path that is a `<s3dx:section>`, or the path itself. */
@@ -242,29 +254,30 @@ function tagSectionProxy(
 }
 
 /**
- * Proxy Object3D for a `<s3dx:section>`: carries `s3dx:transform`, with a light-green
- * XOY plane (pose frame) as child, plus editor-only profile wires for 2D shapes.
+ * Proxy Object3D for a `<s3dx:section>`: carries `s3dx:transform` plus editor-only
+ * profile wires for 2D shapes. No XOY rectangle — the construct solid / standalone
+ * face already shows the plane; viewer AxesHelper uses `helperFrame` alone.
  * Parent under the construct solid so the gizmo edits section-local transform.
  */
 export class SectionProxy {
   readonly root: THREE.Group;
   readonly path: string;
   private readonly planeHost: THREE.Group;
-  private plane: PlaneHelper;
   private readonly profiles = new THREE.Group();
   private readonly profileByPath = new Map<string, THREE.Object3D>();
   /** Live attr resolver for transform + profile numbers (`var` / `calc`). */
   private evalToken: SectionTransformEvalToken | undefined;
 
   /**
-   * Section XY plane helper in the section's transform frame.
-   * Used for viewer AxesHelper + PlaneHelper while inside the section.
+   * Same Object3D TransformControls edits (`root`).
+   * Do not use the identity child host — lagging matrixWorld makes axes/plane
+   * fly to the parent origin for a frame while dragging.
    */
   get helperFrame(): THREE.Object3D {
-    return this.planeHost;
+    return this.root;
   }
 
-  constructor(path: string, size: number) {
+  constructor(path: string) {
     this.path = path;
     this.root = new THREE.Group();
     this.root.name = `section-proxy:${path}`;
@@ -273,20 +286,7 @@ export class SectionProxy {
     this.planeHost = new THREE.Group();
     this.planeHost.name = "section-pose-frame";
     this.planeHost.matrixAutoUpdate = false;
-    // Section pose frame only — world scale lives on the viewer PlaneHelper.
-    this.plane = new PlaneHelper(size, SECTION_PLANE_COLOR, {
-      showScaleBar: false,
-    });
-    this.plane.name = "section-xoy-plane";
-    // Soft fill — readable but not confused with selection gold.
-    const fill = this.plane.children.find(
-      (c) => (c as THREE.Mesh).isMesh
-    ) as THREE.Mesh | undefined;
-    if (fill?.material && !Array.isArray(fill.material)) {
-      (fill.material as THREE.MeshBasicMaterial).opacity = 0.2;
-    }
     this.profiles.name = "section-profiles";
-    this.planeHost.add(this.plane);
     this.planeHost.add(this.profiles);
     this.root.add(this.planeHost);
     tagSectionProxy(this.root, path);
@@ -297,20 +297,11 @@ export class SectionProxy {
   }
 
   /**
-   * Drawable objects for highlight — same as other nodes: selecting the section
-   * includes its children (profile wires); selecting a child is just that wire.
+   * Drawable objects for highlight — profile wires only (no plane mesh).
    */
   highlightObjects(path: string): THREE.Object3D[] {
     if (path === this.path) {
-      const objects: THREE.Object3D[] = [];
-      this.plane.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh) objects.push(mesh);
-        const line = obj as THREE.Line;
-        if (line.isLine) objects.push(line);
-      });
-      for (const profile of this.profileByPath.values()) objects.push(profile);
-      return objects;
+      return [...this.profileByPath.values()];
     }
     if (path.startsWith(`${this.path}.`)) {
       const objects: THREE.Object3D[] = [];
@@ -322,28 +313,9 @@ export class SectionProxy {
     return [];
   }
 
-  /**
-   * Dim the XOY plane when drilled into this section or a child.
-   * (Fill is already ~0.2 — generic ghost min() cannot make it fainter.)
-   */
-  setDrillDim(dimmed: boolean): void {
-    this.plane.traverse((obj) => {
-      obj.userData.drillGhost = dimmed;
-      const mesh = obj as THREE.Mesh;
-      if (mesh.isMesh && mesh.material && !Array.isArray(mesh.material)) {
-        const mat = mesh.material as THREE.MeshBasicMaterial;
-        mat.transparent = true;
-        mat.opacity = dimmed ? 0.05 : 0.2;
-        mat.needsUpdate = true;
-      }
-      const line = obj as THREE.Line;
-      if (line.isLine && line.material && !Array.isArray(line.material)) {
-        const mat = line.material as THREE.LineBasicMaterial;
-        mat.transparent = true;
-        mat.opacity = dimmed ? 0.28 : 0.95;
-        mat.needsUpdate = true;
-      }
-    });
+  /** Profile wires stay full opacity; plane rectangle was removed. */
+  setDrillDim(_dimmed: boolean): void {
+    // no-op — no section plane fill to dim
   }
 
   /** Place under `parent` using section attrs from the document. */
@@ -451,7 +423,6 @@ export class SectionProxy {
   dispose(): void {
     this.clearProfiles();
     this.root.removeFromParent();
-    this.plane.dispose();
   }
 }
 
@@ -461,7 +432,7 @@ export function createSectionProxy(
   parent: THREE.Object3D,
   evalToken?: SectionTransformEvalToken
 ): SectionProxy {
-  const proxy = new SectionProxy(path, planeSizeFor(parent));
+  const proxy = new SectionProxy(path);
   proxy.syncFromDocument(content, parent, evalToken);
   return proxy;
 }

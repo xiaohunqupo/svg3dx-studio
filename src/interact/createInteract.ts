@@ -36,6 +36,7 @@ import {
 } from "./drillNav";
 import {
   createSectionProxy,
+  isConstructSection,
   isSectionPath,
   parentTreePath,
   sectionAncestorPath,
@@ -1277,6 +1278,11 @@ export class InteractViewport {
     let proxy = this.sectionProxies.get(path);
     if (proxy && proxy.root.parent === parent) {
       if (refresh) {
+        // Mid-drag: TransformControls owns pose — syncFromDocument would snap
+        // back to XML and make the gizmo / axes fly away for a frame.
+        if (this.transform.dragging && this.transform.object === proxy.root) {
+          return proxy.root;
+        }
         // Profiles are rebuilt — drop ghost backups first or restore hits disposed lines.
         this.restoreGhostsUnder(proxy.root);
         proxy.syncFromDocument(
@@ -1418,11 +1424,12 @@ export class InteractViewport {
       return;
     }
 
-    // Section has no evaluated mesh — attach gizmo to its XOY plane proxy.
-    if (isSectionPath(this.document, path)) {
+    // Construct section has no evaluated mesh — attach gizmo to its pose proxy.
+    // Standalone assembly section is a planar face mesh (same as box / extrude).
+    if (path && isConstructSection(this.document, path)) {
       const proxy =
-        this.sectionProxies.get(path!)?.root ??
-        this.ensureSectionProxy(path!, false);
+        this.sectionProxies.get(path)?.root ??
+        this.ensureSectionProxy(path, false);
       if (!proxy) {
         this.transform.detach();
         this.transform.enabled = false;
@@ -1455,12 +1462,20 @@ export class InteractViewport {
       return;
     }
 
-    // Section 2D children are attr-driven overlays — no Object3D transform gizmo.
-    if (sectionAncestorPath(this.document, path)) {
-      this.transform.detach();
-      this.transform.enabled = false;
-      finish();
-      return;
+    // Construct-section 2D children are attr-driven overlays — no Object3D gizmo.
+    // Standalone section itself falls through to its evaluated face mesh.
+    {
+      const sectionPath = sectionAncestorPath(this.document, path);
+      if (
+        sectionPath &&
+        path !== sectionPath &&
+        isConstructSection(this.document, sectionPath)
+      ) {
+        this.transform.detach();
+        this.transform.enabled = false;
+        finish();
+        return;
+      }
     }
 
     let target: THREE.Object3D | null = null;
@@ -2202,10 +2217,11 @@ export class InteractViewport {
       // 定义集 direct child: hierarchy starts at world (parent of the named group).
       if (sel.startsWith("defs:") && !parentTreePath(sel)) return null;
 
-      // Section / 2D under section: keep the section XOY pose (not the construct).
+      // Construct section / its 2D: section XOY (not the revolve/extrude body).
+      // Standalone assembly section: parent frame, same as any other solid.
       if (this.document) {
         const sectionPath = sectionAncestorPath(this.document, sel);
-        if (sectionPath) {
+        if (sectionPath && isConstructSection(this.document, sectionPath)) {
           this.ensureSectionProxy(sectionPath, false);
           const frame = this.sectionProxies.get(sectionPath)?.helperFrame;
           if (frame) return frame;
@@ -2230,7 +2246,7 @@ export class InteractViewport {
     if (!scope) return null;
     // Formal enter into `defs:id` → that group's frame (parent for its children).
     // Soft-select of a bare defs group no longer sets scope (see levelAfterSelect).
-    if (this.document && isSectionPath(this.document, scope)) {
+    if (this.document && isConstructSection(this.document, scope)) {
       this.ensureSectionProxy(scope, false);
       return (
         this.sectionProxies.get(scope)?.helperFrame ?? this.frameFor(scope)
@@ -2240,10 +2256,10 @@ export class InteractViewport {
   }
 
   /**
-   * Section plane + profile wires are editor overlays (not eval meshes).
-   * While the section overlay is shown, the plane and **all** profile paths stay
-   * opaque together — never ghost profiles with the construct solid. Selection
-   * / highlight picks which path is active; visibility stays shared.
+   * Section profile wires are editor overlays (not eval meshes).
+   * While the section overlay is shown, **all** profile paths stay opaque —
+   * never ghost them with the construct solid. Selection / highlight picks
+   * which path is active; visibility stays shared.
    */
   private revealSectionOverlays(scope: string | null): void {
     if (!scope) return;
@@ -2641,8 +2657,8 @@ export class InteractViewport {
   }
 
   private frameFor(path: string): THREE.Object3D | null {
-    // Section pose frame when the path is a section (parent of 2D profiles).
-    if (isSectionPath(this.document, path)) {
+    // Construct section pose (parent of 2D profiles). Standalone section = mesh.
+    if (isConstructSection(this.document, path)) {
       this.ensureSectionProxy(path, false);
       const frame = this.sectionProxies.get(path)?.helperFrame;
       if (frame) return frame;
@@ -2707,9 +2723,10 @@ export class InteractViewport {
       this.highlight.clear();
       return;
     }
-    // Section / its 2D children: overlay plane + profile wires (no eval mesh).
+    // Construct section / its 2D: overlay profile wires (no eval mesh).
+    // Standalone section highlights its planar face like other solids.
     const sectionPath = sectionAncestorPath(this.document, path);
-    if (sectionPath) {
+    if (sectionPath && isConstructSection(this.document, sectionPath)) {
       // refresh=false: keep existing profile Lines so line-color highlight sticks.
       this.ensureSectionProxy(sectionPath, false);
       const objects =
@@ -2801,6 +2818,9 @@ export class InteractViewport {
    * steal the camera every sample.
    */
   afterViewerResult(): void {
+    // Soft rebind during a section/trajectory drag would dispose the attached
+    // Object3D and reset pose from XML — gizmo flies then snaps. Defer.
+    if (this.transform.dragging) return;
     this.applyVisibility();
     this.reapplyHighlight();
   }
