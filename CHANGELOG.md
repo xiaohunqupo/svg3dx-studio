@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.22] - 2026-12-19
+
+Requires `svg3dx-viewer@^0.2.22` and `svg3dx-ffi-wasm@^0.2.14`.
+
+### Added
+
+- Standalone `<s3dx:section>` as a planar face primitive (distinct from construct-section profile editors under extrude / revolve / loft / sweep)
+- `fill-rule` on `path` / `svg-path` for holed section contours
+- Live preview of construct-section transform drags (proxy transform refreshes parent solid geometry without writing the document)
+
+### Fixed
+
+- Trajectory path overlays skip standalone `<s3dx:path>` under ordinary groups (only folded sweep / pipe / loft trajectories get the red highlight)
+- SectionProfileEditorDialog frame-highlight toggle layout: tip wrapper no longer centers the toggle on the stage
+
+### Changed
+
+- Depends on `svg3dx-viewer@^0.2.22` (section contours / live construct) and `svg3dx-ffi-wasm@^0.2.14`
+- GitHub Pages and Copilot Worker publish from `release/0.2.22`
+
 ## [0.2.21] - 2026-12-17
 
 Requires `svg3dx-viewer@^0.2.21` and `svg3dx-ffi-wasm@^0.2.13`.
