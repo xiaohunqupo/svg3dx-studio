@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Browse file list: double-click a document row to open the edit page
+
+### Fixed
+
+- Browse folder delete icons no longer inherit the open-folder brand color
+
 ### Changed
 
 - Faster first open on GitHub Pages: defer CopilotKit until the AI dock is opened, split a `tdesign` vendor chunk, and modulepreload only TDesign

@@ -572,6 +572,7 @@ export const messages: Record<Locale, MessageTree> = {
       removeFolderConfirm: "移除",
       removedFolder: "已移除文件夹（{n} 个文件）",
       edit: "编辑",
+      dblClickToEdit: "双击进入编辑页",
       openTitle: "打开 svg3dx 文件",
       dropCompact: "拖拽文件/文件夹到此处",
       dropHint: "支持 .svg / .svg3dx / .svg3dxz，可多选或选择整个文件夹",
@@ -1133,6 +1134,7 @@ export const messages: Record<Locale, MessageTree> = {
       removeFolderConfirm: "Remove",
       removedFolder: "Removed folder ({n} file(s))",
       edit: "Edit",
+      dblClickToEdit: "Double-click to open the edit page",
       openTitle: "Open svg3dx file",
       dropCompact: "Drop files or folders here",
       dropHint:

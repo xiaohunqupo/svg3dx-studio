@@ -103,6 +103,29 @@ function onEdit(id: string): void {
   nav.goEdit(id);
 }
 
+/** Browse file row: double-click opens the edit page for that document. */
+function onTreeLabelDblClick(
+  node: { data?: BrowseTreeNode },
+  ev: MouseEvent
+): void {
+  const meta = nodeData(node)?.meta;
+  if (meta?.kind !== "file" || !meta.fileId) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  window.getSelection()?.removeAllRanges();
+  if (props.activeId !== meta.fileId) emit("select", meta.fileId);
+  onEdit(meta.fileId);
+}
+
+/** Full browse-tree path; files also hint that double-click opens edit. */
+function browseNodeTitle(node: { data?: BrowseTreeNode; label?: string }): string {
+  const path = browseNodePath(node);
+  if (nodeData(node)?.meta.kind === "file") {
+    return `${path} — ${t("browse.dblClickToEdit")}`;
+  }
+  return path;
+}
+
 /** Destructive confirm: red confirm, cancel as safer default (TDesign danger pattern). */
 function openDangerConfirm(options: {
   header: string;
@@ -302,7 +325,8 @@ function removeFileById(fileId: string | undefined): void {
               'is-file': nodeData(node)?.meta.kind === 'file',
             }"
             :data-doc-id="nodeData(node)?.meta.fileId"
-            :title="browseNodePath(node)"
+            :title="browseNodeTitle(node)"
+            @dblclick="onTreeLabelDblClick(node, $event)"
           >
             <FolderIcon
               v-if="nodeData(node)?.meta.kind === 'folder'"
@@ -339,6 +363,7 @@ function removeFileById(fileId: string | undefined): void {
           >
             <t-tooltip :content="t('browse.edit')">
               <t-button
+                class="tree-action"
                 shape="square"
                 variant="text"
                 size="small"
@@ -349,6 +374,7 @@ function removeFileById(fileId: string | undefined): void {
             </t-tooltip>
             <t-tooltip :content="t('browse.removeFile')">
               <t-button
+                class="tree-action"
                 shape="square"
                 variant="text"
                 size="small"
@@ -367,6 +393,7 @@ function removeFileById(fileId: string | undefined): void {
           >
             <t-tooltip :content="t('browse.removeFolder')">
               <t-button
+                class="tree-action"
                 shape="square"
                 variant="text"
                 size="small"
@@ -456,6 +483,11 @@ function removeFileById(fileId: string | undefined): void {
   gap: 6px;
   min-width: 0;
   width: 100%;
+}
+
+.tree-label.is-file {
+  user-select: none;
+  cursor: pointer;
 }
 
 .tree-label.is-folder {
@@ -553,6 +585,11 @@ function removeFileById(fileId: string | undefined): void {
   align-items: center;
   gap: 2px;
   margin-left: 4px;
+}
+
+/* TDesign paints every open-row .t-icon brand blue, including action buttons. */
+:deep(.t-tree__operations .tree-action.t-button .t-icon) {
+  color: inherit;
 }
 
 :deep(.t-tree__operations:empty) {
