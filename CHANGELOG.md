@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.23] - 2026-12-21
+
+Requires `svg3dx-viewer@^0.2.24` and `svg3dx-ffi-wasm@^0.2.14`.
+
 ### Added
 
 - Browse file list: double-click a document row to open the edit page
@@ -20,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Faster first open on GitHub Pages: defer CopilotKit until the AI dock is opened, split a `tdesign` vendor chunk, and modulepreload only TDesign
+- Depends on `svg3dx-viewer@^0.2.24` (embedded preview visibility / anim stutter, loft end caps) and `svg3dx-ffi-wasm@^0.2.14`
+- GitHub Pages and Copilot Worker publish from `release/0.2.23`
 
 ## [0.2.22] - 2026-12-19
 
@@ -368,6 +374,8 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.23]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.22...v0.2.23
+[0.2.22]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.21...v0.2.22
 [0.2.21]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.20...v0.2.21
 [0.2.20]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.19...v0.2.20
 [0.2.19]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.18...v0.2.19
