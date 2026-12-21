@@ -7,7 +7,7 @@
  * import "svg3dx-studio/style.css";
  * installStudio(app, { documents, assets, navigation });
  * // AI defaults on. Hosts with their own assistant: { showAiAssistant: false }
- * // When enabled, mount <AiChatPanel /> at app root + import "@copilotkit/vue/styles.css".
+ * // When enabled, mount <AiChatPanel /> at app root (panel loads Copilot CSS itself).
  * ```
  */
 

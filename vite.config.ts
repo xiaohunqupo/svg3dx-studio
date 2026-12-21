@@ -233,7 +233,31 @@ export default defineConfig(({ command }) => ({
       },
     },
   },
-  build: { target: "esnext" },
+  build: {
+    target: "esnext",
+    // Entry `import()`s (Browse / AiChat) would otherwise preload AI and 3D
+    // graphs. Only TDesign is on the critical path.
+    modulePreload: {
+      resolveDependencies(_filename, deps) {
+        return deps.filter((d) =>
+          d.replaceAll("\\", "/").includes("tdesign-")
+        );
+      },
+    },
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const n = id.replaceAll("\\", "/");
+          if (
+            n.includes("/node_modules/tdesign-vue-next/") ||
+            n.includes("/node_modules/tdesign-icons-vue-next/")
+          ) {
+            return "tdesign";
+          }
+        },
+      },
+    },
+  },
   optimizeDeps: {
     // Keep viewer + CSG peers out of the dep optimizer so npm `overrides` on
     // `three-mesh-bvh` (pin 0.9.18 for three-bvh-csg) take effect without a

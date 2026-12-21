@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Faster first open on GitHub Pages: defer CopilotKit until the AI dock is opened, split a `tdesign` vendor chunk, and modulepreload only TDesign
+
 ## [0.2.22] - 2026-12-19
 
 Requires `svg3dx-viewer@^0.2.22` and `svg3dx-ffi-wasm@^0.2.14`.

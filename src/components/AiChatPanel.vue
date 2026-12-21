@@ -6,6 +6,7 @@ import {
   CopilotChatConfigurationProvider,
   CopilotKitProvider,
 } from "@copilotkit/vue/v2";
+import "@copilotkit/vue/styles.css";
 import { buildStudioLlmHeaders } from "@/chat/studioLlmTransport";
 import AiChatSidebarChrome from "@/components/AiChatSidebarChrome.vue";
 import StudioCopilotInner from "@/components/StudioCopilotInner.vue";
