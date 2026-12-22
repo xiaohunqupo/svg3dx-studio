@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.24] - 2026-12-22
+
+Requires `svg3dx-viewer@^0.2.25` and `svg3dx-ffi-wasm@^0.2.15`.
+
 ### Added
 
 - Browse can import unmatched `.glb` / `.gltf` as preview-only items (no edit, no recipe wrap)
@@ -17,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - glTF href inspector uses a folder icon button instead of a text button
+- Depends on `svg3dx-viewer@^0.2.25` (standalone glTF display, clip playback, Draco / meshopt) and `svg3dx-ffi-wasm@^0.2.15`
+- GitHub Pages and Copilot Worker publish from `release/0.2.24`
 
 ### Fixed
 
@@ -395,6 +401,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.24]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.23...v0.2.24
 [0.2.23]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.22...v0.2.23
 [0.2.22]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.21...v0.2.22
 [0.2.21]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.20...v0.2.21
