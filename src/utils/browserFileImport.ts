@@ -7,9 +7,11 @@
 import type { StudioDocument } from "@/repos/types";
 import {
   defaultAssetHref,
+  isGltfFileName,
   isSidecarAssetFileName,
   normalizeAssetPath,
 } from "@/utils/documentAssets";
+import { normalizeGltfSidecarUri } from "@/utils/gltfSidecarRefs";
 import { isSvg3dxzFileName, packageDisplayName } from "@/utils/svg3dxz";
 
 export const BROWSE_FOLDER_META_KEY = "browseFolder";
@@ -39,6 +41,8 @@ export type PlannedAssetImport = {
 export type PlannedBrowserImport = {
   docs: PlannedDocImport[];
   assets: PlannedAssetImport[];
+  /** Unmatched `.glb` / `.gltf` files opened as browse-only preview items. */
+  gltfPreviews: PlannedDocImport[];
 };
 
 export type BrowseTreeNode = {
@@ -78,6 +82,45 @@ export function withBrowseFolder(
   if (normalized) next[BROWSE_FOLDER_META_KEY] = normalized;
   else delete next[BROWSE_FOLDER_META_KEY];
   return Object.keys(next).length ? next : undefined;
+}
+
+/**
+ * Standalone glTF previews that reference this sidecar.
+ * Nested companions resolve against the deepest preview folder that contains them.
+ * A texture meant for an svg3dx document is left unmatched here.
+ */
+export function libraryGltfPreviewsForAsset(
+  files: readonly StudioDocument[],
+  assetRelativePath: string,
+  urisByPreviewId: ReadonlyMap<string, readonly string[]>
+): { ids: string[]; href: string } | null {
+  const relativePath = assetRelativePath.replace(/\\/g, "/");
+  const assetDir = normalizeBrowseFolder(dirnamePath(relativePath));
+  const containing = files.filter((file) => {
+    if (!isGltfFileName(file.name)) return false;
+    const folder = getBrowseFolder(file);
+    if (!folder) return true;
+    return assetDir === folder || assetDir.startsWith(`${folder}/`);
+  });
+  if (!containing.length) return null;
+  const maxLen = Math.max(
+    ...containing.map((file) => getBrowseFolder(file).length)
+  );
+  const deepest = containing.filter(
+    (file) => getBrowseFolder(file).length === maxLen
+  );
+  const folder = getBrowseFolder(deepest[0]!);
+  const href = assetHrefForDoc(relativePath, folder);
+  const wanted = normalizeGltfSidecarUri(href);
+  if (!wanted) return null;
+  const ids = deepest
+    .filter((file) => {
+      const uris = urisByPreviewId.get(file.id) ?? [];
+      return uris.some((uri) => normalizeGltfSidecarUri(uri) === wanted);
+    })
+    .map((file) => file.id);
+  if (!ids.length) return null;
+  return { ids, href };
 }
 
 export function dirnamePath(path: string): string {
@@ -239,22 +282,46 @@ export function planBrowserImport(
     });
   }
 
+  const gltfPreviews: PlannedDocImport[] = [];
+  for (const item of items) {
+    if (!isGltfFileName(item.file.name)) continue;
+    const relativePath = item.relativePath.replace(/\\/g, "/");
+    const targets = matchingDocsForAsset(docs, relativePath);
+    if (targets.length) continue;
+    const browseFolder = dirnamePath(relativePath);
+    const base = basenamePath(relativePath) || item.file.name;
+    gltfPreviews.push({
+      file: item.file,
+      relativePath,
+      browseFolder: normalizeBrowseFolder(browseFolder),
+      displayName: base,
+    });
+  }
+
   const assets: PlannedAssetImport[] = [];
   for (const item of items) {
     if (!isSidecarAssetFileName(item.file.name)) continue;
     const relativePath = item.relativePath.replace(/\\/g, "/");
     const targets = matchingDocsForAsset(docs, relativePath);
+    if (isGltfFileName(item.file.name) && !targets.length) continue;
+    const matchedPreviews = targets.length
+      ? []
+      : matchingDocsForAsset(gltfPreviews, relativePath);
+    // One preview owns the folder drop. Several previews are matched later
+    // from each file's buffer and image URIs.
+    const previewTargets = matchedPreviews.length === 1 ? matchedPreviews : [];
+    const owners = targets.length ? targets : previewTargets;
     assets.push({
       file: item.file,
       relativePath,
-      targetDocRelativePaths: targets.map((d) => d.relativePath),
-      assetHref: targets.length
-        ? assetHrefForDoc(relativePath, targets[0]!.browseFolder)
+      targetDocRelativePaths: owners.map((d) => d.relativePath),
+      assetHref: owners.length
+        ? assetHrefForDoc(relativePath, owners[0]!.browseFolder)
         : defaultAssetHref(item.file.name),
     });
   }
 
-  return { docs, assets };
+  return { docs, assets, gltfPreviews };
 }
 
 /**

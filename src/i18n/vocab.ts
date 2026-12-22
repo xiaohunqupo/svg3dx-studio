@@ -75,6 +75,7 @@ export const ATTR_LABELS = {
   class: { zh: "分类", en: "class" },
   type: { zh: "类型", en: "type" },
   href: { zh: "引用", en: "href" },
+  clip: { zh: "片段", en: "clip" },
   mode: { zh: "模式", en: "mode" },
   form: { zh: "形式", en: "form" },
   test: { zh: "条件", en: "test" },

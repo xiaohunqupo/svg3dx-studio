@@ -110,6 +110,7 @@ export const messages: Record<Locale, MessageTree> = {
       browseGltf: "选择文件…",
       gltfAttached: "已挂接 {name}",
       gltfPickHint: "请选择 .glb 或 .gltf 文件",
+      gltfClipNone: "不播放",
       addSection: "截面",
       addPath: "路径",
       addSectionShape: "二维体元",
@@ -539,7 +540,11 @@ export const messages: Record<Locale, MessageTree> = {
     browse: {
       editCurrent: "编辑当前文件",
       gltfNeedsDocument:
-        "请先打开或选择一个 .svg3dx 文档，再挂接 .glb/.gltf 或贴图",
+        "请先打开或选择一个 .svg3dx 文档，再挂接贴图或 glTF 旁路文件",
+      gltfClip: "片段",
+      gltfPreviewNoEdit: "独立 glTF 仅可预览，不能进入编辑",
+      gltfPreviewMissing: "找不到该 glTF 文件的本地资源",
+      gltfViewerUnsupported: "当前查看器不能打开独立 glTF",
       createFile: "创建",
       createFileTooltip: "用 box 模板新建空文档",
       fileCreated: "已创建 {name}",
@@ -550,7 +555,7 @@ export const messages: Record<Locale, MessageTree> = {
       filesAdded: "已添加 {n} 个文件",
       assetsAttached: "已挂接 {n} 个资源（{names}）",
       noSvgFiles:
-        "未识别到 .svg / .svg3dx / .svg3dxz 文件（.glb/.gltf/贴图需先选中文档再挂接）",
+        "未识别到 .svg / .svg3dx / .svg3dxz / .glb / .gltf 文件（贴图需先选中文档或 glTF 预览再挂接）",
       selectFileFirst: "请先选择文件",
       dropToAdd: "松开以添加文件或文件夹",
       selectToPreview: "选择左侧文件以预览",
@@ -575,7 +580,8 @@ export const messages: Record<Locale, MessageTree> = {
       dblClickToEdit: "双击进入编辑页",
       openTitle: "打开 svg3dx 文件",
       dropCompact: "拖拽文件/文件夹到此处",
-      dropHint: "支持 .svg / .svg3dx / .svg3dxz，可多选或选择整个文件夹",
+      dropHint:
+        "支持 .svg / .svg3dx / .svg3dxz / .glb / .gltf，可同时选择 .bin / 贴图，或选择整个文件夹",
       chooseFiles: "选择文件",
       chooseFolder: "选择文件夹",
     },
@@ -658,6 +664,7 @@ export const messages: Record<Locale, MessageTree> = {
       browseGltf: "Choose file…",
       gltfAttached: "Attached {name}",
       gltfPickHint: "Choose a .glb or .gltf file",
+      gltfClipNone: "Do not play",
       addSection: "Section",
       addPath: "Path",
       addSectionShape: "2D shapes",
@@ -1108,9 +1115,13 @@ export const messages: Record<Locale, MessageTree> = {
       filesAdded: "Added {n} files",
       assetsAttached: "Attached {n} asset(s) ({names})",
       noSvgFiles:
-        "No .svg / .svg3dx / .svg3dxz files found (.glb/.gltf/textures need an active document first)",
+        "No .svg / .svg3dx / .svg3dxz / .glb / .gltf files found (textures need an active document or glTF preview first)",
       gltfNeedsDocument:
-        "Open or select a .svg3dx document before attaching .glb/.gltf or textures",
+        "Open or select a .svg3dx document before attaching textures or glTF sidecars",
+      gltfClip: "Clip",
+      gltfPreviewNoEdit: "Standalone glTF is preview-only and cannot be edited",
+      gltfPreviewMissing: "Local asset for this glTF file is missing",
+      gltfViewerUnsupported: "This viewer cannot open a standalone glTF",
       selectFileFirst: "Select a file first",
       dropToAdd: "Drop to add files or folders",
       selectToPreview: "Select a file on the left to preview",
@@ -1138,7 +1149,7 @@ export const messages: Record<Locale, MessageTree> = {
       openTitle: "Open svg3dx file",
       dropCompact: "Drop files or folders here",
       dropHint:
-        "Supports .svg / .svg3dx / .svg3dxz — multi-select or choose a folder",
+        "Supports .svg / .svg3dx / .svg3dxz / .glb / .gltf — multi-select companions (.bin / textures) or choose a folder",
       chooseFiles: "Choose files",
       chooseFolder: "Choose folder",
     },

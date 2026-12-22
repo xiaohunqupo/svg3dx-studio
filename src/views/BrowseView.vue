@@ -14,10 +14,12 @@ import { useStudioAiAssistantEnabled } from "@/composables/useStudioAiAssistant"
 import { useI18n } from "@/i18n";
 import { useChatStore } from "@/stores/chat";
 import { useFilesStore } from "@/stores/files";
+import type { StudioDocument } from "@/repos/types";
 import {
   collectDataTransferFiles,
   dirnamePath,
   getBrowseFolder,
+  libraryGltfPreviewsForAsset,
   normalizeBrowseFolder,
   planBrowserImport,
   toImportItems,
@@ -27,9 +29,15 @@ import {
   buildDocumentAssetUrls,
   defaultAssetHref,
   ingestPackageAssets,
+  isGltfFileName,
+  listDocumentAssets,
   normalizeAssetPath,
   putDocumentAsset,
 } from "@/utils/documentAssets";
+import {
+  gltfExternalUris,
+  standaloneGltfPreviewUrl,
+} from "@/utils/gltfSidecarRefs";
 import {
   buildLibraryNestedRecipeUrls,
   revokeEphemeralNestedRecipeUrls,
@@ -40,6 +48,7 @@ import {
 } from "@/utils/officialSamples";
 import { isSvg3dxzFileName } from "@/utils/svg3dxz";
 import { clearGltfCache } from "svg3dx-viewer";
+import { asGltfViewer } from "@/utils/gltfViewerApi";
 import { STUDIO_PAGE_ISLAND_CLASS, syncIslandTheme } from "@/theme";
 
 const props = withDefaults(
@@ -99,8 +108,12 @@ const aiMountEl = ref<HTMLElement | null>(null);
  */
 const previewReady = ref(false);
 const previewContent = ref("");
+const previewGltfUrl = ref("");
+const previewGltfClip = ref("");
+const previewGltfClips = ref<string[]>([]);
 const previewBaseUrl = ref<string | undefined>(undefined);
 const previewAssets = ref<Record<string, string>>({});
+const viewerHostRef = ref<{ getViewer: () => import("svg3dx-viewer").EmbedViewer | null } | null>(null);
 /** Active preview file id; empty string = cleared scene (no selection). */
 const previewFileId = ref("");
 let previewSeq = 0;
@@ -146,6 +159,9 @@ async function schedulePreviewLoad(fileId: string | null): Promise<void> {
     // Clear scene after hide; EmbedViewer stays mounted for the next selection.
     revokeEphemeralNestedRecipeUrls();
     previewContent.value = "";
+    previewGltfUrl.value = "";
+    previewGltfClip.value = "";
+    previewGltfClips.value = [];
     previewFileId.value = "";
     previewAssets.value = {};
     previewBaseUrl.value = undefined;
@@ -175,6 +191,27 @@ async function schedulePreviewLoad(fileId: string | null): Promise<void> {
   }
   if (seq !== previewSeq || store.activeId !== fileId) return;
 
+  if (isGltfFileName(file.name)) {
+    const url = standaloneGltfPreviewUrl(file.name, assets);
+    previewFileId.value = fileId;
+    previewBaseUrl.value = file.documentBaseUrl;
+    previewAssets.value = assets;
+    previewContent.value = "";
+    previewGltfUrl.value = url;
+    previewGltfClip.value = "";
+    previewGltfClips.value = [];
+    revealSeq = seq;
+    if (!url) {
+      MessagePlugin.error(t("browse.gltfPreviewMissing"));
+      if (seq === previewSeq) previewReady.value = true;
+    }
+    return;
+  }
+
+  previewGltfUrl.value = "";
+  previewGltfClip.value = "";
+  previewGltfClips.value = [];
+
   // Nested <s3dx:svg3dx> recipes: ephemeral blob URLs from sibling library docs.
   const nested = buildLibraryNestedRecipeUrls(
     file.content,
@@ -198,8 +235,14 @@ async function schedulePreviewLoad(fileId: string | null): Promise<void> {
 function onPreviewResult(): void {
   if (!revealSeq || revealSeq !== previewSeq) return;
   if (!store.activeId || previewFileId.value !== store.activeId) return;
-  if (!previewContent.value) return;
+  if (!previewContent.value && !previewGltfUrl.value) return;
+  previewGltfClips.value =
+    asGltfViewer(viewerHostRef.value?.getViewer())?.listGltfClips?.() ?? [];
   previewReady.value = true;
+}
+
+function onPreviewGltfClip(clip: string): void {
+  previewGltfClip.value = clip;
 }
 
 /** Same reveal gate as `@result` — load errors must not leave the skeleton up. */
@@ -316,7 +359,11 @@ watch(
 
 async function importItems(items: BrowserImportItem[]): Promise<void> {
   const planned = planBrowserImport(items);
-  if (!planned.docs.length && !planned.assets.length) {
+  if (
+    !planned.docs.length &&
+    !planned.assets.length &&
+    !planned.gltfPreviews.length
+  ) {
     MessagePlugin.warning(t("browse.noSvgFiles"));
     return;
   }
@@ -339,9 +386,49 @@ async function importItems(items: BrowserImportItem[]): Promise<void> {
     );
   }
 
+  if (planned.gltfPreviews.length) {
+    let firstPreviewId: string | undefined;
+    for (const preview of planned.gltfPreviews) {
+      const file = await store.importBrowserDocument({
+        file: preview.file,
+        displayName: preview.displayName,
+        browseFolder: preview.browseFolder,
+        select: false,
+      });
+      createdByRel.set(preview.relativePath, file.id);
+      if (!firstPreviewId) firstPreviewId = file.id;
+    }
+    if (!planned.docs.length && firstPreviewId) {
+      await store.select(firstPreviewId);
+    }
+    MessagePlugin.success(
+      t("browse.filesAdded", { n: planned.gltfPreviews.length })
+    );
+  }
+
   if (planned.assets.length) {
     let attached = 0;
     const attachedNames: string[] = [];
+    const previewUris = new Map<string, string[]>();
+    async function urisForPreview(file: StudioDocument): Promise<string[]> {
+      const cached = previewUris.get(file.id);
+      if (cached) return cached;
+      let uris: string[] = [];
+      try {
+        const assets = await listDocumentAssets(file.id);
+        const record =
+          assets.find((item) => item.path === file.name) ??
+          assets.find((item) => isGltfFileName(item.path));
+        if (record) {
+          uris = gltfExternalUris(file.name, await record.blob.arrayBuffer());
+        }
+      } catch {
+        uris = [];
+      }
+      previewUris.set(file.id, uris);
+      return uris;
+    }
+
     for (const asset of planned.assets) {
       let ids = asset.targetDocRelativePaths
         .map((rel) => createdByRel.get(rel))
@@ -349,12 +436,30 @@ async function importItems(items: BrowserImportItem[]): Promise<void> {
 
       let href = asset.assetHref;
 
-      // Folder re-drop / asset-only drop: match documents already in the library.
-      // Skip `.svg3dxz` — packages already embed sidecars via ingest.
+      // Folder re-drop / asset-only drop: attach only to a preview that
+      // references this sidecar. Skip `.svg3dxz` — packages already embed
+      // sidecars via ingest.
+      if (!ids.length) {
+        const urisByPreviewId = new Map<string, string[]>();
+        for (const file of store.files) {
+          if (!isGltfFileName(file.name)) continue;
+          urisByPreviewId.set(file.id, await urisForPreview(file));
+        }
+        const preview = libraryGltfPreviewsForAsset(
+          store.files,
+          asset.relativePath,
+          urisByPreviewId
+        );
+        if (preview) {
+          ids = preview.ids;
+          href = preview.href;
+        }
+      }
+
       if (!ids.length && asset.relativePath.includes("/")) {
         const assetDir = dirnamePath(asset.relativePath);
         const candidates = store.files.filter((f) => {
-          if (isSvg3dxzFileName(f.name)) return false;
+          if (isSvg3dxzFileName(f.name) || isGltfFileName(f.name)) return false;
           const folder = getBrowseFolder(f);
           if (!folder) return false;
           return assetDir === folder || assetDir.startsWith(`${folder}/`);
@@ -549,15 +654,43 @@ async function onMainDrop(e: DragEvent): Promise<void> {
                   layout size with visibility hide so WebGL can warm async.
                 -->
                 <ViewerHost
+                  ref="viewerHostRef"
                   class="viewport-viewer"
                   :class="{ 'is-hidden': !showViewerSurface }"
                   :content="previewContent"
+                  :gltf-url="previewGltfUrl"
+                  :gltf-clip="previewGltfClip"
                   :document-key="previewFileId"
                   :document-base-url="previewBaseUrl"
                   :document-asset-urls="previewAssets"
                   @error="onPreviewError"
                   @result="onPreviewResult"
                 />
+                <div
+                  v-if="previewGltfUrl && previewGltfClips.length"
+                  class="gltf-clip-bar"
+                >
+                  <span>{{ t("browse.gltfClip") }}</span>
+                  <t-select
+                    :value="previewGltfClip"
+                    :placeholder="t('app.gltfClipNone')"
+                    clearable
+                    size="small"
+                    style="width: 160px"
+                    @change="
+                      (v: unknown) =>
+                        onPreviewGltfClip(typeof v === 'string' ? v : '')
+                    "
+                  >
+                    <t-option value="" :label="t('app.gltfClipNone')" />
+                    <t-option
+                      v-for="name in previewGltfClips"
+                      :key="name"
+                      :value="name"
+                      :label="name"
+                    />
+                  </t-select>
+                </div>
                 <div v-if="showEmpty" class="empty-stage">
                   <slot name="empty">
                     <FileDropZone @files="onFiles" />
@@ -805,5 +938,20 @@ async function onMainDrop(e: DragEvent): Promise<void> {
 
 .workspace.drag-over .viewport {
   filter: brightness(0.98);
+}
+
+.gltf-clip-bar {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--td-radius-default);
+  font-size: 12px;
 }
 </style>

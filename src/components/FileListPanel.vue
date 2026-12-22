@@ -21,6 +21,7 @@ import {
   getBrowseFolder,
   type BrowseTreeNode,
 } from "@/utils/browserFileImport";
+import { isGltfFileName } from "@/utils/documentAssets";
 import FileDropZone from "./FileDropZone.vue";
 
 const props = withDefaults(
@@ -98,7 +99,14 @@ function formatTime(ts: number): string {
   return new Date(ts).toLocaleString(locale.value === "zh" ? "zh-CN" : "en-US");
 }
 
+function isGltfPreviewId(id: string | undefined): boolean {
+  if (!id) return false;
+  const file = props.files.find((f) => f.id === id);
+  return !!file && isGltfFileName(file.name);
+}
+
 function onEdit(id: string): void {
+  if (isGltfPreviewId(id)) return;
   emit("edit", id);
   nav.goEdit(id);
 }
@@ -114,6 +122,7 @@ function onTreeLabelDblClick(
   ev.stopPropagation();
   window.getSelection()?.removeAllRanges();
   if (props.activeId !== meta.fileId) emit("select", meta.fileId);
+  if (isGltfPreviewId(meta.fileId)) return;
   onEdit(meta.fileId);
 }
 
@@ -121,6 +130,7 @@ function onTreeLabelDblClick(
 function browseNodeTitle(node: { data?: BrowseTreeNode; label?: string }): string {
   const path = browseNodePath(node);
   if (nodeData(node)?.meta.kind === "file") {
+    if (isGltfPreviewId(nodeData(node)?.meta.fileId)) return path;
     return `${path} — ${t("browse.dblClickToEdit")}`;
   }
   return path;
@@ -361,7 +371,10 @@ function removeFileById(fileId: string | undefined): void {
             @click.stop
             @mousedown.stop
           >
-            <t-tooltip :content="t('browse.edit')">
+            <t-tooltip
+              v-if="!isGltfPreviewId(nodeData(node)?.meta.fileId)"
+              :content="t('browse.edit')"
+            >
               <t-button
                 class="tree-action"
                 shape="square"

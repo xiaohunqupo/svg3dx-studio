@@ -34,6 +34,8 @@ export function useHostDocumentLoad(options: {
   getApi: () => HostDocumentApi | null;
   onError?: (message: string) => void;
   afterLoad?: () => void;
+  /** When true, skip SVG loads (e.g. ViewerHost standalone glTF preview). */
+  skip?: () => boolean;
 }) {
   let loadSeq = 0;
   let lastContent = "";
@@ -66,6 +68,7 @@ export function useHostDocumentLoad(options: {
   ): Promise<void> {
     const seq = ++loadSeq;
     try {
+      if (options.skip?.()) return;
       const api = options.getApi();
       if (!api || seq !== loadSeq) return;
       // Empty / whitespace still must load: viewer maps non-svg3dx to an empty
@@ -113,6 +116,7 @@ export function useHostDocumentLoad(options: {
     watch(
       () => ({ key: readDocumentKey(), text: readContent() }),
       (cur, prev) => {
+        if (options.skip?.()) return;
         const text = cur.text;
         const from =
           prev && typeof prev.text === "string" ? prev.text : lastContent;
@@ -140,6 +144,7 @@ export function useHostDocumentLoad(options: {
     watch(
       () => ({ key: readDocumentKey(), assets: readAssetUrls() }),
       (cur, prev) => {
+        if (options.skip?.()) return;
         if (!options.getApi() || !readContent()) return;
         // Document switch hard-load already picks up the new sidecar map.
         if (documentKeyChanged(cur.key, prev?.key)) return;
@@ -153,6 +158,7 @@ export function useHostDocumentLoad(options: {
     watch(
       () => ({ key: readDocumentKey(), base: readBaseUrl() }),
       (cur, prev) => {
+        if (options.skip?.()) return;
         if (!options.getApi() || !readContent()) return;
         if (documentKeyChanged(cur.key, prev?.key)) return;
         hasFitted = false;
@@ -162,6 +168,7 @@ export function useHostDocumentLoad(options: {
   }
 
   async function reloadHard(): Promise<void> {
+    if (options.skip?.()) return;
     const api = options.getApi();
     const text = readContent();
     if (!api || !text) return;

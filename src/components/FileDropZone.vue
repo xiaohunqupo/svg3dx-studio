@@ -29,7 +29,8 @@ const title = computed(() =>
 );
 const resolvedHint = computed(() => props.hint ?? t("browse.dropHint"));
 // Extensions only — MIME extras like text/xml / octet-stream flood the OS picker.
-const accept = ".svg,.svg3dx,.svg3dxz,.glb,.gltf";
+const accept =
+  ".svg,.svg3dx,.svg3dxz,.glb,.gltf,.bin,.png,.jpg,.jpeg,.webp";
 
 function onSelectChange(files: File[]): void {
   if (!files.length) return;

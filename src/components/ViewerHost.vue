@@ -9,6 +9,7 @@ import { useHostDocumentLoad } from "@/composables/useHostDocumentLoad";
 import { useI18n } from "@/i18n";
 import { useTheme } from "@/theme";
 import { readViewportBackground } from "@/utils/viewportTheme";
+import { asGltfViewer } from "@/utils/gltfViewerApi";
 
 const props = withDefaults(
   defineProps<{
@@ -27,6 +28,10 @@ const props = withDefaults(
     documentBaseUrl?: string;
     /** Local sidecar map: relative href → blob URL. */
     documentAssetUrls?: Record<string, string>;
+    /** Standalone `.glb` / `.gltf` blob or URL. When set, skip `loadSvg`. */
+    gltfUrl?: string;
+    /** Optional clip name for standalone glTF preview. Empty = bind pose. */
+    gltfClip?: string;
   }>(),
   {
     documentKey: undefined,
@@ -35,11 +40,13 @@ const props = withDefaults(
     background: undefined,
     documentBaseUrl: undefined,
     documentAssetUrls: undefined,
+    gltfUrl: "",
+    gltfClip: "",
   }
 );
 
 const { colorScheme } = useTheme();
-const { locale } = useI18n();
+const { locale, t } = useI18n();
 
 const emit = defineEmits<{
   result: [EvaluationResult];
@@ -58,6 +65,7 @@ let embed: EmbedViewer | null = null;
 let createViewerImpl = createViewer;
 /** Drop overlapping ensureViewer() results from rapid HMR accepts. */
 let ensureGen = 0;
+let gltfLoadSeq = 0;
 
 function resolveBackground(): number | string {
   return props.background ?? readViewportBackground();
@@ -65,6 +73,10 @@ function resolveBackground(): number | string {
 
 function syncBackground(): void {
   embed?.setBackground(resolveBackground());
+}
+
+function skipSvgLoad(): boolean {
+  return !!props.gltfUrl?.trim();
 }
 
 async function ensureViewer(): Promise<EmbedViewer | null> {
@@ -95,6 +107,7 @@ const docLoad = useHostDocumentLoad({
   documentKey: toRef(props, "documentKey"),
   documentBaseUrl: toRef(props, "documentBaseUrl"),
   documentAssetUrls: toRef(props, "documentAssetUrls"),
+  skip: skipSvgLoad,
   getApi: () =>
     embed
       ? {
@@ -106,11 +119,38 @@ const docLoad = useHostDocumentLoad({
   onError: (message) => emit("error", message),
 });
 
+async function loadGltfPreview(): Promise<void> {
+  const url = props.gltfUrl?.trim();
+  if (!url) return;
+  if (!(await ensureViewer()) || !embed) return;
+  const viewer = asGltfViewer(embed);
+  if (!viewer?.loadGltf) {
+    emit("error", t("browse.gltfViewerUnsupported"));
+    return;
+  }
+  const seq = ++gltfLoadSeq;
+  try {
+    await viewer.loadGltf(url, {
+      clip: props.gltfClip ?? "",
+      fitCamera: true,
+      documentBaseUrl: props.documentBaseUrl,
+      documentAssetUrls: props.documentAssetUrls,
+    });
+  } catch (e) {
+    if (seq !== gltfLoadSeq) return;
+    emit("error", e instanceof Error ? e.message : String(e));
+  }
+}
+
 async function loadContent(
   text: string,
   options: { soft?: boolean; skip?: boolean } = {}
 ): Promise<void> {
   if (!(await ensureViewer())) return;
+  if (skipSvgLoad()) {
+    await loadGltfPreview();
+    return;
+  }
   await docLoad.loadContent(text, options);
 }
 
@@ -121,12 +161,39 @@ onMounted(() => {
   void (async () => {
     await ensureViewer();
     if (!host.value || !embed) return;
+    if (skipSvgLoad()) {
+      await loadGltfPreview();
+      return;
+    }
     await docLoad.loadContent(props.content, { soft: false });
   })();
 });
 
 docLoad.watchContent();
 docLoad.watchAssetsAndBase();
+
+watch(
+  () =>
+    [
+      props.gltfUrl,
+      props.documentKey,
+      props.documentBaseUrl,
+      props.documentAssetUrls,
+    ] as const,
+  () => {
+    if (!skipSvgLoad()) return;
+    void loadGltfPreview();
+  }
+);
+
+watch(
+  () => props.gltfClip,
+  (clip) => {
+    const viewer = asGltfViewer(embed);
+    if (!skipSvgLoad() || !viewer?.isStandaloneGltf?.()) return;
+    viewer.setStandaloneGltfClip?.(clip ?? "");
+  }
+);
 
 watch(
   () => props.model,
@@ -169,6 +236,10 @@ if (import.meta.hot) {
 defineExpose({
   async reload() {
     await ensureViewer();
+    if (skipSvgLoad()) {
+      await loadGltfPreview();
+      return;
+    }
     await docLoad.reloadHard();
   },
   getResult(): EvaluationResult | null {

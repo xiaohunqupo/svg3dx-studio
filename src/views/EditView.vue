@@ -58,6 +58,7 @@ import { useStudioAiAssistantEnabled } from "@/composables/useStudioAiAssistant"
 import { useStudioNavigation } from "@/composables/useStudioNavigation";
 import type { DrillCrumb, InteractViewport } from "@/interact";
 import type { EmbedViewer } from "svg3dx-viewer";
+import { asGltfViewer } from "@/utils/gltfViewerApi";
 import { useI18n } from "@/i18n";
 import type { RegistryEntry } from "@/standards/types";
 import { useChatStore } from "@/stores/chat";
@@ -154,6 +155,7 @@ import {
 } from "@/utils/nodeClipboard";
 import {
   defaultAssetHref,
+  isGltfFileName,
   listDocumentAssetEntries,
   mimeForAssetPath,
   putDocumentAsset,
@@ -291,6 +293,7 @@ const selected = ref<TreeSelectPayload | null>(null);
 const selectedPaths = ref<string[]>([]);
 watch(selected, (s) => {
   if (!s) selectedPaths.value = [];
+  refreshGltfClipNames();
 });
 const draftContent = ref("");
 /**
@@ -546,6 +549,14 @@ function resolveMetadataAttr(
 
 function getAnimViewer(): EmbedViewer | null {
   return interactHost.value?.getInteract()?.viewer ?? null;
+}
+
+const gltfClipNames = ref<string[]>([]);
+
+function refreshGltfClipNames(): void {
+  const path =
+    selected.value?.kind === "geometry" ? selected.value.path : undefined;
+  gltfClipNames.value = asGltfViewer(getAnimViewer())?.listGltfClips?.(path) ?? [];
 }
 const inspectorPanel = ref<{
   applyTransformPreview: (
@@ -1868,6 +1879,11 @@ async function syncFromStore(): Promise<void> {
     nav.goBrowse();
     return;
   }
+  if (isGltfFileName(f.name)) {
+    MessagePlugin.warning(t("browse.gltfPreviewNoEdit"));
+    nav.goBrowse();
+    return;
+  }
   store.select(f.id);
   historyReady = false;
   applyingHistory = true;
@@ -2024,6 +2040,7 @@ function syncActiveModelFromResult(r: EvaluationResult | null): void {
 }
 
 function onResult(r: EvaluationResult): void {
+  refreshGltfClipNames();
   result.value = r;
   syncActiveModelFromResult(r);
   paramEpoch.value += 1;
@@ -3663,6 +3680,7 @@ if (import.meta.hot) {
                 :attr-errors="selectedAttrErrors"
                 :document-base-url="file.documentBaseUrl"
                 :document-asset-urls="documentAssetUrls"
+                :gltf-clip-names="gltfClipNames"
                 :resolve-attr="resolveMetadataAttr"
                 :param-epoch="paramEpoch"
                 @style-params-change="onStyleParamsChange"

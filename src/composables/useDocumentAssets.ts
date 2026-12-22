@@ -1,9 +1,12 @@
 import { ref, watch, type Ref } from "vue";
+import { MessagePlugin } from "tdesign-vue-next";
 import type { StudioDocument } from "@/repos/types";
+import { t } from "@/i18n";
 import {
   buildDocumentAssetUrls,
   defaultAssetHref,
   filterAssetsReferencedInContent,
+  isGltfFileName,
   listDocumentAssetEntries,
   listDocumentAssets,
   pickGltfFile,
@@ -98,6 +101,10 @@ export function useDocumentAssets(
     if (!id) return null;
     const picked = await pickGltfFile();
     if (!picked) return null;
+    if (!isGltfFileName(picked.name)) {
+      MessagePlugin.warning(t("app.gltfPickHint"));
+      return null;
+    }
     const href = defaultAssetHref(picked.name);
     await putDocumentAsset(id, href, picked);
     await refreshDocumentAssetUrls();

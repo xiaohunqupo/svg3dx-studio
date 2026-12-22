@@ -122,7 +122,7 @@ const KIND_ATTRS: Record<string, string[]> = {
     "innerCornerRadius",
     "miterLimit",
   ],
-  gltf: ["href"],
+  gltf: ["href", "clip"],
   svg3dx: ["href", "model", "params"],
   group: [],
   use: ["href"],
@@ -378,7 +378,7 @@ const KIND_NOTES: Record<
       "Tube along a path. radius is the outer radius; innerRadius makes a hollow pipe. form=inline uses path=…; form=child uses a child s3dx:path.",
     children: "One s3dx:path when form=child.",
   },
-  gltf: { coords: "External triangle asset. href is a document-relative path such as assets/model.glb." },
+  gltf: { coords: "External triangle asset. href is a document-relative path such as assets/model.glb. Optional clip names a glTF animation; empty shows the bind pose." },
   svg3dx: {
     coords:
       "Nested svg3dx recipe. href is a document-relative .svg3dx/.svg path (not .svg3dxz). model is the bare id of a child <s3dx:model>. Optional params injects CSS-like --name:value overrides into the child root.",

@@ -44,6 +44,8 @@ const { t } = useI18n();
 
 const MIN_DUR_SECS = 0.001;
 
+type TrackKind = "param" | "transform" | "gltf";
+
 type TrackRow = {
   key: string;
   /** Studio tree path for selection linkage. */
@@ -52,7 +54,7 @@ type TrackRow = {
   primary: string;
   /** Attribute name / transform type (right). */
   secondary: string;
-  kind: "param" | "transform";
+  kind: TrackKind;
   begin: number;
   end: number;
   /** Play cycles used for end = begin + dur * cycles. */
@@ -61,6 +63,25 @@ type TrackRow = {
   from: string;
   to: string;
 };
+
+type GltfClipTrack = {
+  path: string;
+  id?: string;
+  clip: string;
+  duration: number;
+};
+
+/** Published viewer types lag local source until the next viewer release. */
+type ClipTimelineViewer = EmbedViewer & {
+  hasGltfClipPlayback?: () => boolean;
+  listGltfClipTracks?: () => GltfClipTrack[];
+};
+
+function trackKindLabel(kind: TrackKind): string {
+  if (kind === "param") return "P";
+  if (kind === "transform") return "T";
+  return "G";
+}
 
 type KeyDragState = {
   which: "begin" | "end";
@@ -201,8 +222,34 @@ function niceStep(d: number): number {
   return 10;
 }
 
-function resolveViewer(): EmbedViewer | null {
-  return props.getViewer?.() ?? props.viewer ?? null;
+function resolveViewer(): ClipTimelineViewer | null {
+  return (props.getViewer?.() ?? props.viewer ?? null) as ClipTimelineViewer | null;
+}
+
+function hasGltfClipPlayback(v: ClipTimelineViewer): boolean {
+  return v.hasGltfClipPlayback?.() === true;
+}
+
+function gltfClipTrackRows(v: ClipTimelineViewer): TrackRow[] {
+  const clips = v.listGltfClipTracks?.() ?? [];
+  return clips.map((clip, index) => {
+    const duration = Math.max(MIN_DUR_SECS, clip.duration);
+    const id = clip.id?.trim() ?? "";
+    return {
+      key: `gltf:${clip.path || index}:${clip.clip}`,
+      path: clip.path,
+      // No id: show the clip name alone.
+      primary: id || clip.clip,
+      secondary: id ? clip.clip : "",
+      kind: "gltf" as const,
+      begin: 0,
+      end: duration,
+      cycles: 1,
+      loop: true,
+      from: "",
+      to: "",
+    };
+  });
 }
 
 function trackTitle(row: TrackRow): string {
@@ -280,7 +327,7 @@ function descToTrack(
 function axisDurationFrom(rows: TrackRow[]): number {
   let max = 0.01;
   const v = resolveViewer();
-  if (v?.hasDocumentAnimations()) {
+  if (v && (v.hasDocumentAnimations() || hasGltfClipPlayback(v))) {
     max = Math.max(max, v.getAnimationDuration());
   }
   for (const row of rows) max = Math.max(max, row.end);
@@ -302,7 +349,8 @@ function syncFromViewer(): void {
     tracks.value = [];
     return;
   }
-  hasAnim.value = v.hasDocumentAnimations();
+  const gltfRows = gltfClipTrackRows(v);
+  hasAnim.value = v.hasDocumentAnimations() || gltfRows.length > 0;
   if (!hasAnim.value) {
     playing.value = false;
     tracks.value = [];
@@ -318,7 +366,9 @@ function syncFromViewer(): void {
     refreshAxisDuration();
     return;
   }
-  const descs = (v.getResult()?.animations ?? []) as AnimationDesc[];
+  const descs = v.hasDocumentAnimations()
+    ? ((v.getResult()?.animations ?? []) as AnimationDesc[])
+    : [];
   const entries = listAnimTimelineEntries(props.content ?? "");
   const used = new Set<number>();
   const pending = pendingTiming.value;
@@ -327,6 +377,7 @@ function syncFromViewer(): void {
     const hold = pending.get(row.path) ?? pending.get(row.key);
     return hold ? { ...row, begin: hold.begin, end: hold.end } : row;
   });
+  next.push(...gltfRows);
   tracks.value = next;
   refreshAxisDuration(next);
 }
@@ -564,7 +615,9 @@ function onKeyPointerDown(
   which: "begin" | "end",
   e: PointerEvent
 ): void {
-  if (e.button !== 0 || !row.path || scrubbing.value) return;
+  if (e.button !== 0 || !row.path || scrubbing.value || row.kind === "gltf") {
+    return;
+  }
   e.preventDefault();
   e.stopPropagation();
   onTrackSelect(row);
@@ -759,7 +812,7 @@ function tickStyle(secs: number): Record<string, string> {
           @keydown.enter.prevent="onTrackSelect(row)"
         >
           <span class="anim-kind" :data-kind="row.kind">{{
-            row.kind === "param" ? "P" : "T"
+            trackKindLabel(row.kind)
           }}</span>
           <span class="anim-label-text">
             <span class="anim-label-id">{{ row.primary }}</span>
@@ -816,6 +869,7 @@ function tickStyle(secs: number): Record<string, string> {
           >
             <div class="anim-span" :style="spanStyle(row)" />
             <span
+              v-if="row.kind !== 'gltf'"
               class="anim-key anim-key--begin"
               :class="{
                 dragging:
@@ -826,6 +880,7 @@ function tickStyle(secs: number): Record<string, string> {
               @pointerdown="onKeyPointerDown(row, 'begin', $event)"
             />
             <span
+              v-if="row.kind !== 'gltf'"
               class="anim-key anim-key--end"
               :class="{
                 dragging:
@@ -1020,6 +1075,9 @@ function tickStyle(secs: number): Record<string, string> {
 }
 .anim-kind[data-kind="transform"] {
   background: var(--td-warning-color, #e37318);
+}
+.anim-kind[data-kind="gltf"] {
+  background: var(--td-success-color, #2ba471);
 }
 
 .anim-label-text {

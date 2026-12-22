@@ -11,6 +11,7 @@ import {
   deleteDocumentAssets,
   ingestPackageAssets,
   listDocumentAssets,
+  isGltfFileName,
   putDocumentAsset,
 } from "@/utils/documentAssets";
 import {
@@ -360,6 +361,14 @@ export const useFilesStore = defineStore("files", () => {
         browseFolder,
       });
       await ingestPackageAssets(file.id, opened.assets);
+      return file;
+    }
+    if (isGltfFileName(opts.file.name) || isGltfFileName(opts.displayName)) {
+      const file = await upsertFromText(opts.displayName, "", {
+        select: opts.select ?? false,
+        browseFolder,
+      });
+      await putDocumentAsset(file.id, opts.displayName, opts.file);
       return file;
     }
     const text = await opts.file.text();

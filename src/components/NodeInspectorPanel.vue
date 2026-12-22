@@ -7,6 +7,7 @@ import {
   ChevronUpIcon,
   CloseIcon,
   DeleteIcon,
+  FolderOpenIcon,
 } from "tdesign-icons-vue-next";
 import { storeToRefs } from "pinia";
 import { BUILTIN_MATERIALS, type GeometryInstruction } from "svg3dx-viewer";
@@ -141,6 +142,8 @@ const props = defineProps<{
   documentBaseUrl?: string;
   /** Package sidecar blob URLs (`path → blob:`). */
   documentAssetUrls?: Record<string, string>;
+  /** Clip names from the hydrated glTF asset (empty = bind pose only). */
+  gltfClipNames?: string[];
   /**
    * Resolve expression-capable metadata attrs (document-root param scope).
    * Bump `paramEpoch` when params change so resolved values refresh.
@@ -230,6 +233,16 @@ const {
   materialLabel,
   modeLabel,
 } = useI18n();
+
+const gltfClipOptions = computed(() => {
+  const names = [...(props.gltfClipNames ?? [])];
+  const current = String(draft.clip ?? "").trim();
+  if (current && !names.includes(current)) names.unshift(current);
+  return [
+    { label: t("app.gltfClipNone"), value: "" },
+    ...names.map((name) => ({ label: name, value: name })),
+  ];
+});
 
 type FieldRow = AttrField & {
   key: string;
@@ -3362,6 +3375,7 @@ defineExpose({ applyTransformPreview });
                     <t-input
                       v-model="draft[row.field.name]"
                       clearable
+                      size="small"
                       class="value-input"
                       :placeholder="
                         row.field.placeholder || 'assets/model.glb'
@@ -3375,14 +3389,38 @@ defineExpose({ applyTransformPreview });
                         }
                       "
                     />
-                    <t-button
+                    <TipIconButton
                       size="small"
                       variant="outline"
+                      shape="square"
+                      :tip="t('app.browseGltf')"
                       @click="browseGltfHref"
                     >
-                      {{ t("app.browseGltf") }}
-                    </t-button>
+                      <template #icon><FolderOpenIcon /></template>
+                    </TipIconButton>
                   </div>
+                  <t-select
+                    v-else-if="isGltfHrefField && row.field.name === 'clip'"
+                    :value="draft[row.field.name] || ''"
+                    :options="gltfClipOptions"
+                    clearable
+                    filterable
+                    size="small"
+                    class="value-input"
+                    :placeholder="t('app.gltfClipNone')"
+                    @change="
+                      (v: unknown) => {
+                        draft.clip = typeof v === 'string' ? v : '';
+                        commitField('clip');
+                      }
+                    "
+                    @clear="
+                      () => {
+                        draft.clip = '';
+                        commitField('clip');
+                      }
+                    "
+                  />
                   <HrefRefInput
                     v-else-if="
                       row.field.name === 'href' ||
@@ -3818,6 +3856,10 @@ defineExpose({ applyTransformPreview });
 .value-input-row .value-input {
   flex: 1;
   min-width: 0;
+}
+
+.value-input-row :deep(.t-button) {
+  flex-shrink: 0;
 }
 
 .value-action {

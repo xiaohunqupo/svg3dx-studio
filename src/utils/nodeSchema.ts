@@ -1215,7 +1215,10 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
       },
     },
   ],
-  gltf: [{ name: "href", placeholder: "assets/model.glb" }],
+  gltf: [
+    { name: "href", placeholder: "assets/model.glb" },
+    { name: "clip", placeholder: "" },
+  ],
   svg3dx: [
     { name: "href", placeholder: "parts/child.svg3dx" },
     { name: "model", placeholder: "solid-view" },

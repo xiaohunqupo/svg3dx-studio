@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Browse can import unmatched `.glb` / `.gltf` as preview-only items (no edit, no recipe wrap)
+- Standalone glTF preview and the glTF node inspector offer a clip dropdown; empty means bind pose
+
+### Changed
+
+- glTF href inspector uses a folder icon button instead of a text button
+
+### Fixed
+
+- Animation tools stay visible while a glTF clip is playing, with the clip on the timeline
+- Animation timeline lists each visible glTF clip once, without the hidden defs copy
+- glTF track labels show the node id and clip name, and omit the id when the node has none
+- Inspector clip list is scoped to the selected glTF node
+- glTF href field uses the same small control height as the other inspector inputs
+- glTF file picker accepts only `.glb` / `.gltf`
+- A later sidecar drop attaches to the standalone glTF preview that references it, and leaves textures for a same-folder svg3dx document on that document
+- Standalone glTF preview opens the model file when a companion blob is also stored
+- Chat schema treats `s3dx:gltf` `clip` as optional
+
 ## [0.2.23] - 2026-12-21
 
 Requires `svg3dx-viewer@^0.2.24` and `svg3dx-ffi-wasm@^0.2.14`.
