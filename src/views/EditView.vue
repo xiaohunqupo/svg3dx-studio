@@ -137,6 +137,7 @@ import {
   readAttrsAtPath,
   removeElementAtPath,
   replaceChildrenAtPath,
+  replaceElementTextAtPath,
 } from "@/utils/nodeXmlEdit";
 import {
   canDuplicateAt,
@@ -3080,7 +3081,9 @@ async function onNodeAttrsChange(payload: {
     let next = draftContent.value;
     let changed = false;
     for (const path of targets) {
-      const patched = applyAttrsAtPath(next, path, payload.updates);
+      const attrUpdates = { ...payload.updates };
+      delete attrUpdates.__textBody;
+      const patched = applyAttrsAtPath(next, path, attrUpdates);
       if (patched && patched !== next) {
         next = patched;
         changed = true;
@@ -3095,7 +3098,15 @@ async function onNodeAttrsChange(payload: {
     return;
   }
 
-  let next = applyAttrsAtPath(draftContent.value, payload.path, payload.updates);
+  const textBody = payload.updates.__textBody;
+  const attrUpdates = { ...payload.updates };
+  delete attrUpdates.__textBody;
+  let next =
+    applyAttrsAtPath(draftContent.value, payload.path, attrUpdates) ??
+    draftContent.value;
+  if (textBody !== undefined) {
+    next = replaceElementTextAtPath(next, payload.path, textBody) ?? next;
+  }
   if (!next || next === draftContent.value) return;
 
   const sel = selected.value;
@@ -3700,6 +3711,8 @@ if (import.meta.hot) {
             :section-xml="sectionEditorXml"
             :document-content="draftContent"
             :section-path="sectionEditorPath"
+            :document-base-url="file.documentBaseUrl"
+            :document-asset-urls="documentAssetUrls"
             :show-smart-toolbar="showSmartToolbar"
             @confirm="onSectionProfileConfirm"
             @hide-smart-toolbar="setShowSmartToolbar(false)"

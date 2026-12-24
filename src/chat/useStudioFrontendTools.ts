@@ -286,7 +286,7 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "add_child",
     description:
-      "Add a child into a definition group and return its handle. Pass attrs so the node is created with those parameters (one undo). kind: group|locator|box|cylinder|sphere|cone|torus|wedge|pyramid|prism|sector-cylinder|line|arc|path|extrude|revolve|loft|sweep|pipe|gltf|bool-*|if|if-not|loop-*|animate|animateTransform. Call get_node_schema(kind) for parameters. gltf requires href.",
+      "Add a child into a definition group and return its handle. Pass attrs so the node is created with those parameters (one undo). kind: group|locator|box|cylinder|sphere|cone|torus|wedge|pyramid|prism|sector-cylinder|line|arc|path|text|extrude|revolve|loft|sweep|pipe|gltf|bool-*|if|if-not|loop-*|animate|animateTransform. Call get_node_schema(kind) for parameters. gltf requires href.",
     parameters: z.object({
       parentGroupId: z
         .string()
@@ -322,7 +322,7 @@ export function useStudioFrontendTools(): void {
       "Insert a child under a handle (section, bool, sweep, or any parent) and return the new handle. Pass attrs to set parameters in the same undo.",
     parameters: z.object({
       parentPath: z.string().describe("Parent handle"),
-      kind: z.string().describe("Insert kind (same as add_child, plus section and svg-path/circle/rect/ellipse/polygon)"),
+      kind: z.string().describe("Insert kind (same as add_child, plus section and svg-path/circle/rect/ellipse/polygon/text)"),
       href: z.string().optional().describe("Required for gltf"),
       attrs: z
         .record(z.string())

@@ -25,6 +25,7 @@ export const SECTION_SHAPE_EDIT_TAGS = new Set([
   "rect",
   "polygon",
   "polyline",
+  "text",
 ]);
 
 const GEOM_ATTRS: Record<string, string[]> = {
@@ -35,6 +36,7 @@ const GEOM_ATTRS: Record<string, string[]> = {
   rect: ["x", "y", "width", "height", "rx", "ry"],
   polygon: ["points"],
   polyline: ["points"],
+  text: ["x", "y", "font-size", "font-family", "text-anchor", "dominant-baseline"],
 };
 
 export function geomAttrsForTag(tag: string): string[] {
@@ -281,9 +283,19 @@ function paintShapeXmlForPreview(elementXml: string): string {
   );
   const el = doc.documentElement.firstElementChild;
   if (!el) return elementXml;
-  el.setAttribute("fill", "none");
-  el.setAttribute("fill-opacity", "0");
-  el.setAttribute("stroke", DEFAULT_FILL_HEX);
+  if (localTagName(el.tagName) === "text") {
+    const outlines = sectionTextOutlinePainter?.(el.outerHTML) ?? null;
+    if (outlines) return outlines;
+    el.setAttribute("fill", DEFAULT_FILL_HEX);
+    el.setAttribute("fill-opacity", "1");
+    el.setAttribute("stroke", "none");
+    // Container preview is scaleY(-1); native SVG glyphs otherwise draw upside down.
+    applySectionTextUprightDisplay(el);
+  } else {
+    el.setAttribute("fill", "none");
+    el.setAttribute("fill-opacity", "0");
+    el.setAttribute("stroke", DEFAULT_FILL_HEX);
+  }
   el.setAttribute("stroke-width", "2");
   el.setAttribute("stroke-opacity", "1");
   el.setAttribute("stroke-linecap", "round");
@@ -301,7 +313,17 @@ function serializeElementKeepingPresentation(el: Element): string {
     parts.push(`${attr.name}="${escapeAttr(attr.value)}"`);
   }
   const attrText = parts.length ? ` ${parts.join(" ")}` : "";
+  if (tag === "text") {
+    return `<${tag}${attrText}>${escapeText(el.textContent ?? "")}</${tag}>`;
+  }
   return `<${tag}${attrText}/>`;
+}
+
+function escapeText(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 /** Parse direct 2D shape children out of a section element string. */
@@ -417,7 +439,10 @@ export function readElementTransformMatrix(el: Element): Mat2 | null {
     return isIdentityMat(m) ? null : m;
   }
 
-  const transform = el.getAttribute("transform");
+  return parseTransformAttribute(el.getAttribute("transform"));
+}
+
+function parseTransformAttribute(transform: string | null): Mat2 | null {
   if (!transform) return null;
   let m: Mat2 = { ...IDENTITY_MAT };
   const re =
@@ -787,15 +812,89 @@ export function offsetPointsByTranslate(
 }
 
 /**
+ * Display-only flip so section `<text>` stays upright under the Y-up canvas.
+ * Glyphs are mirrored across the baseline `y`; `x` / text-anchor stay put.
+ * Must not be written back into the document.
+ */
+export function sectionTextUprightTransform(y: number): string {
+  const yy = Number.isFinite(y) ? y : 0;
+  return `translate(0 ${2 * yy}) scale(1 -1)`;
+}
+
+function textBaseline(el: Element): { x: number; y: number } {
+  const x = Number(el.getAttribute("x") ?? "0");
+  const y = Number(el.getAttribute("y") ?? "0");
+  return {
+    x: Number.isFinite(x) ? x : 0,
+    y: Number.isFinite(y) ? y : 0,
+  };
+}
+
+function formatSectionNum(n: number): string {
+  const rounded = Math.round(n * 1e6) / 1e6;
+  return String(rounded);
+}
+
+/** Live drag delta of a section text baseline, or null when the pose is unchanged. */
+export function sectionTextFollowDelta(
+  el: Element
+): { dx: number; dy: number } | null {
+  if (localTagName(el.tagName) !== "text") return null;
+  const m =
+    parseTransformAttribute(el.getAttribute("transform")) ??
+    readElementTransformMatrix(el);
+  if (!m) return null;
+  const { x, y } = textBaseline(el);
+  const mapped = mapPoint(m, x, y);
+  const dx = mapped.x - x;
+  const dy = mapped.y - y;
+  if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return null;
+  return { dx, dy };
+}
+
+/** Apply the Y-up display flip. Replaces any canvas transform on the text. */
+export function applySectionTextUprightDisplay(el: Element): void {
+  if (localTagName(el.tagName) !== "text") return;
+  const { y } = textBaseline(el);
+  el.setAttribute("transform", sectionTextUprightTransform(y));
+}
+
+/**
+ * Fold the display flip (and any SvgCanvas drag composed onto it) back into
+ * `x` / `y`, then drop `transform`. No-op when the text has no transform.
+ */
+export function bakeSectionTextCanvasPose(el: Element): void {
+  if (localTagName(el.tagName) !== "text") return;
+  // Prefer the attribute: detached / happy-dom `transform.baseVal` can drop
+  // later items in `translate(...) scale(...)`.
+  const m =
+    parseTransformAttribute(el.getAttribute("transform")) ??
+    readElementTransformMatrix(el);
+  if (!m) {
+    el.removeAttribute("transform");
+    return;
+  }
+  const { x, y } = textBaseline(el);
+  const mapped = mapPoint(m, x, y);
+  if (Math.abs(mapped.x - x) > 1e-6) el.setAttribute("x", formatSectionNum(mapped.x));
+  if (Math.abs(mapped.y - y) > 1e-6) el.setAttribute("y", formatSectionNum(mapped.y));
+  el.removeAttribute("transform");
+}
+
+/**
  * Bake a pure translate into geometric attrs so remount/export keep the move.
  * Leaves non-translate transforms intact.
  */
 function bakeEphemeralTranslate(el: Element): void {
+  const tag = localTagName(el.tagName);
+  if (tag === "text") {
+    bakeSectionTextCanvasPose(el);
+    return;
+  }
   const pan = readEphemeralTranslate(el);
   if (!pan) return;
   el.removeAttribute("transform");
   if (!pan.tx && !pan.ty) return;
-  const tag = localTagName(el.tagName);
   if (tag === "path") {
     el.setAttribute(
       "d",
@@ -844,7 +943,8 @@ export function extractShapesFromSvg(svgString: string): SectionShapeDraft[] {
       if (tag === "defs" || tag === "title" || tag === "desc") continue;
       if (
         tag === "g" &&
-        child.getAttribute("id") === SECTION_AXES_GROUP_ID
+        (child.getAttribute("id") === SECTION_AXES_GROUP_ID ||
+          child.getAttribute(SECTION_TEXT_OUTLINE_ATTR) === "1")
       ) {
         continue;
       }
@@ -876,21 +976,41 @@ export function parseElementAttrs(elementXml: string): Record<string, string> {
   for (const attr of Array.from(el.attributes)) {
     out[attr.name] = attr.value;
   }
+  if (localTagName(el.tagName) === "text") {
+    out.__textBody = el.textContent ?? "";
+  }
   return out;
 }
 
-/** Rebuild a shape element from tag + attrs (self-closing). */
+/** Rebuild a shape element from tag + attrs. SVG `<text>` keeps `__textBody`. */
 export function buildShapeXml(
   tag: string,
   attrs: Record<string, string>
 ): string {
   const parts: string[] = [];
   for (const [name, value] of Object.entries(attrs)) {
+    if (name === "__textBody") continue;
     if (!value.trim() && name !== "d" && name !== "points") continue;
     parts.push(`${name}="${escapeAttr(value)}"`);
   }
   const attrText = parts.length ? ` ${parts.join(" ")}` : "";
+  if (tag === "text") {
+    return `<${tag}${attrText}>${escapeText(attrs.__textBody ?? "")}</${tag}>`;
+  }
   return `<${tag}${attrText}/>`;
+}
+
+/** Display-only glyph outlines. Not a section shape and not persisted. */
+export const SECTION_TEXT_OUTLINE_ATTR = "data-s3dx-text-outline";
+
+type SectionTextOutlinePainter = (elementXml: string) => string | null;
+let sectionTextOutlinePainter: SectionTextOutlinePainter | null = null;
+
+/** Host registers spec-metric outline markup once fonts can be drawn. */
+export function setSectionTextOutlinePainter(
+  painter: SectionTextOutlinePainter | null
+): void {
+  sectionTextOutlinePainter = painter;
 }
 
 /** Presentation attrs used only for the profile canvas — not persisted. */
@@ -920,9 +1040,14 @@ function serializeElement(el: Element): string {
     if (attr.name === "id" && /^svg_\d+/.test(attr.value)) continue;
     // Contour editor paints stroke/fill for preview only.
     if (PROFILE_PRESENTATION_ATTRS.has(attr.name)) continue;
+    // Display flip is canvas-only; a leftover copy must not enter the draft.
+    if (tag === "text" && attr.name === "transform") continue;
     parts.push(`${attr.name}="${escapeAttr(attr.value)}"`);
   }
   const attrText = parts.length ? ` ${parts.join(" ")}` : "";
+  if (tag === "text") {
+    return `<${tag}${attrText}>${escapeText(el.textContent ?? "")}</${tag}>`;
+  }
   return `<${tag}${attrText}/>`;
 }
 
@@ -1136,6 +1261,9 @@ export function extractShapeAttrUpdates(
     // Empty string clears optional attrs removed in the editor (e.g. rect rx).
     updates[name] = el.getAttribute(name) ?? "";
   }
+  if (kind === "text") {
+    updates.__textBody = el.textContent ?? "";
+  }
   return updates;
 }
 
@@ -1171,6 +1299,13 @@ export function boundsFromShapeEl(el: Element): Bounds2D | null {
   }
   if (local === "polygon" || local === "polyline") {
     return boundsFromPoints(el.getAttribute("points") ?? "");
+  }
+  if (local === "text") {
+    const x = num(el.getAttribute("x"));
+    const y = num(el.getAttribute("y"));
+    const size = Math.max(num(el.getAttribute("font-size"), 16), 1);
+    const n = Math.max((el.textContent ?? "").trim().length, 1);
+    return { minX: x, minY: y, maxX: x + size * n * 0.7, maxY: y + size };
   }
   return null;
 }

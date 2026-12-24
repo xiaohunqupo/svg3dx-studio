@@ -5,6 +5,7 @@ import {
   REVOLVE_DEFAULT_SECTION_XF,
   type Value,
 } from "svg3dx-viewer";
+import { readElementXmlAtPath } from "@/utils/shapeSvgEditor";
 import {
   evaluateTransformToMatrix12,
   matrix4ToMat4x3,
@@ -34,6 +35,7 @@ const SECTION_SHAPE_TAGS = new Set([
   "polygon",
   "polyline",
   "rect",
+  "text",
 ]);
 
 const REVOLVE_DEFAULT_XF = mat4From12(REVOLVE_DEFAULT_SECTION_XF);
@@ -376,29 +378,42 @@ export class SectionProxy {
         this.evalToken,
         params
       );
-      const parsed = parseSectionShapes2D({ shapes: [shape] }, 48)[0];
-      if (!parsed || parsed.ring.length < 2) continue;
-
-      const pts = parsed.ring.map((p) => new THREE.Vector3(p.x, p.y, 0));
-      if (parsed.closed && pts.length >= 2) {
-        pts.push(pts[0]!.clone());
+      if (open.local === "text") {
+        const xml = readElementXmlAtPath(content, shapePath);
+        if (xml) {
+          const doc = new DOMParser().parseFromString(
+            `<svg xmlns="http://www.w3.org/2000/svg">${xml}</svg>`,
+            "image/svg+xml"
+          );
+          shape.text = doc.documentElement.textContent ?? "";
+        }
       }
-      const geom = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = new THREE.LineBasicMaterial({
-        color: SECTION_PROFILE_COLOR,
-        toneMapped: false,
-        // Editor overlay: always on top of the construct solid / section fill.
-        depthTest: false,
-        depthWrite: false,
-      });
-      const line = new THREE.Line(geom, mat);
-      line.name = `section-profile:${shapePath}`;
-      line.renderOrder = 10;
-      // Nudge off the XOY fill to avoid coplanar fighting when depthTest is on elsewhere.
-      line.position.z = 1e-3;
-      tagSectionProxy(line, shapePath, { sectionProfile: true });
-      this.profiles.add(line);
-      this.profileByPath.set(shapePath, line);
+      const parsedAll = parseSectionShapes2D({ shapes: [shape] }, 48);
+      for (let r = 0; r < parsedAll.length; r++) {
+        const parsed = parsedAll[r]!;
+        if (parsed.ring.length < 2) continue;
+
+        const pts = parsed.ring.map((p) => new THREE.Vector3(p.x, p.y, 0));
+        if (parsed.closed && pts.length >= 2) {
+          pts.push(pts[0]!.clone());
+        }
+        const geom = new THREE.BufferGeometry().setFromPoints(pts);
+        const mat = new THREE.LineBasicMaterial({
+          color: SECTION_PROFILE_COLOR,
+          toneMapped: false,
+          // Editor overlay: always on top of the construct solid / section fill.
+          depthTest: false,
+          depthWrite: false,
+        });
+        const line = new THREE.Line(geom, mat);
+        line.name = `section-profile:${shapePath}:${r}`;
+        line.renderOrder = 10;
+        // Nudge off the XOY fill to avoid coplanar fighting when depthTest is on elsewhere.
+        line.position.z = 1e-3;
+        tagSectionProxy(line, shapePath, { sectionProfile: true });
+        this.profiles.add(line);
+        if (r === 0) this.profileByPath.set(shapePath, line);
+      }
     }
   }
 

@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Section profile editor keeps SVG `<text>` bodies, can edit the string, and can insert section text; inspector edits `<s3dx:text>` attributes and string body
+- Text `font-family` is a dropdown of the host default face and document `<s3dx:font>` families
+- `<s3dx:text>` inspector omits `opacity`; glyph transparency comes from `fill` alpha
+- Draft 0.2 sample for 3D text, section glyphs, and default-font fallback
+- Text `text-anchor` and `dominant-baseline` are dropdowns in the inspector and the section profile editor
+- Section profile attribute names use the localized labels, and `dominant-baseline="auto"` shows as the alphabetic baseline
+
+### Fixed
+
+- Viewport pick maps `<s3dx:text>` through the document chain, so positioned 3D text can be selected at the current drill level
+- Section mount checks treat `svg:text` and `svg:path` as profile shapes, so they are not rejected as the core `text` / `path` elements
+- Section profile tree labels SVG `<text>` as 文字
+- Section profile editor and inspector outline preview keep SVG text upright under the Y-up view
+- Text body row in the `<s3dx:text>` inspector uses the localized element name
+- Text body row tooltip describes the single-line content
+
 ## [0.2.24] - 2026-12-22
 
 Requires `svg3dx-viewer@^0.2.25` and `svg3dx-ffi-wasm@^0.2.15`.

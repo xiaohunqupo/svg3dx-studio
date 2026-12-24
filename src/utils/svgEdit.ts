@@ -99,6 +99,7 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
   section: `<s3dx:section>
           <circle cx="0" cy="0" r="50"/>
         </s3dx:section>`,
+  text: `<s3dx:text x="0" y="0" font-size="24">空间文字</s3dx:text>`,
 };
 
 /** Empty pose socket (draft 0.2 role=locator). */
@@ -163,6 +164,7 @@ export const SECTION_SHAPE_SNIPPETS: Record<string, string> = {
   "svg-rect": `<rect x="-40" y="0" width="80" height="100"/>`,
   "svg-ellipse": `<ellipse cx="0" cy="50" rx="40" ry="50"/>`,
   "svg-polygon": `<polygon points="40,0 100,0 100,100 40,60"/>`,
+  "svg-text": `<text x="0" y="0" font-size="36">文字</text>`,
 };
 
 export type PathInsertKind =
@@ -182,6 +184,7 @@ export const SECTION_SHAPE_MENU: PathInsertMenuItem[] = [
   { kind: "svg-rect", labelZh: "矩形", labelEn: "Rect" },
   { kind: "svg-ellipse", labelZh: "椭圆", labelEn: "Ellipse" },
   { kind: "svg-polygon", labelZh: "多边形", labelEn: "Polygon" },
+  { kind: "svg-text", labelZh: "文字", labelEn: "Text" },
 ];
 
 /** Resolve insert snippet for tree path inserts (section / svg / containers). */
@@ -827,6 +830,7 @@ export const MODELING_MENU: AddChildMenuItem[] = [
   { kind: "sweep", labelZh: "扫掠体", labelEn: "Sweep" },
   { kind: "pipe", labelZh: "圆管", labelEn: "Pipe" },
   { kind: "section", labelZh: "截面", labelEn: "Section" },
+  { kind: "text", labelZh: "文字", labelEn: "Text" },
 ];
 
 /** External triangle asset / nested recipe — draft §3.2.5 / §3.2.7. */

@@ -6,6 +6,10 @@
 import { Euler, Matrix4, Quaternion, Vector3 } from "three";
 import { attrFields as nsdefAttrFields } from "@/nsdef/index";
 import { BLEND_VALUES, EASE_VALUES } from "@/utils/blendSchematic";
+import {
+  DOMINANT_BASELINE_VALUES,
+  TEXT_ANCHOR_VALUES,
+} from "@/i18n/vocab";
 import { DEFAULT_FILL_HEX8 } from "@/utils/fillColor";
 import { containsExprCall } from "@/utils/exprKeywords";
 
@@ -922,6 +926,17 @@ export const APPEARANCE_ATTR_NAMES = new Set(
 );
 
 /**
+ * Text transparency is the alpha in `fill`. The separate `opacity` multiplier
+ * stays on other drawables.
+ */
+export function appearanceFieldsForKind(kind: string): AttrField[] {
+  if (kind === "text") {
+    return APPEARANCE_FIELDS.filter((f) => f.name !== "opacity");
+  }
+  return APPEARANCE_FIELDS;
+}
+
+/**
  * @deprecated Prefer nsdef `attrFields` (via `primitiveAttrFields`). Kept as
  * offline fallback if the bundled 0.2 nsdef fails to parse.
  */
@@ -1223,6 +1238,18 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
     { name: "href", placeholder: "parts/child.svg3dx" },
     { name: "model", placeholder: "solid-view" },
     { name: "params", placeholder: "--D:80" },
+  ],
+  text: [
+    { name: "x", placeholder: "0" },
+    { name: "y", placeholder: "0" },
+    { name: "font-size", placeholder: "16" },
+    { name: "font-family", placeholder: "Noto Sans SC" },
+    { name: "text-anchor", placeholder: "start", enumValues: [...TEXT_ANCHOR_VALUES] },
+    {
+      name: "dominant-baseline",
+      placeholder: "alphabetic",
+      enumValues: [...DOMINANT_BASELINE_VALUES],
+    },
   ],
   /** Control-flow containers — draft §5. */
   if: [{ name: "test", placeholder: "true" }],

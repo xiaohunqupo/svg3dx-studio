@@ -197,7 +197,7 @@ export function isGltfFileName(name: string): boolean {
  * Keep in sync with official-sample shared asset patterns.
  */
 export function isSidecarAssetFileName(name: string): boolean {
-  return /\.(glb|gltf|bin|png|jpe?g|webp|ktx2)$/i.test(name);
+  return /\.(glb|gltf|bin|png|jpe?g|webp|ktx2|otf|ttf)$/i.test(name);
 }
 
 export function mimeForAssetPath(path: string): string {
@@ -209,6 +209,8 @@ export function mimeForAssetPath(path: string): string {
   if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
   if (lower.endsWith(".webp")) return "image/webp";
   if (lower.endsWith(".ktx2")) return "image/ktx2";
+  if (lower.endsWith(".otf")) return "font/otf";
+  if (lower.endsWith(".ttf")) return "font/ttf";
   if (lower.endsWith(".svg3dx") || lower.endsWith(".svg")) {
     return "image/svg+xml; charset=utf-8";
   }

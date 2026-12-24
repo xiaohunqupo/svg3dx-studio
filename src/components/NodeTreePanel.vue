@@ -1388,6 +1388,8 @@ function kindIcon(kind: string): Component {
       return RevolveIcon;
     case "section":
       return LayersIcon;
+    case "text":
+      return EditIcon;
     case "loft":
       return LoftIcon;
     case "sweep":

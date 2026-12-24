@@ -796,6 +796,48 @@ export function applyAttrsAtPath(
   return content.slice(0, open.start) + newOpen + content.slice(open.end);
 }
 
+/** Direct text content of the element at `path` (trimmed XML text). */
+export function readElementTextAtPath(
+  content: string,
+  path: string
+): string | null {
+  const pair = findTagPairRanges(content, path);
+  if (!pair) return null;
+  if (!pair.close) return "";
+  return content.slice(pair.open.end, pair.close.start);
+}
+
+/**
+ * Replace the text body of the element at `path`. Expands a self-closing tag.
+ * Nested child elements are replaced by the plain string.
+ */
+export function replaceElementTextAtPath(
+  content: string,
+  path: string,
+  text: string
+): string | null {
+  const open = findOpenTagAtPath(content, path);
+  if (!open) return null;
+  const escaped = text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  const openSlice = content.slice(open.start, open.end);
+  const nameMatch = /^<\/?([A-Za-z_][\w:.-]*)/.exec(openSlice);
+  if (!nameMatch) return null;
+  const tagName = nameMatch[1]!;
+  if (open.selfClosing) {
+    const attrs = openSlice.replace(/^<[^>\s]+/, "").replace(/\/>$/, ">");
+    const expanded = `<${tagName}${attrs}${escaped}</${tagName}>`;
+    return content.slice(0, open.start) + expanded + content.slice(open.end);
+  }
+  const pair = findTagPairRanges(content, path);
+  if (!pair?.close) return null;
+  return (
+    content.slice(0, pair.open.end) + escaped + content.slice(pair.close.start)
+  );
+}
+
 /**
  * Remove the element at a tree path (open tag through close / self-closing),
  * including a trailing newline when present and leading indent on that line.

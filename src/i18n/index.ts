@@ -15,7 +15,9 @@ import {
   ELEMENT_LABELS,
   FORM_VALUE_LABELS,
   MATERIAL_LABELS,
+  DOMINANT_BASELINE_VALUE_LABELS,
   ROLE_VALUE_LABELS,
+  TEXT_ANCHOR_VALUE_LABELS,
   TEXTURE_AXIS_VALUE_LABELS,
   TEXTURE_COLOR_SPACE_VALUE_LABELS,
   TEXTURE_EASE_VALUE_LABELS,
@@ -29,7 +31,9 @@ import {
   type ElementKey,
   type FormValueKey,
   type MaterialKey,
+  type DominantBaselineValueKey,
   type RoleValueKey,
+  type TextAnchorValueKey,
   type TextureAxisValueKey,
   type TextureColorSpaceValueKey,
   type TextureEaseValueKey,
@@ -191,6 +195,14 @@ export function attrValueLabel(attr: string, value: string): string {
   }
   if (attr === "role") {
     const hit = ROLE_VALUE_LABELS[v as RoleValueKey];
+    return hit ? hit[locale.value] : v;
+  }
+  if (attr === "text-anchor") {
+    const hit = TEXT_ANCHOR_VALUE_LABELS[v as TextAnchorValueKey];
+    return hit ? hit[locale.value] : v;
+  }
+  if (attr === "dominant-baseline") {
+    const hit = DOMINANT_BASELINE_VALUE_LABELS[v as DominantBaselineValueKey];
     return hit ? hit[locale.value] : v;
   }
   return v;

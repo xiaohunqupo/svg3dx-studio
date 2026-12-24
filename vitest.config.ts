@@ -10,6 +10,11 @@ export default defineConfig({
         __dirname,
         "../svg3dx-viewer/src/assets/helvetiker_regular.typeface.json"
       ),
+      // Viewer dist imports opentype.js; Studio does not install that package.
+      "opentype.js": path.resolve(
+        __dirname,
+        "../svg3dx-viewer/node_modules/opentype.js"
+      ),
     },
   },
   test: {

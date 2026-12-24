@@ -129,6 +129,8 @@ const KIND_ATTRS: Record<string, string[]> = {
   model: ["id", "mode", "active"],
   materials: [],
   textures: [],
+  fonts: [],
+  font: ["family", "href"],
   material: [
     "id",
     "color",
@@ -187,6 +189,9 @@ const KIND_ATTRS: Record<string, string[]> = {
   ellipse: ["cx", "cy", "rx", "ry"],
   "svg-polygon": ["points"],
   polygon: ["points"],
+  // Walk kind for both `<s3dx:text>` and section SVG `<text>` is `text`.
+  text: ["x", "y", "font-size", "font-family", "text-anchor", "dominant-baseline"],
+  "svg-text": ["x", "y", "font-size", "font-family", "text-anchor", "dominant-baseline"],
   "bool-union": [],
   "bool-subtract": [],
   "bool-intersect": [],
@@ -345,7 +350,8 @@ const KIND_NOTES: Record<
   extrude: {
     coords:
       "Extrudes the child section along dir (default section +Z) by length. Section pose is s3dx:transform on the section.",
-    children: "One s3dx:section containing a 2D path, circle, rect, ellipse, or polygon.",
+    children:
+      "One s3dx:section containing a 2D path, circle, rect, ellipse, polygon, or SVG text.",
   },
   revolve: {
     coords:
@@ -399,6 +405,17 @@ const KIND_NOTES: Record<
   textures: {
     coords: "Document texture library. Direct child of root <svg>; children are s3dx:texture only.",
   },
+  fonts: {
+    coords: "Document font library. Child of root <svg> or <defs>; children are s3dx:font only.",
+  },
+  font: {
+    coords:
+      "Document font file. family is the name font-family matches; href is a document-relative OTF or TTF path.",
+    params: {
+      family: "Author-facing family name matched by font-family.",
+      href: "Document- or package-relative OTF/TTF path.",
+    },
+  },
   material: {
     coords:
       "Document PBR material. Reference it as material=\"url(#id)\". Map attrs are url(#textureId) only.",
@@ -431,7 +448,34 @@ const KIND_NOTES: Record<
   section: {
     coords:
       "2D profile in section-local XY. Pose with s3dx:transform on the section (no origin/normal attrs).",
-    children: "A 2D path, circle, rect, ellipse, or polygon.",
+    children:
+      "A 2D path, circle, rect, ellipse, polygon, or SVG <text>. Each character is an independent holed island.",
+  },
+  text: {
+    coords:
+      "Positioned 3D text. (x, y) is the alignment point in local XY; glyphs grow along local +Y. Pose with s3dx:transform. Body is a single-line string.",
+    params: {
+      x: "Alignment point X.",
+      y: "Alignment point Y.",
+      "font-size": "Size in model length units.",
+      "font-family": "Family name or comma list; matches s3dx:font family.",
+      "text-anchor": "start | middle | end.",
+      "dominant-baseline":
+        "text-before-edge | hanging | central | mathematical | middle | alphabetic | ideographic | text-after-edge. auto matches alphabetic.",
+    },
+  },
+  "svg-text": {
+    coords:
+      "SVG text under s3dx:section. (x, y) is the alignment point in section XY; glyphs grow along local +Y. Body is a single-line string. Same text-anchor and dominant-baseline rules as s3dx:text.",
+    params: {
+      x: "Alignment point X.",
+      y: "Alignment point Y.",
+      "font-size": "Size in section length units.",
+      "font-family": "Family name or comma list; matches s3dx:font family.",
+      "text-anchor": "start | middle | end.",
+      "dominant-baseline":
+        "text-before-edge | hanging | central | mathematical | middle | alphabetic | ideographic | text-after-edge. auto matches alphabetic.",
+    },
   },
   if: { params: { test: "Shown when the expression is true." } },
   "if-not": { params: { test: "Shown when the expression is false." } },
@@ -898,10 +942,10 @@ export function applyAttrsToSnippet(
 function allowedNames(kind: string): Set<string> | null {
   const listed = KIND_ATTRS[kind];
   if (!listed) return null;
-  if (kind === "materials" || kind === "textures") {
+  if (kind === "materials" || kind === "textures" || kind === "fonts") {
     return new Set(["id", "class"]);
   }
-  if (kind === "material" || kind === "texture") {
+  if (kind === "material" || kind === "texture" || kind === "font") {
     return new Set([...listed, "class", "style"]);
   }
   return new Set([...listed, ...META_ATTRS]);
@@ -1312,6 +1356,28 @@ const ENUM_VALUES: Record<string, readonly string[]> = {
   "texture.colorSpace": ["srgb", "linear"],
   "texture.axis": ["u", "v"],
   "texture.ease": ["linear", "smooth"],
+  "text.text-anchor": ["start", "middle", "end"],
+  "text.dominant-baseline": [
+    "text-before-edge",
+    "hanging",
+    "central",
+    "mathematical",
+    "middle",
+    "alphabetic",
+    "ideographic",
+    "text-after-edge",
+  ],
+  "svg-text.text-anchor": ["start", "middle", "end"],
+  "svg-text.dominant-baseline": [
+    "text-before-edge",
+    "hanging",
+    "central",
+    "mathematical",
+    "middle",
+    "alphabetic",
+    "ideographic",
+    "text-after-edge",
+  ],
 };
 
 const REQUIRED_PARAMS: Record<string, readonly string[]> = {
@@ -1321,6 +1387,7 @@ const REQUIRED_PARAMS: Record<string, readonly string[]> = {
   svg3dx: ["href", "model"],
   material: ["id"],
   texture: ["id", "fn"],
+  font: ["family", "href"],
 };
 
 /**
@@ -1414,6 +1481,7 @@ const NUMBER_NAMES = new Set([
   "ry",
   "x",
   "y",
+  "font-size",
 ]);
 
 function nsdefAttrMeta(
@@ -1552,6 +1620,8 @@ const WITHOUT_SHARED = new Set([
   "materials",
   "texture",
   "textures",
+  "font",
+  "fonts",
 ]);
 
 function sharedAttrParams(): SchemaParam[] {

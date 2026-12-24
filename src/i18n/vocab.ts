@@ -45,6 +45,9 @@ export const ELEMENT_LABELS = {
   gltf: { zh: "glTF 引用", en: "glTF" },
   svg3dx: { zh: "嵌套配方", en: "Nested svg3dx" },
   section: { zh: "截面", en: "Section" },
+  text: { zh: "文字", en: "Text" },
+  fonts: { zh: "字体集", en: "Fonts" },
+  font: { zh: "字体", en: "Font" },
   "bool-union": { zh: "并集", en: "Union" },
   "bool-subtract": { zh: "差集", en: "Subtract" },
   "bool-intersect": { zh: "交集", en: "Intersect" },
@@ -139,6 +142,11 @@ export const ATTR_LABELS = {
   scale: { zh: "缩放", en: "scale" },
 
   // geometry
+  "font-size": { zh: "字号", en: "font-size" },
+  "font-family": { zh: "字体族", en: "font-family" },
+  "text-anchor": { zh: "文字锚点", en: "text-anchor" },
+  "dominant-baseline": { zh: "主基线", en: "dominant-baseline" },
+  family: { zh: "字体族", en: "family" },
   length: { zh: "长度", en: "length" },
   width: { zh: "宽度", en: "width" },
   height: { zh: "高度", en: "height" },
@@ -261,6 +269,47 @@ export const TEXTURE_FN_VALUE_LABELS = {
 } as const satisfies Record<string, LocalePair>;
 
 export type TextureFnValueKey = keyof typeof TEXTURE_FN_VALUE_LABELS;
+
+/** `text-anchor` values. */
+export const TEXT_ANCHOR_VALUE_LABELS = {
+  start: { zh: "起点", en: "Start" },
+  middle: { zh: "中点", en: "Middle" },
+  end: { zh: "终点", en: "End" },
+} as const satisfies Record<string, LocalePair>;
+
+export type TextAnchorValueKey = keyof typeof TEXT_ANCHOR_VALUE_LABELS;
+
+export const TEXT_ANCHOR_VALUES = Object.keys(
+  TEXT_ANCHOR_VALUE_LABELS
+) as TextAnchorValueKey[];
+
+export const DOMINANT_BASELINE_VALUE_LABELS = {
+  "text-before-edge": { zh: "上沿", en: "Before-edge" },
+  hanging: { zh: "悬挂", en: "Hanging" },
+  central: { zh: "居中", en: "Central" },
+  mathematical: { zh: "数学", en: "Mathematical" },
+  middle: { zh: "中线", en: "Middle" },
+  alphabetic: { zh: "字母", en: "Alphabetic" },
+  ideographic: { zh: "表意", en: "Ideographic" },
+  "text-after-edge": { zh: "下沿", en: "After-edge" },
+} as const satisfies Record<string, LocalePair>;
+
+export type DominantBaselineValueKey = keyof typeof DOMINANT_BASELINE_VALUE_LABELS;
+
+/** `dominant-baseline` alignment points, top to bottom on the default face. */
+export const DOMINANT_BASELINE_VALUES = Object.keys(
+  DOMINANT_BASELINE_VALUE_LABELS
+) as DominantBaselineValueKey[];
+
+/** Dropdown value for an authored baseline. `auto` displays as alphabetic. */
+export function dominantBaselineSelectValue(
+  raw: string | undefined
+): string | undefined {
+  const value = (raw ?? "").trim();
+  if (!value) return undefined;
+  if (value === "auto") return "alphabetic";
+  return value;
+}
 
 /** Texture `wrap` values (§8.6). */
 export const TEXTURE_WRAP_VALUE_LABELS = {

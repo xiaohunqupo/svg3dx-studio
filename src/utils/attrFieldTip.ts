@@ -6,6 +6,7 @@
 import { nsdefAttrDescription } from "@/nsdef/index";
 import { isExprCapableAttrType, type NsdefAttrType } from "@/nsdef/types";
 import { enumDisplayLabel } from "@/nsdef/parse";
+import { attrValueLabel } from "@/i18n";
 import type { HandleAttrError } from "@/utils/sourceDiagnostics";
 import { formatHandleAttrError } from "@/utils/sourceDiagnostics";
 
@@ -73,7 +74,9 @@ export function fieldInputSpecLines(
   const lines: string[] = [];
   const type = resolveAttrType(field);
 
-  lines.push(t("app.attrTipXmlName", { name: field.name }));
+  if (field.name !== "__textBody") {
+    lines.push(t("app.attrTipXmlName", { name: field.name }));
+  }
 
   const typeLabel = t(`app.attrTipTypes.${type}`, type);
   lines.push(t("app.attrTipType", { type: typeLabel }));
@@ -87,7 +90,9 @@ export function fieldInputSpecLines(
 
   if (field.enumValues?.length) {
     const labels = field.enumValues.map((v) => {
-      const shown = enumDisplayLabel(field, v, locale);
+      const fromVocab = attrValueLabel(field.name, v);
+      const shown =
+        fromVocab !== v ? fromVocab : enumDisplayLabel(field, v, locale);
       return shown !== v ? `${shown} (${v})` : v;
     });
     lines.push(t("app.attrTipEnums", { values: labels.join(", ") }));

@@ -18,8 +18,14 @@ import {
   MoreIcon,
 } from "tdesign-icons-vue-next";
 import { type DropdownOption, type TreeNodeModel } from "tdesign-vue-next";
-import { useI18n, locale } from "@/i18n";
+import { useI18n, locale, attrValueLabel } from "@/i18n";
+import {
+  DOMINANT_BASELINE_VALUES,
+  TEXT_ANCHOR_VALUES,
+  dominantBaselineSelectValue,
+} from "@/i18n/vocab";
 import ExprAttrInput from "@/components/ExprAttrInput.vue";
+import { documentFontDescs, fontFamilyChoices } from "@/utils/documentFonts";
 import TipIconButton from "@/components/TipIconButton.vue";
 import VecRgbInput from "@/components/VecRgbInput.vue";
 import SmartNodeToolbar from "@/components/SmartNodeToolbar.vue";
@@ -49,6 +55,9 @@ import {
   type PathInsertMenuItem,
 } from "@/utils/svgEdit";
 import {
+  applySectionTextUprightDisplay,
+  bakeSectionTextCanvasPose,
+  SECTION_TEXT_OUTLINE_ATTR,
   boundsFromShapeEl,
   boundsFromShapeXml,
   buildEditorFrame,
@@ -94,6 +103,11 @@ import {
   type PathObjLike,
 } from "@/utils/pathNodeInsert";
 import { DEFAULT_FILL_HEX } from "@/utils/fillColor";
+import { ensureDefaultFont, syncDocumentFonts } from "svg3dx-viewer";
+import {
+  followSectionTextOutlines,
+  paintSectionTextOutlines,
+} from "@/utils/sectionTextOutlines";
 
 const props = withDefaults(
   defineProps<{
@@ -106,11 +120,15 @@ const props = withDefaults(
     sectionPath?: string;
     /** Follow Edit page View → Smart toolbar. */
     showSmartToolbar?: boolean;
+    documentBaseUrl?: string;
+    documentAssetUrls?: Record<string, string>;
   }>(),
   {
     documentContent: "",
     sectionPath: "",
     showSmartToolbar: true,
+    documentBaseUrl: undefined,
+    documentAssetUrls: undefined,
   }
 );
 
@@ -120,7 +138,7 @@ const emit = defineEmits<{
   "hide-smart-toolbar": [];
 }>();
 
-const { t, elementLabel } = useI18n();
+const { t, elementLabel, attrLabel } = useI18n();
 const hostRef = ref<HTMLElement | null>(null);
 const textRef = ref<HTMLInputElement | null>(null);
 /** True while SvgCanvas is in path node-edit (`pathedit`) mode. */
@@ -259,13 +277,20 @@ type TreeRow = {
   children?: TreeRow[];
 };
 
+function sectionShapeLabel(tag: string): string {
+  const item = SECTION_SHAPE_MENU.find((p) => p.kind === `svg-${tag}`);
+  if (item) return locale.value === "zh" ? item.labelZh : item.labelEn;
+  if (tag === "polyline") return locale.value === "zh" ? "折线" : "Polyline";
+  return tag;
+}
+
 const treeData = computed<TreeRow[]>(() => [
   {
     value: "__section__",
     label: elementLabel("section"),
     children: drafts.value.map((d) => ({
       value: d.id,
-      label: d.tag,
+      label: sectionShapeLabel(d.tag),
     })),
   },
 ]);
@@ -304,6 +329,60 @@ const scalarAttrNames = computed(() => {
   );
   return simpleAttrNames.value.filter((n) => !paired.has(n));
 });
+
+const fontFamilySelectOptions = computed(() =>
+  fontFamilyChoices(
+    props.documentContent ?? "",
+    attrDraft.value["font-family"] ?? ""
+  ).map((family) => ({ label: family, value: family }))
+);
+
+function onFontFamilyChange(value: unknown): void {
+  const next =
+    value == null || value === ""
+      ? ""
+      : typeof value === "string" || typeof value === "number"
+        ? String(value)
+        : null;
+  if (next == null) return;
+  setAttrDraft("font-family", next);
+  commitSelectedAttrs();
+}
+
+function textEnumOptions(name: string): Array<{ label: string; value: string }> {
+  const values =
+    name === "text-anchor" ? TEXT_ANCHOR_VALUES : DOMINANT_BASELINE_VALUES;
+  return values.map((value) => ({
+    label: attrValueLabel(name, value),
+    value,
+  }));
+}
+
+function textEnumPlaceholder(name: string): string {
+  return attrValueLabel(
+    name,
+    name === "text-anchor" ? "start" : "alphabetic"
+  );
+}
+
+function textEnumValue(name: string, raw: string | undefined): string | undefined {
+  if (name === "dominant-baseline") return dominantBaselineSelectValue(raw);
+  const value = (raw ?? "").trim();
+  if (!value) return undefined;
+  return value;
+}
+
+function onTextEnumChange(name: string, value: unknown): void {
+  const next =
+    value == null || value === ""
+      ? ""
+      : typeof value === "string" || typeof value === "number"
+        ? String(value)
+        : null;
+  if (next == null) return;
+  setAttrDraft(name, next);
+  commitSelectedAttrs();
+}
 
 /** Document :root / class / section-inline params visible to this section. */
 const paramSourceGroups = computed(() => {
@@ -1463,12 +1542,13 @@ async function mountCanvas(opts?: { preserveView?: boolean }): Promise<void> {
 /** Live content shapes in document order (excludes axes chrome). */
 function listContentShapes(root: Element): Element[] {
   return Array.from(
-    root.querySelectorAll("path,circle,ellipse,rect,polygon,polyline")
+    root.querySelectorAll("path,circle,ellipse,rect,polygon,polyline,text")
   ).filter((n) => {
     const node = n as Element;
     return (
       node.parentElement?.localName !== "defs" &&
-      !node.closest(`#${SECTION_AXES_GROUP_ID}`)
+      !node.closest(`#${SECTION_AXES_GROUP_ID}`) &&
+      !node.closest(`[${SECTION_TEXT_OUTLINE_ATTR}]`)
     );
   }) as Element[];
 }
@@ -1496,6 +1576,20 @@ function applyProfilePresentation(): void {
   const root = canvas?.getSvgContent?.();
   if (!root) return;
   for (const el of listContentShapes(root)) {
+    const tag = (el.localName || "").toLowerCase();
+    if (tag === "text") {
+      // Bake drag / display flip into x,y before the upright transform is rewritten.
+      bakeSectionTextCanvasPose(el);
+      el.setAttribute("fill", DEFAULT_FILL_HEX);
+      el.setAttribute("stroke", "none");
+      if (paintSectionTextOutlines(el)) {
+        el.removeAttribute("transform");
+        continue;
+      }
+      el.setAttribute("fill-opacity", "1");
+      applySectionTextUprightDisplay(el);
+      continue;
+    }
     el.setAttribute("fill", "none");
     el.setAttribute("fill-opacity", "0");
     el.setAttribute("stroke", DEFAULT_FILL_HEX);
@@ -1689,6 +1783,8 @@ function onCanvasTransition(): void {
   frameGestureMoved = true;
   // Remap resize transform → geom attrs each frame (stroke stays stable).
   bakeResizePreviewFromSelection();
+  const root = canvas?.getSvgContent?.() as Element | null;
+  if (root) followSectionTextOutlines(root);
   schedulePropsRefreshFromLive();
 }
 
@@ -1854,6 +1950,11 @@ function applyAuthoredXmlToCanvasShape(
     if (v != null && v !== "") el.setAttribute(name, v);
     else el.removeAttribute(name);
   }
+  if (tag === "text") {
+    el.textContent = evaluated.__textBody ?? "";
+  }
+  // Drop the canvas transform before rewriting y. The text display flip is
+  // built from the previous baseline; baking it after y changes mirrors the pose.
   el.removeAttribute("transform");
   el.setAttribute(SHAPE_ID_ATTR, id);
   applyProfilePresentation();
@@ -2291,6 +2392,16 @@ function bindResizeObserver(): void {
   resizeObs.observe(target);
 }
 
+async function loadEditorFonts(): Promise<void> {
+  await ensureDefaultFont();
+  const fonts = documentFontDescs(props.documentContent ?? "");
+  await syncDocumentFonts(
+    fonts,
+    props.documentBaseUrl,
+    props.documentAssetUrls
+  );
+}
+
 function onDialogOpened(): void {
   dialogOpened.value = true;
   // `@opened` can race HMR / re-open; always re-seed drafts before mount.
@@ -2298,6 +2409,7 @@ function onDialogOpened(): void {
     loadFromProps();
   }
   void (async () => {
+    await loadEditorFonts();
     await remountFromDrafts();
     bindResizeObserver();
   })();
@@ -2309,6 +2421,7 @@ async function openAndMount(): Promise<void> {
   await nextTick();
   if (hostRef.value || dialogOpened.value) {
     dialogOpened.value = true;
+    await loadEditorFonts();
     await remountFromDrafts();
     bindResizeObserver();
   }
@@ -2603,6 +2716,21 @@ onBeforeUnmount(() => {
             </template>
             <template v-else>
               <div
+                v-if="selectedDraft.tag === 'text'"
+                class="param-row"
+              >
+                <span class="name">{{ elementLabel("text") }}</span>
+                <div class="value-cell">
+                  <t-input
+                    :model-value="attrDraft.__textBody ?? ''"
+                    class="value-input"
+                    @update:model-value="setAttrDraft('__textBody', String($event ?? ''))"
+                    @blur="commitSelectedAttrs"
+                    @enter="commitSelectedAttrs"
+                  />
+                </div>
+              </div>
+              <div
                 v-for="group in xyAttrGroups"
                 :key="group.key"
                 class="param-row"
@@ -2628,9 +2756,35 @@ onBeforeUnmount(() => {
                 :key="name"
                 class="param-row"
               >
-                <span class="name">{{ name }}</span>
+                <span class="name" :title="name">{{ attrLabel(name) }}</span>
                 <div class="value-cell">
+                  <t-select
+                    v-if="name === 'font-family'"
+                    :value="attrDraft[name] || undefined"
+                    :options="fontFamilySelectOptions"
+                    clearable
+                    filterable
+                    size="small"
+                    :placeholder="t('app.unsetHint')"
+                    class="value-input"
+                    @change="onFontFamilyChange"
+                    @clear="onFontFamilyChange('')"
+                  />
+                  <t-select
+                    v-else-if="
+                      name === 'text-anchor' || name === 'dominant-baseline'
+                    "
+                    :value="textEnumValue(name, attrDraft[name])"
+                    :options="textEnumOptions(name)"
+                    clearable
+                    size="small"
+                    :placeholder="textEnumPlaceholder(name)"
+                    class="value-input"
+                    @change="(v: unknown) => onTextEnumChange(name, v)"
+                    @clear="() => onTextEnumChange(name, '')"
+                  />
                   <ExprAttrInput
+                    v-else
                     :model-value="attrDraft[name] ?? ''"
                     class="value-input"
                     :placeholder="t('app.unsetHint')"
@@ -2698,7 +2852,7 @@ onBeforeUnmount(() => {
 }
 .section-profile {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr) 260px;
+  grid-template-columns: 200px minmax(0, 1fr) 300px;
   gap: 12px;
   height: min(70vh, 640px);
   min-height: 480px;
@@ -2931,7 +3085,7 @@ onBeforeUnmount(() => {
 }
 .param-row {
   display: grid;
-  grid-template-columns: minmax(0, 3.5rem) minmax(0, 1fr);
+  grid-template-columns: minmax(7.8rem, 46%) minmax(0, 1fr);
   gap: 8px;
   align-items: start;
   width: 100%;

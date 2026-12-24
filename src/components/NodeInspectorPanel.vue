@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, reactive, ref, watch } from "vue";
+import { computed, h, onMounted, reactive, ref, watch } from "vue";
 import {
   AddIcon,
   CatalogIcon,
@@ -10,7 +10,11 @@ import {
   FolderOpenIcon,
 } from "tdesign-icons-vue-next";
 import { storeToRefs } from "pinia";
-import { BUILTIN_MATERIALS, type GeometryInstruction } from "svg3dx-viewer";
+import {
+  BUILTIN_MATERIALS,
+  ensureDefaultFont,
+  type GeometryInstruction,
+} from "svg3dx-viewer";
 import {
   DialogPlugin,
   MessagePlugin,
@@ -29,6 +33,8 @@ import ExprAttrInput from "@/components/ExprAttrInput.vue";
 import HrefRefInput from "@/components/HrefRefInput.vue";
 import { PenToolIcon } from "@/components/icons/lucideIcons";
 import { useI18n, locale } from "@/i18n";
+import { dominantBaselineSelectValue } from "@/i18n/vocab";
+import "@/utils/sectionTextOutlines";
 import { useStandardsStore } from "@/stores/standards";
 import {
   listDocumentVendorStandards,
@@ -58,6 +64,7 @@ import {
 import {
   APPEARANCE_ATTR_NAMES,
   APPEARANCE_FIELDS,
+  appearanceFieldsForKind,
   BOOL_ATTR_VALUES,
   GROUP_BASIC_FIELDS,
   IDENTITY_TRANSFORM_DISPLAY,
@@ -91,6 +98,7 @@ import {
   type TransformTrsKey,
 } from "@/utils/nodeSchema";
 import { previewExprResult } from "@/utils/exprEval";
+import { fontFamilyChoices } from "@/utils/documentFonts";
 import { extractDocumentMaterials } from "@/utils/documentMaterials";
 import {
   DEFAULT_FILL_HEX8,
@@ -98,7 +106,11 @@ import {
   fillToHex8,
   hex8ToFill,
 } from "@/utils/fillColor";
-import { nodeKindAtPath, readAttrsAtPath } from "@/utils/nodeXmlEdit";
+import {
+  nodeKindAtPath,
+  readAttrsAtPath,
+  readElementTextAtPath,
+} from "@/utils/nodeXmlEdit";
 import { parentTreePath } from "@/interact/sectionProxy";
 import {
   animateParamAttrNames,
@@ -193,8 +205,16 @@ const canEditSectionProfile = computed(() => {
   return isSectionEditable(props.content, sel.path);
 });
 
+const textFontEpoch = ref(0);
+onMounted(() => {
+  void ensureDefaultFont().then((ok) => {
+    if (ok) textFontEpoch.value += 1;
+  });
+});
+
 /** Inline SVG thumbnail for the section profile (above Edit profile). */
 const sectionProfilePreviewSvg = computed(() => {
+  void textFontEpoch.value;
   if (!canEditSectionProfile.value) return null;
   const sel = props.selected;
   if (!sel || sel.kind !== "geometry" || !props.content) return null;
@@ -345,8 +365,19 @@ function attrErrorTitle(name: string): string | undefined {
 }
 
 function fieldDisplayName(name: string, field?: AttrField): string {
+  if (name === "__textBody") return elementLabel("text");
   if (field?.labelKey) return attrLabel(field.labelKey);
   return attrLabel(name);
+}
+
+/** Tooltip field for a row. Text body is element content. */
+function tipFieldFor(field: FieldRow): AttrField {
+  if (field.name !== "__textBody") return field;
+  return {
+    ...field,
+    description: field.description || "Single-line text content.",
+    descriptionZh: field.descriptionZh || "单行文字内容。",
+  };
 }
 
 /** nsdef element kind for property-name tip descriptions. */
@@ -1101,6 +1132,15 @@ const geometryView = computed(() => {
           cur && !opts.includes(cur) ? [...opts, cur] : opts;
         return { ...f, enumValues };
       }
+      if (node.kind === "text" && f.name === "font-family") {
+        return {
+          ...f,
+          enumValues: fontFamilyChoices(
+            props.content ?? "",
+            attrLookup(xmlAttrs, "font-family") ?? ""
+          ),
+        };
+      }
       return f;
     });
     const inferredForm = primitiveFormSpec(node.kind)
@@ -1111,6 +1151,21 @@ const geometryView = computed(() => {
       if (f.name === "form" && !value && inferredForm) value = inferredForm;
       return pushField("params", f, value);
     });
+    if (node.kind === "text") {
+      const body = readElementTextAtPath(props.content ?? "", sel.path) ?? "";
+      paramFields.unshift(
+        pushField(
+          "params",
+          {
+            name: "__textBody",
+            placeholder: "",
+            description: "Single-line text content.",
+            descriptionZh: "单行文字内容。",
+          },
+          body
+        )
+      );
+    }
     if (xmlAttrs) {
       const known = new Set([
         ...schema.map((f) => f.name.toLowerCase()),
@@ -1119,6 +1174,7 @@ const geometryView = computed(() => {
         "style",
         "s3dx:transform",
         "transform",
+        "__textbody",
         ...APPEARANCE_ATTR_NAMES,
       ]);
       for (const [name, value] of Object.entries(xmlAttrs)) {
@@ -1137,7 +1193,7 @@ const geometryView = computed(() => {
       sections.push({
         id: "appearance",
         title: t("app.appearance"),
-        fields: APPEARANCE_FIELDS.map((f) =>
+        fields: appearanceFieldsForKind(node.kind).map((f) =>
           pushField("appearance", f, attrLookup(xmlAttrs, f.name))
         ),
       });
@@ -1259,7 +1315,7 @@ const geometryView = computed(() => {
     if (kind && kind !== "group" && kind !== "model") {
       for (const f of primitiveAttrFields(kind)) names.add(f.name);
     }
-    for (const f of APPEARANCE_FIELDS) names.add(f.name);
+    for (const f of appearanceFieldsForKind(kind)) names.add(f.name);
     for (const f of TRANSFORM_FIELDS) names.add(f.name);
     names.add("class");
     names.add("href");
@@ -1658,6 +1714,12 @@ function commitField(_name: string): void {
     // Mixed multi-select value left untouched — keep each node's own attr.
     if (mixedAttrs.has(f.name)) continue;
     let raw = (draft[f.name] ?? "").trim();
+    if (f.name === "__textBody") {
+      const prev = (f.value ?? "").trim();
+      updates.__textBody = (draft[f.name] ?? "").replace(/\s+/g, " ").trim();
+      if (updates.__textBody !== prev) changed = true;
+      continue;
+    }
     if (f.name === "s3dx:transform") {
       if (isIdentityTransformDisplay(raw)) raw = "";
     } else {
@@ -2193,15 +2255,25 @@ function isFieldVisible(field: AttrField): boolean {
   return rule.values.includes(cur);
 }
 
+function enumSelectValue(name: string, raw: string | undefined): string | undefined {
+  if (name === "dominant-baseline") return dominantBaselineSelectValue(raw);
+  const value = (raw ?? "").trim();
+  if (!value) return undefined;
+  return value;
+}
+
 function enumOptionsFor(field: AttrField): SelectOption[] {
   return (field.enumValues ?? []).map((value) => {
+    const fromVocab = attrValueLabel(field.name, value);
     const fromNsdef = enumDisplayLabel(field, value, locale.value);
     const label =
-      fromNsdef !== value
-        ? fromNsdef
-        : field.name === "mode"
-          ? modeLabel(value)
-          : attrValueLabel(field.name, value);
+      fromVocab !== value
+        ? fromVocab
+        : fromNsdef !== value
+          ? fromNsdef
+          : field.name === "mode"
+            ? modeLabel(value)
+            : value;
     return { label, value };
   });
 }
@@ -3114,7 +3186,7 @@ defineExpose({ applyTransformPreview });
                   }"
                 >
                   <AttrNameTooltip :kind="tipKind"
-                    :field="row.field"
+                    :field="tipFieldFor(row.field)"
                     :error="attrErrorFor(row.field.name)"
                   >
                     <span class="name-text">
@@ -3250,13 +3322,14 @@ defineExpose({ applyTransformPreview });
                     v-else-if="
                       row.field.enumValues || row.field.name === 'class'
                     "
-                    :value="draft[row.field.name] || undefined"
+                    :value="enumSelectValue(row.field.name, draft[row.field.name])"
                     :options="
                       row.field.name === 'class'
                         ? classSelectOptions(draft[row.field.name] ?? '')
                         : enumOptionsFor(row.field)
                     "
                     clearable
+                    :filterable="row.field.name === 'font-family'"
                     size="small"
                     :placeholder="
                       row.field.name === 'class'

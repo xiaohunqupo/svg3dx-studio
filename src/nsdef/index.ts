@@ -92,10 +92,17 @@ export function elementOf(
   kindOrId: string | NsIdentity,
   nsdef: ParsedNsdef = getCoreNsdef()
 ): NsdefElement | null {
-  const local =
-    typeof kindOrId === "string" ? kindOrId : identityToken(kindOrId, nsdef);
-  const bare = local.includes(":") ? local.split(":").pop()! : local;
-  if (bare === "g" || local === "svg:g") return null;
+  // SVG locals can share a name with a core element (`path`, `text`).
+  // `svg:path` / `svg:text` are section profile shapes, not those core elements.
+  if (typeof kindOrId !== "string") {
+    if (kindOrId.uri === SVG_NS) return null;
+    return nsdef.elements[kindOrId.local] ?? null;
+  }
+  if (kindOrId === "svg" || kindOrId.startsWith("svg:")) return null;
+  const bare = kindOrId.includes(":")
+    ? kindOrId.split(":").pop()!
+    : kindOrId;
+  if (bare === "g") return null;
   return nsdef.elements[bare] ?? null;
 }
 

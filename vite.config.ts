@@ -132,7 +132,7 @@ export default defineConfig(({ command }) => ({
               .readdirSync(dir)
               .filter((n) =>
                 listMode === "assets"
-                  ? /\.(glb|gltf|png|jpe?g|webp)$/i.test(n)
+                  ? /\.(glb|gltf|png|jpe?g|webp|otf|ttf)$/i.test(n)
                   : listMode === "parts"
                     ? /\.(svg3dx|svg)$/i.test(n)
                     : /\.(svg3dx|svg|svg3dxz)$/i.test(n)
