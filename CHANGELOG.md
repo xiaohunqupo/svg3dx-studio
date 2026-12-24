@@ -35,6 +35,7 @@ Requires `svg3dx-viewer@^0.2.26` and `svg3dx-ffi-wasm@^0.2.16`.
 - Section profile editor and inspector outline preview keep SVG text upright under the Y-up view
 - Text body row in the `<s3dx:text>` inspector uses the localized element name
 - Text body row tooltip describes the single-line content
+- Vitest resolves `opentype.js` and the vendored Helvetiker face from the installed viewer package, so CI no longer depends on a sibling checkout
 
 ## [0.2.24] - 2026-12-22
 
