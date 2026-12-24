@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.25] - 2026-12-24
+
+Requires `svg3dx-viewer@^0.2.26` and `svg3dx-ffi-wasm@^0.2.16`.
+
 ### Added
 
 - Section profile editor keeps SVG `<text>` bodies, can edit the string, and can insert section text; inspector edits `<s3dx:text>` attributes and string body
@@ -17,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Draft 0.2 sample for 3D text, section glyphs, and default-font fallback
 - Text `text-anchor` and `dominant-baseline` are dropdowns in the inspector and the section profile editor
 - Section profile attribute names use the localized labels, and `dominant-baseline="auto"` shows as the alphabetic baseline
+
+### Changed
+
+- Depends on `svg3dx-viewer@^0.2.26` (section / paper SVG text outlines, `<s3dx:text>`, `<s3dx:font>`) and `svg3dx-ffi-wasm@^0.2.16`
+- GitHub Pages and Copilot Worker publish from `release/0.2.25`
 
 ### Fixed
 
@@ -419,6 +428,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.25]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.24...v0.2.25
 [0.2.24]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.23...v0.2.24
 [0.2.23]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.22...v0.2.23
 [0.2.22]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.21...v0.2.22
