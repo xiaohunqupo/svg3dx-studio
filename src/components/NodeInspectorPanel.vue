@@ -1151,7 +1151,7 @@ const geometryView = computed(() => {
       if (f.name === "form" && !value && inferredForm) value = inferredForm;
       return pushField("params", f, value);
     });
-    if (node.kind === "text") {
+    if (node.kind === "text" || node.kind === "label" || node.kind === "dimension") {
       const body = readElementTextAtPath(props.content ?? "", sel.path) ?? "";
       paramFields.unshift(
         pushField(
@@ -2251,6 +2251,8 @@ function isFieldVisible(field: AttrField): boolean {
   const rule = field.visibleWhen;
   if (!rule) return true;
   const raw = (draft[rule.name] ?? "").trim();
+  // Empty `values` means "show when the named attr is non-empty" (label leader fields).
+  if (!rule.values.length) return raw.length > 0;
   const cur = raw || rule.whenEmpty || "";
   return rule.values.includes(cur);
 }
@@ -3424,6 +3426,15 @@ defineExpose({ applyTransformPreview });
                     class="value-input"
                     :placeholder="
                       row.field.placeholder || t('app.unsetHint')
+                    "
+                    :max-components="
+                      row.field.attrType === 'matrix12'
+                        ? 12
+                        : row.field.pointAttr ||
+                            row.field.attrType === 'point' ||
+                            row.field.attrType === 'vector'
+                          ? 3
+                          : 0
                     "
                     :param-groups="paramSourceGroups"
                     :effective-names="effectiveParamNames"

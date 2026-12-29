@@ -8,6 +8,12 @@ import {
   materialLibraryFromResult,
   matchesHighlight,
   pickPathFromObject,
+  SVG3DX_ANNOTATION_PICK,
+  SVG3DX_ANNOTATION_DRAG,
+  SVG3DX_ANNOTATION_VALUE,
+  type AnnotationPickDetail,
+  type AnnotationDragDetail,
+  type AnnotationValueDetail,
   refreshConstructSectionTransform,
   SelectionHighlight,
   SVG3DX_CONSTRUCT_LIVE,
@@ -199,6 +205,8 @@ export type CreateInteractOptions = Omit<CreateViewerOptions, "viewHelperClick">
    * drilling into SVG shape children (same as the tree leaf).
    */
   onEditSection?: (path: string) => void;
+  /** Double-click a dimension value plate. */
+  onAnnotationValue?: (detail: AnnotationValueDetail) => void;
 };
 
 export async function createInteract(
@@ -212,6 +220,7 @@ export async function createInteract(
     onTransformModeChange,
     onDrillChange,
     onEditSection,
+    onAnnotationValue,
     ...viewerOptions
   } = options;
   // Param animation soft-reloads replace Object3Ds inside the viewer; Interact
@@ -240,6 +249,7 @@ export async function createInteract(
     onTransformModeChange,
     onDrillChange,
     onEditSection,
+    onAnnotationValue,
   });
   return viewport;
 }
@@ -403,6 +413,7 @@ export class InteractViewport {
   private onTransformModeChange?: (mode: TransformMode) => void;
   private onDrillChange?: (crumbs: DrillCrumb[]) => void;
   private onEditSection?: (path: string) => void;
+  private onAnnotationValueEdit?: (detail: AnnotationValueDetail) => void;
   /** Isolated node. Null = whole model, axes at the world origin. */
   private scopePath: string | null = null;
   /** Document node currently selected. May equal `scopePath` after a double-click. */
@@ -455,6 +466,9 @@ export class InteractViewport {
   private onPointerUp: (event: PointerEvent) => void;
   private onContextMenu: (event: Event) => void;
   private onKeyDown: (event: KeyboardEvent) => void;
+  private onAnnotationPick: (event: Event) => void;
+  private onAnnotationDrag: (event: Event) => void;
+  private onAnnotationValue: (event: Event) => void;
 
   private transform: TransformControls;
   private transformHelper: THREE.Object3D;
@@ -481,6 +495,7 @@ export class InteractViewport {
       onTransformModeChange?: (mode: TransformMode) => void;
       onDrillChange?: (crumbs: DrillCrumb[]) => void;
       onEditSection?: (path: string) => void;
+      onAnnotationValue?: (detail: AnnotationValueDetail) => void;
     } = {}
   ) {
     this.viewer = viewer;
@@ -492,6 +507,7 @@ export class InteractViewport {
     this.onTransformModeChange = options.onTransformModeChange;
     this.onDrillChange = options.onDrillChange;
     this.onEditSection = options.onEditSection;
+    this.onAnnotationValueEdit = options.onAnnotationValue;
     // Meshes → OutlinePass; curve wires (line/arc/path) get color highlight inside SelectionHighlight.
     this.highlight = new SelectionHighlight((objects) => {
       this.viewer.setSelectedObjects(objects);
@@ -677,11 +693,48 @@ export class InteractViewport {
       }
     };
 
+    this.onAnnotationPick = (event: Event) => {
+      const path = (event as CustomEvent<AnnotationPickDetail>).detail?.path;
+      if (!path) return;
+      this.selectLevel(path, [{ path }]);
+    };
+    this.onAnnotationDrag = (event: Event) => {
+      const detail = (event as CustomEvent<AnnotationDragDetail>).detail;
+      if (!detail?.path || !this.onTransformCommit) return;
+      const current = readAttrsAtPath(this.document, detail.path) ?? {};
+      const form = detectTransformForm(current["s3dx:transform"] ?? "");
+      const raw = detail.transform ?? current["s3dx:transform"] ?? "";
+      const nums = raw
+        .replace(/^matrix\(/, "")
+        .replace(/\)$/, "")
+        .trim()
+        .split(/\s+/)
+        .map(Number);
+      const transform =
+        nums.length === 12 && nums.every((n) => Number.isFinite(n))
+          ? matrix12ToTransformAttr(nums, form)
+          : raw;
+      this.onTransformCommit({
+        path: detail.path,
+        transform,
+        attrs: detail.offset ? { offset: detail.offset } : undefined,
+      });
+    };
+    this.onAnnotationValue = (event: Event) => {
+      const detail = (event as CustomEvent<AnnotationValueDetail>).detail;
+      if (!detail?.path || !this.onAnnotationValueEdit) return;
+      this.onAnnotationValueEdit(detail);
+    };
+
     const el = this.viewer.renderer.domElement;
     el.addEventListener("pointerdown", this.onPointerDown);
     el.addEventListener("pointerup", this.onPointerUp);
     el.addEventListener("contextmenu", this.onContextMenu);
     window.addEventListener("keydown", this.onKeyDown);
+    const wrap = el.parentElement;
+    wrap?.addEventListener(SVG3DX_ANNOTATION_PICK, this.onAnnotationPick);
+    wrap?.addEventListener(SVG3DX_ANNOTATION_DRAG, this.onAnnotationDrag);
+    wrap?.addEventListener(SVG3DX_ANNOTATION_VALUE, this.onAnnotationValue);
   }
 
   /** Keep the svg used to map picks onto document nodes (uses, loops, groups). */
@@ -1207,6 +1260,10 @@ export class InteractViewport {
     el.removeEventListener("pointerup", this.onPointerUp);
     el.removeEventListener("contextmenu", this.onContextMenu);
     window.removeEventListener("keydown", this.onKeyDown);
+    const wrap = el.parentElement;
+    wrap?.removeEventListener(SVG3DX_ANNOTATION_PICK, this.onAnnotationPick);
+    wrap?.removeEventListener(SVG3DX_ANNOTATION_DRAG, this.onAnnotationDrag);
+    wrap?.removeEventListener(SVG3DX_ANNOTATION_VALUE, this.onAnnotationValue);
     this.clearSectionProxies();
     this.clearTrajectoryProxies();
     this.transform.detach();
@@ -1678,6 +1735,7 @@ export class InteractViewport {
   }
 
   private handlePick(event: PointerEvent): void {
+    if (this.viewer.annotationHitPath(event.clientX, event.clientY)) return;
     const hit = this.pickHit(event);
     if (!hit) {
       // Empty click: deselect only — never unwind the drill stack (Esc / right-dbl).
@@ -1717,6 +1775,7 @@ export class InteractViewport {
    * - `<s3dx:section>` opens the profile editor (tree leaf) — no drill-in.
    */
   private handleDrill(event: PointerEvent): void {
+    if (this.viewer.annotationHitPath(event.clientX, event.clientY)) return;
     // Already inside a section: double-click opens the editor, never children.
     if (this.scopePath && isSectionPath(this.document, this.scopePath)) {
       this.onEditSection?.(this.scopePath);

@@ -44,7 +44,8 @@ const emptyParams = new Map<string, string>();
 const arity = computed(() => {
   if (props.maxComponents > 0) return props.maxComponents;
   const n = splitVecTokens(props.placeholder ?? "").length;
-  return n > 0 ? n : 3;
+  // Unset hints such as "未设置" are one token; points and vectors still take XYZ.
+  return n >= 2 ? n : 3;
 });
 
 function clampValue(raw: string): string {

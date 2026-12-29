@@ -7,6 +7,10 @@ describe("appearanceFieldsForKind", () => {
       "fill",
       "material",
     ]);
+    expect(appearanceFieldsForKind("label").map((f) => f.name)).toEqual([
+      "fill",
+      "material",
+    ]);
     expect(appearanceFieldsForKind("box").map((f) => f.name)).toEqual([
       "fill",
       "material",

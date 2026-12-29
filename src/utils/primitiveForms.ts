@@ -57,6 +57,18 @@ export const PRIMITIVE_FORMS: Readonly<Record<string, PrimitiveFormSpec>> = {
       child: [],
     },
   },
+  dimension: {
+    values: ["linear", "diameter", "radius", "angle", "arc"],
+    default: "linear",
+    shared: ["form", "precision", "unit"],
+    byForm: {
+      linear: ["from", "to", "offset"],
+      diameter: ["from", "to", "center", "offset", "spherical"],
+      radius: ["center", "to", "offset", "spherical"],
+      angle: ["center", "from", "to", "radius", "major"],
+      arc: ["center", "from", "to", "radius", "major"],
+    },
+  },
 };
 
 export function primitiveFormSpec(kind: string): PrimitiveFormSpec | null {
@@ -96,6 +108,14 @@ export function inferPrimitiveForm(
     return written;
   }
 
+  if (kind === "dimension") {
+    const hasCenter = attrNonEmpty(attrs, "center");
+    const hasFrom = attrNonEmpty(attrs, "from");
+    const hasTo = attrNonEmpty(attrs, "to");
+    if (hasCenter && hasFrom && hasTo) return "angle";
+    if (hasCenter && hasTo && !hasFrom) return "radius";
+    return "linear";
+  }
   if (kind === "line") {
     if (attrNonEmpty(attrs, "to")) return "ends";
     return "length";

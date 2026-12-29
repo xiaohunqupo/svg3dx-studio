@@ -930,7 +930,7 @@ export const APPEARANCE_ATTR_NAMES = new Set(
  * stays on other drawables.
  */
 export function appearanceFieldsForKind(kind: string): AttrField[] {
-  if (kind === "text") {
+  if (kind === "text" || kind === "label") {
     return APPEARANCE_FIELDS.filter((f) => f.name !== "opacity");
   }
   return APPEARANCE_FIELDS;
@@ -1251,6 +1251,33 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
       enumValues: [...DOMINANT_BASELINE_VALUES],
     },
   ],
+  label: [
+    { name: "tag", placeholder: "N1" },
+    { name: "from", placeholder: "0 0 0", pointAttr: true },
+    { name: "via", placeholder: "20 20 0", pointAttr: true },
+    {
+      name: "terminator",
+      placeholder: "arrow",
+      enumValues: ["arrow", "dot", "none"],
+    },
+  ],
+  dimension: [
+    { name: "tag", placeholder: "L" },
+    {
+      name: "form",
+      placeholder: "linear",
+      enumValues: ["linear", "diameter", "radius", "angle", "arc"],
+    },
+    { name: "from", placeholder: "0 0 0", pointAttr: true },
+    { name: "to", placeholder: "100 0 0", pointAttr: true },
+    { name: "center", placeholder: "0 0 0", pointAttr: true },
+    { name: "offset", placeholder: "0 0 0" },
+    { name: "radius", placeholder: "60" },
+    { name: "major", placeholder: "false", boolean: true },
+    { name: "spherical", placeholder: "false", boolean: true },
+    { name: "precision", placeholder: "2" },
+    { name: "unit", placeholder: "mm" },
+  ],
   /** Control-flow containers — draft §5. */
   if: [{ name: "test", placeholder: "true" }],
   "if-not": [{ name: "test", placeholder: "true" }],
@@ -1353,8 +1380,42 @@ export const BOOL_ATTR_VALUES = ["true", "false"] as const;
  */
 export function primitiveAttrFields(kind: string): AttrField[] {
   const fromNsdef = nsdefAttrFields(kind) as AttrField[];
-  if (fromNsdef.length) return fromNsdef;
-  return PRIMITIVE_ATTRS[kind] ?? [];
+  const fields = fromNsdef.length ? fromNsdef : (PRIMITIVE_ATTRS[kind] ?? []);
+  if (kind === "dimension") return withDimensionVisibility(fields);
+  if (kind === "label") return withLabelVisibility(fields);
+  return fields;
+}
+
+function withLabelVisibility(fields: AttrField[]): AttrField[] {
+  return fields.map((f) => {
+    if (f.name === "via" || f.name === "terminator") {
+      return {
+        ...f,
+        visibleWhen: { name: "from", values: [], whenEmpty: undefined },
+      };
+    }
+    return f;
+  });
+}
+
+function withDimensionVisibility(fields: AttrField[]): AttrField[] {
+  const when: Record<string, string[]> = {
+    from: ["linear", "diameter", "angle", "arc"],
+    to: ["linear", "diameter", "radius", "angle", "arc"],
+    center: ["diameter", "radius", "angle", "arc"],
+    offset: ["linear", "diameter", "radius"],
+    radius: ["angle", "arc"],
+    major: ["angle", "arc"],
+    spherical: ["diameter", "radius"],
+  };
+  return fields.map((f) => {
+    const values = when[f.name];
+    if (!values) return f;
+    return {
+      ...f,
+      visibleWhen: { name: "form", values, whenEmpty: "linear" },
+    };
+  });
 }
 
 /** Look up a param value with case-insensitive key match. */

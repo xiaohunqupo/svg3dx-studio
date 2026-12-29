@@ -93,6 +93,8 @@ import {
   WedgeIcon,
   AnimateIcon,
   AnimateTransformIcon,
+  LabelIcon,
+  DimensionIcon,
 } from "@/components/icons/lucideIcons";
 import { DialogPlugin, MessagePlugin, type DropdownOption } from "tdesign-vue-next";
 import {
@@ -135,6 +137,7 @@ import {
   ANIM_TRANSFORM_MENU,
   ASSET_MENU,
   BOOL_MENU,
+  ANNOTATION_MENU,
   CURVE_MENU,
   LOGIC_MENU,
   LOOP_MENU,
@@ -300,7 +303,7 @@ const emit = defineEmits<{
   addRootAnimate: [];
   addStyleCategory: [];
   addUse: [payload: { modelId?: string; path: string; href?: string }];
-  addChild: [payload: { parentPath: string; parentGroupId: string; kind: AddChildKind }];
+  addChild: [payload: { parentPath: string; parentGroupId: string; kind: AddChildKind; snippet?: string }];
   /** Insert a child by tree path (revolve→section). */
   insertChildAtPath: [payload: { parentPath: string; kind: string }];
   /** Open the section profile editor for a collapsed section leaf. */
@@ -1390,6 +1393,10 @@ function kindIcon(kind: string): Component {
       return LayersIcon;
     case "text":
       return EditIcon;
+    case "label":
+      return LabelIcon;
+    case "dimension":
+      return DimensionIcon;
     case "loft":
       return LoftIcon;
     case "sweep":
@@ -1435,8 +1442,12 @@ function geometryIcon(inst: GeometryInstruction): Component {
 
 function menuOptions(items: AddChildMenuItem[]): DropdownOption[] {
   return items.map((p) => ({
-    content: elementLabel(p.kind),
-    value: p.kind,
+    content: p.menuValue
+      ? locale.value === "zh"
+        ? p.labelZh
+        : p.labelEn
+      : elementLabel(p.kind),
+    value: p.menuValue ?? p.kind,
     prefixIcon: menuPrefixIcon(kindIcon(p.kind)),
   }));
 }
@@ -1768,6 +1779,12 @@ function assemblyChildCategories(parent: string): DropdownOption[] {
       "__add-modeling",
       ModelingCategoryIcon,
       menuAllowedOn(parent, MODELING_MENU)
+    ),
+    categoryOption(
+      "app.addAnnotation",
+      "__add-annotation",
+      LabelIcon,
+      menuAllowedOn(parent, ANNOTATION_MENU)
     ),
     categoryOption(
       "app.addAsset",
@@ -3738,6 +3755,14 @@ function isAddChildKind(v: unknown): v is AddChildKind {
   return ADD_CHILD_MENU.some((p) => p.kind === v);
 }
 
+function menuInsert(v: unknown): { kind: AddChildKind; snippet?: string } | null {
+  if (typeof v !== "string") return null;
+  const item = ADD_CHILD_MENU.find((p) => (p.menuValue ?? p.kind) === v);
+  if (item) return { kind: item.kind, snippet: item.snippet };
+  if (isAddChildKind(v)) return { kind: v };
+  return null;
+}
+
 function groupIdOf(item: TreeItem): string | undefined {
   if (item.meta.node?.type === "group") {
     return item.meta.node.id ?? item.meta.node.node_id;
@@ -3749,6 +3774,7 @@ const MENU_CATEGORY_VALUES = new Set([
   "__add-curve",
   "__add-solid",
   "__add-modeling",
+  "__add-annotation",
   "__add-asset",
   "__add-bool",
   "__add-logic",
@@ -3794,11 +3820,13 @@ function onGroupMoreClick(
     emit("addUse", { modelId, path: parent.value, href: groupId });
     return;
   }
-  if (!isAddChildKind(value)) return;
+  const insert = menuInsert(value);
+  if (!insert) return;
   emit("addChild", {
     parentPath: parent.value,
     parentGroupId: groupId,
-    kind: value,
+    kind: insert.kind,
+    snippet: insert.snippet,
   });
 }
 

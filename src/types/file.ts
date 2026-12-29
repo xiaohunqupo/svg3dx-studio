@@ -26,7 +26,9 @@ export type GeometryKind =
   | "svg3dx"
   /** Standalone planar face (also construct child under extrude/…). */
   | "section"
-  | "text";
+  | "text"
+  | "label"
+  | "dimension";
 
 /** Bool / logic / loop containers (draft §5–7). */
 export type ContainerKind =

@@ -46,6 +46,8 @@ export const ELEMENT_LABELS = {
   svg3dx: { zh: "嵌套配方", en: "Nested svg3dx" },
   section: { zh: "截面", en: "Section" },
   text: { zh: "文字", en: "Text" },
+  label: { zh: "标签", en: "Label" },
+  dimension: { zh: "尺寸", en: "Dimension" },
   fonts: { zh: "字体集", en: "Fonts" },
   font: { zh: "字体", en: "Font" },
   "bool-union": { zh: "并集", en: "Union" },
@@ -165,6 +167,12 @@ export const ATTR_LABELS = {
   from: { zh: "起点", en: "from" },
   to: { zh: "终点", en: "to" },
   major: { zh: "优弧", en: "major" },
+  tag: { zh: "徽章", en: "tag" },
+  via: { zh: "折点", en: "via" },
+  terminator: { zh: "端符", en: "terminator" },
+  spherical: { zh: "球面", en: "spherical" },
+  precision: { zh: "小数位", en: "precision" },
+  unit: { zh: "单位", en: "unit" },
   mid: { zh: "弧上点", en: "mid" },
   startAngle: { zh: "起始角", en: "startAngle" },
   role: { zh: "角色", en: "role" },
@@ -224,9 +232,22 @@ export const FORM_VALUE_LABELS = {
   /** Pipe trajectory shorthand only (`sweep` is always child path). */
   inline: { zh: "内联", en: "Inline" },
   child: { zh: "子路径", en: "Child path" },
+  linear: { zh: "线性", en: "Linear" },
+  diameter: { zh: "直径", en: "Diameter" },
+  radius: { zh: "半径", en: "Radius" },
+  angle: { zh: "角度", en: "Angle" },
+  arc: { zh: "弧长", en: "Arc length" },
 } as const satisfies Record<string, LocalePair>;
 
 export type FormValueKey = keyof typeof FORM_VALUE_LABELS;
+
+export const TERMINATOR_VALUE_LABELS = {
+  arrow: { zh: "箭头", en: "Arrow" },
+  dot: { zh: "圆点", en: "Dot" },
+  none: { zh: "无", en: "None" },
+} as const satisfies Record<string, LocalePair>;
+
+export type TerminatorValueKey = keyof typeof TERMINATOR_VALUE_LABELS;
 
 /** `blend` / animation `calcMode` enum values (§3.2 loft approach law / §10). */
 export const BLEND_VALUE_LABELS = {

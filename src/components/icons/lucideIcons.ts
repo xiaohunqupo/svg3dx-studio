@@ -47,6 +47,8 @@ export {
   Triangle as WedgeIcon,
   Timer as AnimateIcon,
   RotateCcw as AnimateTransformIcon,
+  Tag as LabelIcon,
+  RulerDimensionLine as DimensionIcon,
 } from "@lucide/vue";
 
 import { Box, CircleQuestionMark, SquaresUnite } from "@lucide/vue";

@@ -68,6 +68,8 @@ const emit = defineEmits<{
   drill: [crumbs: DrillCrumb[]];
   /** Double-click a section → open the profile editor. */
   editSection: [payload: { path: string }];
+  /** Double-click a dimension value plate. */
+  annotationValue: [payload: { path: string; tag: string; text: string; value: number }];
   /** Params bar / panel edited live params. */
   paramsChange: [];
 }>();
@@ -157,6 +159,9 @@ async function ensureInteract(): Promise<InteractViewport | null> {
     },
     onEditSection: (path: string) => {
       emit("editSection", { path });
+    },
+    onAnnotationValue: (detail) => {
+      emit("annotationValue", detail);
     },
   });
   if (!host.value || gen !== ensureGen) {

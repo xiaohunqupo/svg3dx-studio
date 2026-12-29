@@ -27,7 +27,13 @@ import {
 } from "tdesign-vue-next";
 import {
   clearGltfCache,
+  currentParamNumber,
+  dimensionDriveParam,
   emptyEvaluationResult,
+  formatParamNumber,
+  parseDimensionMeasure,
+  scaledParamValue,
+  type AnnotationValueDetail,
   type EvaluationResult,
 } from "svg3dx-viewer";
 import AppMenus from "@/components/AppMenus.vue";
@@ -111,6 +117,7 @@ import {
   rewriteGroupHrefRefs,
   snippetForPathInsert,
 } from "@/utils/svgEdit";
+import { contextualAnnotationSnippet } from "@/utils/annotationInsert";
 import {
   defaultOptimizeOptions,
   optimizeSvg3dxContent,
@@ -121,6 +128,7 @@ import {
   insertEmptyStyleCategory,
   removeStyleCategory,
   renameStyleCategory,
+  extractRootProps,
   setClassRuleProps,
   setRootRuleProps,
 } from "@/utils/styleClasses";
@@ -2267,13 +2275,20 @@ async function onAddChild(payload: {
   kind: AddChildKind;
   /** When set (e.g. AI tools), skip the file picker for gltf. */
   href?: string;
+  snippet?: string;
 }): Promise<void> {
   if (!file.value) return;
-  let snippet: string | undefined;
+  let snippet: string | undefined = payload.snippet;
   if (payload.kind === "gltf") {
     const href = payload.href?.trim() || (await pickAndAttachGltf());
     if (!href) return;
     snippet = gltfSnippet(href);
+  } else if (payload.kind === "label" || payload.kind === "dimension") {
+    snippet = contextualAnnotationSnippet(
+      snippet ?? undefined,
+      draftContent.value,
+      selected.value && "path" in selected.value ? selected.value.path : null
+    );
   }
   const { content, childId, kind } = insertChildIntoGroup(
     draftContent.value,
@@ -2301,6 +2316,13 @@ async function onInsertChildAtPath(payload: {
     const href = payload.href?.trim() || (await pickAndAttachGltf());
     if (!href) return;
     snippet = gltfSnippet(href);
+  } else if (payload.kind === "label" || payload.kind === "dimension") {
+    snippet =
+      contextualAnnotationSnippet(
+        snippet ?? undefined,
+        draftContent.value,
+        selected.value && "path" in selected.value ? selected.value.path : null
+      ) ?? snippet;
   }
   if (!snippet) return;
   const stamped = ensureSnippetId(snippet, draftContent.value, payload.kind);
@@ -2919,6 +2941,45 @@ function onViewportTransformPreview(payload: {
     payload.transform,
     payload.attrs
   );
+}
+
+async function onViewportAnnotationValue(
+  detail: AnnotationValueDetail
+): Promise<void> {
+  if (!file.value) return;
+  const attrs = readAttrsAtPath(draftContent.value, detail.path) ?? {};
+  const root = extractRootProps(draftContent.value);
+  const params: Record<string, string | number | boolean> = {};
+  for (const [key, raw] of Object.entries(root)) {
+    const name = key.replace(/^--/, "");
+    const n = Number(raw);
+    params[name] = Number.isFinite(n) ? n : raw;
+  }
+  const name = dimensionDriveParam(detail.tag || attrs.tag || "", params);
+  if (!name) {
+    getAnimViewer()?.invalidate();
+    return;
+  }
+  const oldParam = currentParamNumber(params, name);
+  const oldMeasure = parseDimensionMeasure(detail.text);
+  if (oldParam === null || oldMeasure === null) {
+    getAnimViewer()?.invalidate();
+    return;
+  }
+  const nextValue = scaledParamValue(oldParam, oldMeasure, detail.value);
+  if (nextValue === null) {
+    getAnimViewer()?.invalidate();
+    return;
+  }
+  const nextProps = { ...root, [`--${name}`]: formatParamNumber(nextValue) };
+  let next = setRootRuleProps(draftContent.value, nextProps);
+  if (next === draftContent.value) {
+    getAnimViewer()?.invalidate();
+    return;
+  }
+  next = normalizeXmlNewlines(next);
+  draftContent.value = next;
+  await store.updateContent(file.value.id, next, true);
 }
 
 async function onViewportTransform(payload: {
@@ -3610,6 +3671,7 @@ if (import.meta.hot) {
                 @pick="onViewportPick"
                 @transform-preview="onViewportTransformPreview"
                 @transform="onViewportTransform"
+                @annotation-value="onViewportAnnotationValue"
                 @drill="onDrillCrumbs"
                 @edit-section="onEditSection"
               />

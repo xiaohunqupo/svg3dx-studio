@@ -191,6 +191,8 @@ const KIND_ATTRS: Record<string, string[]> = {
   polygon: ["points"],
   // Walk kind for both `<s3dx:text>` and section SVG `<text>` is `text`.
   text: ["x", "y", "font-size", "font-family", "text-anchor", "dominant-baseline"],
+  label: ["tag", "from", "via", "terminator"],
+  dimension: ["tag", "form", "from", "to", "center", "offset", "radius", "major", "spherical", "precision", "unit"],
   "svg-text": ["x", "y", "font-size", "font-family", "text-anchor", "dominant-baseline"],
   "bool-union": [],
   "bool-subtract": [],
@@ -450,6 +452,33 @@ const KIND_NOTES: Record<
       "2D profile in section-local XY. Pose with s3dx:transform on the section (no origin/normal attrs).",
     children:
       "A 2D path, circle, rect, ellipse, polygon, or SVG <text>. Each character is an independent holed island.",
+  },
+  label: {
+    coords:
+      "Camera-facing label. Plate anchor is the local origin. Optional from draws a leader. Pose with s3dx:transform. Body is a single-line string.",
+    params: {
+      tag: "Short badge such as N1.",
+      from: "Feature point. When written, draw a leader.",
+      via: "Optional leader kink; used only with from.",
+      terminator: "arrow | dot | none. Default arrow when from is written.",
+    },
+  },
+  dimension: {
+    coords:
+      "Dimension annotation. Measure points are local. Empty body shows the measured value. Pose with s3dx:transform.",
+    params: {
+      tag: "Short badge such as L. Only when it names a document parameter does editing the plate write that parameter.",
+      form: "linear | diameter | radius | angle | arc. diameter and arc must be written.",
+      from: "Linear/diameter start; angle/arc side or arc start.",
+      to: "Linear/diameter end; radius point; angle/arc other side or arc end.",
+      center: "Radius center, angle vertex, or arc center.",
+      offset: "Linear/diameter: shift the dimension line.",
+      radius: "Angle arc radius or arc-length placement radius.",
+      major: "true takes the major sweep.",
+      spherical: "true means spherical diameter or radius.",
+      precision: "Empty-body measured value decimal places, 0-6.",
+      unit: "Appended to an empty-body measured value, e.g. mm.",
+    },
   },
   text: {
     coords:

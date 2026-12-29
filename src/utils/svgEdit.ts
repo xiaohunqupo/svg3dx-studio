@@ -14,10 +14,15 @@ export type AddChildMenuItem = {
   kind: Exclude<AddChildKind, "group" | "locator">;
   labelZh: string;
   labelEn: string;
+  /** Unique dropdown value when several snippets share one element kind. */
+  menuValue?: string;
+  snippet?: string;
 };
 
 /** Leaf insert attrs come from nsdef required `default=` (optional defaults omitted). */
 function leafSnippet(kind: GeometryKind, fallback: string): string {
+  // Labels and dimensions need a body / measure points; nsdef leaves are empty.
+  if (kind === "label" || kind === "dimension") return fallback;
   const fromNsdef = buildCoreLeafSnippet(kind);
   if (!fromNsdef) return fallback;
   // Useful non-default optional: quarter sector instead of full 360.
@@ -100,7 +105,21 @@ const GEOMETRY_SNIPPETS: Record<GeometryKind, string> = {
           <circle cx="0" cy="0" r="50"/>
         </s3dx:section>`,
   text: `<s3dx:text x="0" y="0" font-size="24">空间文字</s3dx:text>`,
+  label: `<s3dx:label tag="N1">标签</s3dx:label>`,
+  dimension: `<s3dx:dimension tag="L" form="linear" from="0 0 0" to="100 0 0" offset="0 20 0"/>`,
 };
+
+export const LABEL_LEADER_SNIPPET = `<s3dx:label tag="N1" from="0 0 0" terminator="arrow" s3dx:transform="translate(40 0 40)">标签</s3dx:label>`;
+
+export const DIMENSION_SNIPPETS = {
+  linear: `<s3dx:dimension tag="L" form="linear" from="0 0 0" to="100 0 0" offset="0 20 0"/>`,
+  diameter: `<s3dx:dimension tag="D" form="diameter" from="-50 0 0" to="50 0 0"/>`,
+  radius: `<s3dx:dimension tag="R" form="radius" center="0 0 0" to="50 0 0"/>`,
+  angle: `<s3dx:dimension tag="sweep" form="angle" center="0 0 0" from="100 0 0" to="0 100 0" radius="60"/>`,
+  arc: `<s3dx:dimension tag="arc" form="arc" center="0 0 0" from="100 0 0" to="0 100 0" radius="120"/>`,
+  sphereDiameter: `<s3dx:dimension form="diameter" spherical="true" from="-50 0 0" to="50 0 0"/>`,
+  sphereRadius: `<s3dx:dimension form="radius" spherical="true" center="0 0 0" to="50 0 0"/>`,
+} as const;
 
 /** Empty pose socket (draft 0.2 role=locator). */
 export const LOCATOR_SNIPPET = `<g role="locator" s3dx:transform="translate(0 0 0)"/>`;
@@ -833,6 +852,67 @@ export const MODELING_MENU: AddChildMenuItem[] = [
   { kind: "text", labelZh: "文字", labelEn: "Text" },
 ];
 
+/** Camera-facing labels and dimensions — draft §3.2.4 (menu: 标注). */
+export const ANNOTATION_MENU: AddChildMenuItem[] = [
+  { kind: "label", labelZh: "标签", labelEn: "Label", menuValue: "label" },
+  {
+    kind: "label",
+    labelZh: "引线标签",
+    labelEn: "Leader label",
+    menuValue: "label-leader",
+    snippet: LABEL_LEADER_SNIPPET,
+  },
+  {
+    kind: "dimension",
+    labelZh: "线性尺寸",
+    labelEn: "Linear dimension",
+    menuValue: "dimension-linear",
+    snippet: DIMENSION_SNIPPETS.linear,
+  },
+  {
+    kind: "dimension",
+    labelZh: "直径尺寸",
+    labelEn: "Diameter dimension",
+    menuValue: "dimension-diameter",
+    snippet: DIMENSION_SNIPPETS.diameter,
+  },
+  {
+    kind: "dimension",
+    labelZh: "半径尺寸",
+    labelEn: "Radius dimension",
+    menuValue: "dimension-radius",
+    snippet: DIMENSION_SNIPPETS.radius,
+  },
+  {
+    kind: "dimension",
+    labelZh: "角度尺寸",
+    labelEn: "Angle dimension",
+    menuValue: "dimension-angle",
+    snippet: DIMENSION_SNIPPETS.angle,
+  },
+  {
+    kind: "dimension",
+    labelZh: "弧长尺寸",
+    labelEn: "Arc length dimension",
+    menuValue: "dimension-arc",
+    snippet: DIMENSION_SNIPPETS.arc,
+  },
+  {
+    kind: "dimension",
+    labelZh: "球面直径",
+    labelEn: "Spherical diameter",
+    menuValue: "dimension-sphere-diameter",
+    snippet: DIMENSION_SNIPPETS.sphereDiameter,
+  },
+  {
+    kind: "dimension",
+    labelZh: "球面半径",
+    labelEn: "Spherical radius",
+    menuValue: "dimension-sphere-radius",
+    snippet: DIMENSION_SNIPPETS.sphereRadius,
+  },
+];
+
 /** External triangle asset / nested recipe — draft §3.2.5 / §3.2.7. */
 export const ASSET_MENU: AddChildMenuItem[] = [
   { kind: "gltf", labelZh: "glTF 引用", labelEn: "glTF" },
@@ -870,11 +950,12 @@ export const ANIM_TRANSFORM_MENU: AddChildMenuItem[] = [
   { kind: "animateTransform", labelZh: "变换动画", labelEn: "Animate transform" },
 ];
 
-/** All insertable geometry kinds (curves + solids + modeling + assets). */
+/** All insertable geometry kinds (curves + solids + modeling + annotations + assets). */
 export const PRIMITIVE_MENU: AddChildMenuItem[] = [
   ...CURVE_MENU,
   ...SOLID_MENU,
   ...MODELING_MENU,
+  ...ANNOTATION_MENU,
   ...ASSET_MENU,
 ];
 
