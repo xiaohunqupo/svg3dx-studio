@@ -465,7 +465,7 @@ const KIND_NOTES: Record<
   },
   dimension: {
     coords:
-      "Dimension annotation with its own value text. Captions are planar glyphs in the dimension local frame and follow s3dx:transform. Measure points are local. Empty body shows the measured value. Screen HTML plates are optional host chrome.",
+      "Dimension annotation with its own value text. Captions are planar glyphs on local XY, writing along local +X, anchored at the dimension-line or arc midpoint, and posed by s3dx:transform. Measure points are local. Empty body shows the measured value. Screen HTML plates are optional host chrome.",
     params: {
       tag: "Short badge such as L. Only when it names a document parameter does editing the plate write that parameter.",
       form: "linear | diameter | radius | angle | arc. diameter and arc must be written.",

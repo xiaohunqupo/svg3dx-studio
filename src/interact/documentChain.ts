@@ -32,6 +32,8 @@ const PRIMITIVES = new Set([
   "path",
   "section",
   "text",
+  "label",
+  "dimension",
   "extrude",
   "revolve",
   "loft",
@@ -83,6 +85,8 @@ const DRILL_LEAF_FALLBACK = new Set([
   "arc",
   "section",
   "text",
+  "label",
+  "dimension",
   "gltf",
 ]);
 

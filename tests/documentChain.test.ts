@@ -14,6 +14,8 @@ const SAMPLE = `<?xml version="1.0" encoding="UTF-8"?>
         </s3dx:section>
       </s3dx:extrude>
       <s3dx:text font-size="24">空间标注回</s3dx:text>
+      <s3dx:label tag="N1" s3dx:transform="translate(10 0 0)">进气口</s3dx:label>
+      <s3dx:dimension tag="L" form="linear" from="0 0 0" to="0 0 40"/>
     </g>
   </defs>
   <s3dx:model id="solid-view" mode="solid" active="true">
@@ -43,5 +45,18 @@ describe("documentChain", () => {
 
   it("treats assembly text as a drill leaf", () => {
     expect(isDrillLeafPath(SAMPLE, "defs:main.2")).toBe(true);
+  });
+
+  it("maps evaluator label and dimension node ids onto those elements", () => {
+    expect(
+      documentChain(SAMPLE, "model:solid-view.0", "main/label:0").map(
+        (step) => step.path
+      )
+    ).toEqual(["model:solid-view.0", "defs:main", "defs:main.3"]);
+    expect(
+      documentChain(SAMPLE, "model:solid-view.0", "main/dimension:0").map(
+        (step) => step.path
+      )
+    ).toEqual(["model:solid-view.0", "defs:main", "defs:main.4"]);
   });
 });
