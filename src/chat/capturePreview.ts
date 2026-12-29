@@ -47,16 +47,61 @@ function jpegFromCanvas(
   };
 }
 
-type PaintableViewer = EmbedViewer & { renderNow?: () => void };
+type PaintableViewer = EmbedViewer & {
+  renderNow?: () => void;
+  captureFrame?: (type?: string, quality?: number) => string | null;
+};
+
+function jpegFromDataUrl(
+  dataUrl: string,
+  maxEdge: number
+): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const sw = img.naturalWidth || img.width;
+      const sh = img.naturalHeight || img.height;
+      if (sw < 2 || sh < 2) {
+        resolve(null);
+        return;
+      }
+      const scale = Math.min(1, maxEdge / Math.max(sw, sh));
+      const width = Math.max(1, Math.round(sw * scale));
+      const height = Math.max(1, Math.round(sh * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      resolve({
+        dataUrl: canvas.toDataURL("image/jpeg", 0.62),
+        width,
+        height,
+      });
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
 
 /**
- * Read the viewport canvas. `renderNow` paints in this turn so the WebGL
- * buffer is still readable. The published viewer falls back to the next frame
- * that `invalidate` already queued.
+ * Read the viewport canvas. `captureFrame` composites annotation text.
+ * `renderNow` paints in this turn so the WebGL buffer is still readable.
+ * The published viewer falls back to the next frame that `invalidate`
+ * already queued.
  */
 async function readFrame(
   viewer: PaintableViewer
 ): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  if (typeof viewer.captureFrame === "function") {
+    const shot = viewer.captureFrame("image/png");
+    if (!shot) return jpegFromCanvas(viewer.renderer.domElement, 640);
+    return jpegFromDataUrl(shot, 640);
+  }
   if (typeof viewer.renderNow === "function") {
     viewer.renderNow();
     return jpegFromCanvas(viewer.renderer.domElement, 640);

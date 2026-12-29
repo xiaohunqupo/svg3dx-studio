@@ -455,7 +455,7 @@ const KIND_NOTES: Record<
   },
   label: {
     coords:
-      "Camera-facing label. Plate anchor is the local origin. Optional from draws a leader. Pose with s3dx:transform. Body is a single-line string.",
+      "Label with its own text. Captions are planar glyphs on local XY, like s3dx:text. Text anchor is the local origin. Optional from draws a leader. Pose with s3dx:transform. Body is a single-line string. Screen HTML plates are optional host chrome.",
     params: {
       tag: "Short badge such as N1.",
       from: "Feature point. When written, draw a leader.",
@@ -465,7 +465,7 @@ const KIND_NOTES: Record<
   },
   dimension: {
     coords:
-      "Dimension annotation. Measure points are local. Empty body shows the measured value. Pose with s3dx:transform.",
+      "Dimension annotation with its own value text. Captions are planar glyphs in the dimension local frame and follow s3dx:transform. Measure points are local. Empty body shows the measured value. Screen HTML plates are optional host chrome.",
     params: {
       tag: "Short badge such as L. Only when it names a document parameter does editing the plate write that parameter.",
       form: "linear | diameter | radius | angle | arc. diameter and arc must be written.",

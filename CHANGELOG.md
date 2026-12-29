@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Insert and inspect `<s3dx:label>` (plain or leader) and `<s3dx:dimension>` forms; captions and measure points stay editable, and official 0.2 nsdef fields drive the inspector after sync
+- Preview snapshots use the viewer frame so in-model label and dimension glyphs are included
 
 ## [0.2.25] - 2026-12-24
 
