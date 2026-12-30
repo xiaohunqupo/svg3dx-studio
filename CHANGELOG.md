@@ -9,11 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.26] - 2026-12-30
+
+Requires `svg3dx-viewer@^0.2.27` and `svg3dx-ffi-wasm@^0.2.17`.
+
 ### Added
 
 - Insert and inspect `<s3dx:label>` (plain or leader) and `<s3dx:dimension>` forms, including `text-plane`; captions and measure points stay editable, and official 0.2 nsdef fields drive the inspector after sync
 - Dimension captions follow the viewer: default text lies on the readable front of the dimension-line plane and sits on the outer side of the line or arc
 - Preview snapshots use the viewer frame so in-model label and dimension glyphs are included
+- Viewport pick, drag, and double-click on a dimension caption to drive the document parameter named by `tag`
+
+### Changed
+
+- Depends on `svg3dx-viewer@^0.2.27` (labels, dimensions, `text-plane`) and `svg3dx-ffi-wasm@^0.2.17`
+- GitHub Pages and Copilot Worker publish from `release/0.2.26`
+
+### Fixed
+
+- Viewport pick maps `<s3dx:label>` and `<s3dx:dimension>` through the document chain, so annotation nodes can be selected at the current drill level
 
 ## [0.2.25] - 2026-12-24
 
@@ -435,6 +449,7 @@ Requires `svg3dx-viewer@0.2.0`. Official vocabulary follows svg3dx draft 0.2.
 
 - `exp` from the vocabulary. Draft 0.2 does not use `<s3dx:exp>`
 
+[0.2.26]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.25...v0.2.26
 [0.2.25]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.24...v0.2.25
 [0.2.24]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.23...v0.2.24
 [0.2.23]: https://github.com/xiaohunqupo/svg3dx-studio/compare/v0.2.22...v0.2.23
