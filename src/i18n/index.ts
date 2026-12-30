@@ -15,6 +15,7 @@ import {
   ELEMENT_LABELS,
   FORM_VALUE_LABELS,
   TERMINATOR_VALUE_LABELS,
+  TEXT_PLANE_VALUE_LABELS,
   MATERIAL_LABELS,
   DOMINANT_BASELINE_VALUE_LABELS,
   ROLE_VALUE_LABELS,
@@ -32,6 +33,7 @@ import {
   type ElementKey,
   type FormValueKey,
   type TerminatorValueKey,
+  type TextPlaneValueKey,
   type MaterialKey,
   type DominantBaselineValueKey,
   type RoleValueKey,
@@ -167,6 +169,10 @@ export function attrValueLabel(attr: string, value: string): string {
   }
   if (attr === "terminator") {
     const hit = TERMINATOR_VALUE_LABELS[v as TerminatorValueKey];
+    return hit ? hit[locale.value] : v;
+  }
+  if (attr === "text-plane") {
+    const hit = TEXT_PLANE_VALUE_LABELS[v as TextPlaneValueKey];
     return hit ? hit[locale.value] : v;
   }
   if (attr === "blend" || attr === "calcMode") {

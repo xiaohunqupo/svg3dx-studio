@@ -852,7 +852,7 @@ export const MODELING_MENU: AddChildMenuItem[] = [
   { kind: "text", labelZh: "文字", labelEn: "Text" },
 ];
 
-/** Camera-facing labels and dimensions — draft §3.2.4 (menu: 标注). */
+/** Labels and dimensions — draft §3.2.4 (menu: 标注). */
 export const ANNOTATION_MENU: AddChildMenuItem[] = [
   { kind: "label", labelZh: "标签", labelEn: "Label", menuValue: "label" },
   {

@@ -173,6 +173,7 @@ export const ATTR_LABELS = {
   spherical: { zh: "球面", en: "spherical" },
   precision: { zh: "小数位", en: "precision" },
   unit: { zh: "单位", en: "unit" },
+  "text-plane": { zh: "文字平面", en: "text-plane" },
   mid: { zh: "弧上点", en: "mid" },
   startAngle: { zh: "起始角", en: "startAngle" },
   role: { zh: "角色", en: "role" },
@@ -248,6 +249,14 @@ export const TERMINATOR_VALUE_LABELS = {
 } as const satisfies Record<string, LocalePair>;
 
 export type TerminatorValueKey = keyof typeof TERMINATOR_VALUE_LABELS;
+
+/** `dimension` `text-plane` values: caption in the dimension-line plane or on local XY. */
+export const TEXT_PLANE_VALUE_LABELS = {
+  line: { zh: "尺寸线平面", en: "Line plane" },
+  local: { zh: "局部 XY", en: "Local XY" },
+} as const satisfies Record<string, LocalePair>;
+
+export type TextPlaneValueKey = keyof typeof TEXT_PLANE_VALUE_LABELS;
 
 /** `blend` / animation `calcMode` enum values (§3.2 loft approach law / §10). */
 export const BLEND_VALUE_LABELS = {

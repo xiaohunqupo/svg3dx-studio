@@ -1277,6 +1277,11 @@ const PRIMITIVE_ATTRS: Record<string, AttrField[]> = {
     { name: "spherical", placeholder: "false", boolean: true },
     { name: "precision", placeholder: "2" },
     { name: "unit", placeholder: "mm" },
+    {
+      name: "text-plane",
+      placeholder: "line",
+      enumValues: ["line", "local"],
+    },
   ],
   /** Control-flow containers — draft §5. */
   if: [{ name: "test", placeholder: "true" }],

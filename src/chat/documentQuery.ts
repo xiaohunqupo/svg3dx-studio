@@ -192,7 +192,7 @@ const KIND_ATTRS: Record<string, string[]> = {
   // Walk kind for both `<s3dx:text>` and section SVG `<text>` is `text`.
   text: ["x", "y", "font-size", "font-family", "text-anchor", "dominant-baseline"],
   label: ["tag", "from", "via", "terminator"],
-  dimension: ["tag", "form", "from", "to", "center", "offset", "radius", "major", "spherical", "precision", "unit"],
+  dimension: ["tag", "form", "from", "to", "center", "offset", "radius", "major", "spherical", "precision", "unit", "text-plane"],
   "svg-text": ["x", "y", "font-size", "font-family", "text-anchor", "dominant-baseline"],
   "bool-union": [],
   "bool-subtract": [],
@@ -465,7 +465,7 @@ const KIND_NOTES: Record<
   },
   dimension: {
     coords:
-      "Dimension annotation with its own value text. Captions are planar glyphs on local XY, writing along local +X, anchored at the dimension-line or arc midpoint, and posed by s3dx:transform. Measure points are local. Empty body shows the measured value. Screen HTML plates are optional host chrome.",
+      "Dimension annotation with its own value text. Captions are planar glyphs in the dimension-line or dimension-arc plane by default, on the readable front, anchored at the midpoint and offset to the outer side; text-plane=local puts them on the annotation local XY instead. Both follow s3dx:transform. Measure points are local. Empty body shows the measured value. Screen HTML plates are optional host chrome.",
     params: {
       tag: "Short badge such as L. Only when it names a document parameter does editing the plate write that parameter.",
       form: "linear | diameter | radius | angle | arc. diameter and arc must be written.",
@@ -478,6 +478,7 @@ const KIND_NOTES: Record<
       spherical: "true means spherical diameter or radius.",
       precision: "Empty-body measured value decimal places, 0-6.",
       unit: "Appended to an empty-body measured value, e.g. mm.",
+      "text-plane": "line (default) keeps the value text on the readable front of the dimension-line plane, offset to the outer side; local puts it on the annotation local XY.",
     },
   },
   text: {
