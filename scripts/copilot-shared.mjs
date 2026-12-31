@@ -32,6 +32,7 @@ const STUDIO_PROMPT = [
   "Other tools: format_document, optimize_document, export_document, export_package, set_panel, undo, redo, select_node, read_node_attrs,",
   "add_group, add_model, add_material, add_root_animate, add_style_category, add_child, add_use.",
   "Tree paths: model:main, model:main.g1, material:mat1, style:.foo, defs:…. Empty attr values remove attributes. gltf inserts need href.",
+  "Annotations: add_child kind=label or kind=dimension. Write the caption with attrs.text or updates.text. Dimension form is linear|diameter|radius|angle|arc. Label from/via are parent-assembly points; pose the text with s3dx:transform.",
   "Attachments: analyze images/documents when the user provides them.",
 ].join(" ");
 

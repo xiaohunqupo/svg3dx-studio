@@ -3,13 +3,16 @@
  * Ops run on a copy. Any failure discards the copy. Success is one undo.
  */
 import {
+  applyAttrAndTextAtPath,
   applyAttrsToSnippet,
   applyNodeUpdates,
   assignMissingNodeIds,
   HANDLE_LIFETIME,
   isPositionalHandle,
   lastChildHandle,
+  readNodeTextBody,
   resolveNodeHandle,
+  splitAttrAndTextUpdates,
   validateNodeAttrs,
 } from "@/chat/documentQuery";
 import {
@@ -27,8 +30,8 @@ import {
   insertChildIntoGroup,
   removeGroupById,
   removeModelById,
-  snippetForPathInsert,
 } from "@/utils/svgEdit";
+import { snippetForAnnotationInsert } from "@/utils/annotationInsert";
 
 export type DocumentOp =
   | { op: "ensure_ids" }
@@ -48,6 +51,7 @@ export type DocumentEditStep = {
   op: string;
   handle?: string;
   id?: string | null;
+  text?: string;
   notes?: string[];
   assigned?: { handle: string; id: string; kind: string }[];
 };
@@ -77,7 +81,8 @@ function parentPathOf(handle: string): string | undefined {
 
 export function applyDocumentEdits(
   content: string,
-  ops: DocumentOp[]
+  ops: DocumentOp[],
+  opts: { selectedPath?: string | null } = {}
 ):
   | {
       ok: true;
@@ -200,19 +205,28 @@ export function applyDocumentEdits(
             ? href
               ? gltfSnippet(href)
               : null
-            : snippetForPathInsert(kind, parent.kind);
+            : snippetForAnnotationInsert(
+                kind,
+                parent.kind,
+                attrs,
+                next,
+                opts.selectedPath ?? null
+              );
         if (kind === "gltf" && !href) {
           return fail("attr.invalid", "gltf requires href", { handle: parent.handle });
         }
         if (!snippet) {
           return fail("kind.unknown", `unknown kind '${kind}'`, { handle: parent.handle });
         }
+        let bodyText: string | undefined;
         if (Object.keys(attrs).length) {
           const valid = validateNodeAttrs(next, kind, null, attrs);
           if (!valid.ok) {
             return fail("attr.invalid", valid.message, { handle: parent.handle });
           }
-          snippet = applyAttrsToSnippet(snippet, valid.updates);
+          const split = splitAttrAndTextUpdates(valid.updates);
+          snippet = applyAttrsToSnippet(snippet, split.attrs);
+          bodyText = split.text;
           notes = valid.notes;
         }
         const stamped = ensureSnippetId(snippet, next, kind);
@@ -223,14 +237,23 @@ export function applyDocumentEdits(
         structural = true;
         handle = lastChildHandle(next, parent.handle);
         id = stamped.id || null;
+        if (bodyText !== undefined && handle) {
+          const withBody = applyAttrAndTextAtPath(next, handle, {
+            __textBody: bodyText,
+          });
+          if (!withBody) return fail("edit.failed", "failed to write body text", { handle });
+          next = withBody;
+        }
       }
 
       if (!handle) return fail("edit.failed", "insert failed", { handle: parent.handle });
       syncPath = parent.handle;
+      const text = readNodeTextBody(next, handle);
       results.push({
         op: "insert",
         handle,
         id,
+        ...(text != null ? { text } : {}),
         ...(notes.length ? { notes } : {}),
       });
       continue;
@@ -250,10 +273,12 @@ export function applyDocumentEdits(
       const written = updated.results[0]?.attrs?.id ?? bound.id;
       if (isPositionalHandle(ref)) captured.set(ref, written || null);
       const stepNotes = updated.results[0]?.notes;
+      const text = updated.results[0]?.text;
       results.push({
         op: op.op,
         handle: bound.handle,
         id: written,
+        ...(text != null ? { text } : {}),
         ...(stepNotes?.length ? { notes: stepNotes } : {}),
       });
       continue;

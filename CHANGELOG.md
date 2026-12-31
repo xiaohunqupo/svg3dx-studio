@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Copilot can insert and edit `<s3dx:label>` and `<s3dx:dimension>`, including caption `text`, form-specific dimension snippets, and schema notes for leader points and `text-plane`
+
+### Fixed
+
+- AI dimension insert infers `radius` / `angle` from measure points when `form` is omitted, and keeps authored points instead of rewriting them from the selected solid
+- AI attribute writes keep values that match an insert snippet but differ from the evaluator default, such as label `tag="N1"` and dimension `offset="0 20 0"`
+
+## [0.2.27] - 2026-12-30
+
+### Added
+
+- Public API exports Studio Copilot frontend tools, edit bridge, and chat uploads so host assistants can reuse the same editing tools without mounting `AiChatPanel`
+- `useStudioFrontendTools({ guard })` can refuse a tool before it runs
+
 ## [0.2.26] - 2026-12-30
 
 Requires `svg3dx-viewer@^0.2.27` and `svg3dx-ffi-wasm@^0.2.17`.

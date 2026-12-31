@@ -1,6 +1,6 @@
 {
   "name": "svg3dx-studio",
-  "version": "0.2.26",
+  "version": "0.2.27",
   "description": "svg3dx Studio — embeddable Vue page library (browse / edit) + demo SPA",
   "type": "module",
   "main": "./dist-lib/index.js",

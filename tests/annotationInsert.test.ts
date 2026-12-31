@@ -6,7 +6,10 @@ import {
   LABEL_LEADER_SNIPPET,
 } from "../src/utils/svgEdit";
 import { primitiveAttrFields } from "../src/utils/nodeSchema";
-import { contextualAnnotationSnippet } from "../src/utils/annotationInsert";
+import {
+  contextualAnnotationSnippet,
+  snippetForAnnotationInsert,
+} from "../src/utils/annotationInsert";
 import { DIMENSION_SNIPPETS as SNIPS } from "../src/utils/svgEdit";
 
 const shell = `<?xml version="1.0" encoding="UTF-8"?>
@@ -91,5 +94,14 @@ describe("annotation insert", () => {
     );
     expect(linear).toContain('to="0 0 140"');
     expect(linear).toContain("translate(10 0 0)");
+  });
+
+  it("picks a leader or form-specific snippet for AI insert attrs", () => {
+    expect(snippetForAnnotationInsert("label", "group", { from: "0 0 10" }, shell, null)).toContain(
+      'from="'
+    );
+    expect(
+      snippetForAnnotationInsert("dimension", "group", { form: "diameter" }, shell, null)
+    ).toContain('form="diameter"');
   });
 });

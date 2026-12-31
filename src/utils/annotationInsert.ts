@@ -1,5 +1,10 @@
 import { nodeKindAtPath, readAttrsAtPath } from "@/utils/nodeXmlEdit";
 import { extractRootProps } from "@/utils/styleClasses";
+import {
+  DIMENSION_SNIPPETS,
+  LABEL_LEADER_SNIPPET,
+  snippetForPathInsert,
+} from "@/utils/svgEdit";
 
 function hasRootParam(content: string, name: string): boolean {
   const props = extractRootProps(content);
@@ -141,4 +146,82 @@ export function contextualAnnotationSnippet(
   }
 
   return snippet;
+}
+
+function truthyAttr(value: string | undefined): boolean {
+  return /^(true|1)$/i.test(value?.trim() ?? "");
+}
+
+/** Spec form inference, plus spherical → diameter/radius when those points are present. */
+function dimensionInsertForm(attrs?: Record<string, string>): string {
+  const written = attrs?.form?.trim();
+  if (written) return written;
+  const spherical = truthyAttr(attrs?.spherical);
+  const hasCenter = Boolean(attrs?.center?.trim());
+  const hasFrom = Boolean(attrs?.from?.trim());
+  const hasTo = Boolean(attrs?.to?.trim());
+  if (hasCenter && hasTo && !hasFrom) return "radius";
+  if (hasCenter && hasFrom && hasTo) return "angle";
+  if (spherical && hasFrom && hasTo) return "diameter";
+  if (spherical && !hasFrom) return hasCenter ? "radius" : "diameter";
+  return "linear";
+}
+
+function insertSpecifiesMeasure(
+  kind: string,
+  attrs?: Record<string, string>
+): boolean {
+  if (!attrs) return false;
+  if (kind === "label") return Boolean(attrs.from?.trim());
+  return Boolean(
+    attrs.from?.trim() || attrs.to?.trim() || attrs.center?.trim()
+  );
+}
+
+/** Default snippet for an AI/tree insert, using form, leader, and spherical flags. */
+function annotationBaseSnippet(
+  kind: string,
+  attrs?: Record<string, string>
+): string | null {
+  if (kind === "label") {
+    return attrs?.from?.trim()
+      ? LABEL_LEADER_SNIPPET
+      : snippetForPathInsert("label");
+  }
+  if (kind !== "dimension") return snippetForPathInsert(kind);
+  const form = dimensionInsertForm(attrs);
+  const spherical = truthyAttr(attrs?.spherical);
+  if (form === "diameter") {
+    return spherical
+      ? DIMENSION_SNIPPETS.sphereDiameter
+      : DIMENSION_SNIPPETS.diameter;
+  }
+  if (form === "radius") {
+    return spherical ? DIMENSION_SNIPPETS.sphereRadius : DIMENSION_SNIPPETS.radius;
+  }
+  if (form === "angle") return DIMENSION_SNIPPETS.angle;
+  if (form === "arc") return DIMENSION_SNIPPETS.arc;
+  return DIMENSION_SNIPPETS.linear;
+}
+
+/**
+ * Insert snippet for labels and dimensions: form-specific markup, then the
+ * same selected-solid / root-parameter rewrite the editor menu uses.
+ * Explicit measure points skip that rewrite so a selected solid cannot
+ * stamp its transform or leftover offsets onto authored coordinates.
+ */
+export function snippetForAnnotationInsert(
+  kind: string,
+  parentKind: string | null | undefined,
+  attrs: Record<string, string> | undefined,
+  content: string,
+  selectedPath: string | null
+): string | null {
+  if (kind !== "label" && kind !== "dimension") {
+    return snippetForPathInsert(kind, parentKind);
+  }
+  const base = annotationBaseSnippet(kind, attrs);
+  if (!base) return null;
+  if (insertSpecifiesMeasure(kind, attrs)) return base;
+  return contextualAnnotationSnippet(base, content, selectedPath) ?? base;
 }

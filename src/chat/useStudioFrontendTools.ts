@@ -2,15 +2,28 @@ import { z } from "zod";
 import { useFrontendTool } from "@copilotkit/vue/v2";
 import { runStudioChatTool } from "@/chat/studioTools";
 
-async function run(
+/**
+ * Host-supplied gate for Studio tools. Return `{ ok: false, message }` to
+ * refuse the call (Ask mode, confirmation, etc.); return `null` to allow it.
+ */
+export type StudioToolGuard = (
   name: string,
   args?: Record<string, unknown>
-): Promise<string> {
-  return JSON.stringify(await runStudioChatTool({ name, args }));
-}
+) => { ok: false; message: string } | null;
 
 /** Register all Studio Copilot frontend tools (call once from setup). */
-export function useStudioFrontendTools(): void {
+export function useStudioFrontendTools(options?: {
+  guard?: StudioToolGuard;
+}): void {
+  async function run(
+    name: string,
+    args?: Record<string, unknown>
+  ): Promise<string> {
+    const blocked = options?.guard?.(name, args);
+    if (blocked) return JSON.stringify(blocked);
+    return JSON.stringify(await runStudioChatTool({ name, args }));
+  }
+
   useFrontendTool({
     name: "list_files",
     description:
@@ -225,7 +238,7 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "read_node_attrs",
     description:
-      "Read XML attributes of a node. Pass a handle from list_nodes or find_node_by_id.",
+      "Read XML attributes of a node. Pass a handle from list_nodes or find_node_by_id. text, label, and dimension also return the caption body as text.",
     parameters: z.object({
       path: z.string().describe("Node handle, e.g. defs:head.0"),
     }),
@@ -235,12 +248,12 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "update_node_attrs",
     description:
-      "Update XML attributes on one handle. Empty string removes an optional attribute; required attrs write their insertDefault (same as the Inspector). Changing id on material/texture/top-level defs group rewrites document refs — prefer rename_node_id for clarity. For materials use assign_material. For several nodes use update_nodes (one undo; batch cannot rename material/texture/model ids).",
+      "Update XML attributes on one handle. Empty string removes an optional attribute; required attrs write their insertDefault (same as the Inspector). For text, label, and dimension, updates.text writes the single-line caption body. Changing id on material/texture/top-level defs group rewrites document refs — prefer rename_node_id for clarity. For materials use assign_material. For several nodes use update_nodes (one undo; batch cannot rename material/texture/model ids).",
     parameters: z.object({
       path: z.string().describe("Node handle from list_nodes"),
       updates: z
         .record(z.string())
-        .describe("Attribute map, e.g. { id: 'box1', length: '120' }"),
+        .describe("Attribute map, e.g. { id: 'box1', length: '120' }. Use text for a label, dimension, or s3dx:text caption."),
     }),
     handler: async ({ path, updates }) =>
       run("update_node_attrs", { path, updates }),
@@ -286,7 +299,7 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "add_child",
     description:
-      "Add a child into a definition group and return its handle. Pass attrs so the node is created with those parameters (one undo). kind: group|locator|box|cylinder|sphere|cone|torus|wedge|pyramid|prism|sector-cylinder|line|arc|path|text|extrude|revolve|loft|sweep|pipe|gltf|bool-*|if|if-not|loop-*|animate|animateTransform. Call get_node_schema(kind) for parameters. gltf requires href.",
+      "Add a child into a definition group and return its handle. Pass attrs so the node is created with those parameters (one undo). kind: group|locator|box|cylinder|sphere|cone|torus|wedge|pyramid|prism|sector-cylinder|line|arc|path|text|label|dimension|section|extrude|revolve|loft|sweep|pipe|gltf|svg3dx|bool-*|if|if-not|loop-*|animate|animateTransform. label and dimension accept attrs.text for the caption. Dimension form selects linear|diameter|radius|angle|arc; a selected solid can supply measure points. Call get_node_schema(kind) for parameters. gltf requires href.",
     parameters: z.object({
       parentGroupId: z
         .string()
@@ -301,7 +314,7 @@ export function useStudioFrontendTools(): void {
       attrs: z
         .record(z.string())
         .optional()
-        .describe("Attributes applied at insert, e.g. { radius: '12', id: 'nose' }"),
+        .describe("Attributes applied at insert, e.g. { radius: '12', id: 'nose' }. Use text for a caption body."),
     }),
     handler: async (args) => run("add_child", args),
   });
@@ -319,10 +332,10 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "insert_at_path",
     description:
-      "Insert a child under a handle (section, bool, sweep, or any parent) and return the new handle. Pass attrs to set parameters in the same undo.",
+      "Insert a child under a handle (section, bool, sweep, group, or any parent) and return the new handle. Pass attrs to set parameters in the same undo. kind includes label and dimension; attrs.text sets the caption. Dimension form chooses the insert snippet.",
     parameters: z.object({
       parentPath: z.string().describe("Parent handle"),
-      kind: z.string().describe("Insert kind (same as add_child, plus section and svg-path/circle/rect/ellipse/polygon/text)"),
+      kind: z.string().describe("Insert kind (same as add_child, plus svg-path/circle/rect/ellipse/polygon/text)"),
       href: z.string().optional().describe("Required for gltf"),
       attrs: z
         .record(z.string())
@@ -344,7 +357,7 @@ export function useStudioFrontendTools(): void {
   useFrontendTool({
     name: "list_nodes",
     description:
-      "List nodes in the active document. Each node has a handle to pass to read/write/select tools. role=definition is the editable element under defs; role=instance is an s3dx:use in a model. scope=materials includes materials and textures; scope=textures is textures only. Prefer the xml id once the node has one. Index handles such as defs:main.7 expire after an insert, delete, or move of an earlier sibling.",
+      "List nodes in the active document. Each node has a handle to pass to read/write/select tools. role=definition is the editable element under defs; role=instance is an s3dx:use in a model. text, label, and dimension include the caption body as text. scope=materials includes materials and textures; scope=textures is textures only. Prefer the xml id once the node has one. Index handles such as defs:main.7 expire after an insert, delete, or move of an earlier sibling.",
     parameters: z.object({
       scope: z
         .enum(["all", "definitions", "instances", "materials", "textures"])
@@ -409,7 +422,7 @@ export function useStudioFrontendTools(): void {
         .array(
           z.object({
             handle: z.string().describe("Node handle or xml id"),
-            updates: z.record(z.string()).describe("Attribute map. Empty string removes"),
+            updates: z.record(z.string()).describe("Attribute map. Empty string removes. Use text for a caption body"),
           })
         )
         .describe("Edits applied together"),
@@ -533,8 +546,8 @@ export function useStudioFrontendTools(): void {
             kind: z.string().optional().describe("insert kind"),
             href: z.string().optional().describe("gltf or use href"),
             materialId: z.string().optional().describe("assign_material value"),
-            attrs: z.record(z.string()).optional().describe("Attributes for insert"),
-            updates: z.record(z.string()).optional().describe("Attributes for update"),
+            attrs: z.record(z.string()).optional().describe("Attributes for insert. Use text for a caption body"),
+            updates: z.record(z.string()).optional().describe("Attributes for update. Use text for a caption body"),
           })
         )
         .describe("Ops committed together, or not at all"),

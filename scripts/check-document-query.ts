@@ -406,6 +406,8 @@ for (const name of [
   "animateTransform",
   "animatetransform",
   "text",
+  "label",
+  "dimension",
   "tspan",
   "svg",
   "g",

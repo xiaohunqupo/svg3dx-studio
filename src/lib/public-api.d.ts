@@ -149,6 +149,78 @@ export declare const SettingsMenu: DefineComponent<object, object, unknown>;
 export declare const AboutMenu: DefineComponent<object, object, unknown>;
 export declare const AiChatPanel: DefineComponent<object, object, unknown>;
 
+/** Host assistants reuse Studio Copilot tools instead of mounting AiChatPanel. */
+export type StudioToolGuard = (
+  name: string,
+  args?: Record<string, unknown>
+) => { ok: false; message: string } | null;
+export declare function useStudioFrontendTools(options?: {
+  guard?: StudioToolGuard;
+}): void;
+
+export type StudioChatToolName = string;
+export type StudioChatToolCall = {
+  name: string;
+  args?: Record<string, unknown>;
+};
+export type StudioChatToolResult = {
+  ok: boolean;
+  message: string;
+  data?: unknown;
+};
+export declare function runStudioChatTool(
+  call: StudioChatToolCall
+): Promise<StudioChatToolResult>;
+
+export type StudioEditSnapshot = {
+  fileId: string | null;
+  fileName: string | null;
+  dirty: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  selectedPath: string | null;
+  selectedKind: string | null;
+  activeModelId: string;
+  sourceLength: number;
+  panels: {
+    model: boolean;
+    source: boolean;
+    animTools: boolean;
+    smartToolbar: boolean;
+    nodeParams: boolean;
+  };
+  toolHints: string[];
+};
+export type StudioEditBridge = {
+  getSnapshot: () => StudioEditSnapshot;
+  [key: string]: unknown;
+};
+export declare function registerStudioEditBridge(
+  next: StudioEditBridge | null
+): void;
+export declare function getStudioEditBridge(): StudioEditBridge | null;
+
+export type ChatUploadKind = "svg3dx" | "svg3dxz" | "asset" | "other";
+export declare function registerChatUpload(
+  file: File
+): Promise<{
+  uploadId: string;
+  name: string;
+  kind: ChatUploadKind;
+  mime: string;
+  size: number;
+  createdAt: number;
+}>;
+export declare function listChatUploads(): Array<{
+  uploadId: string;
+  name: string;
+  kind: ChatUploadKind;
+  mime: string;
+  size: number;
+  createdAt: number;
+}>;
+export declare function clearChatUploads(): void;
+
 export type TransformMode = string;
 export type DrillCrumb = unknown;
 export type TransformCommitPayload = unknown;

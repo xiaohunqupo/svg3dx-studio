@@ -59,6 +59,30 @@ export { default as AboutMenu } from "@/components/AboutMenu.vue";
 /** Mount once at app root when Studio AI is enabled (`showAiAssistant`). */
 export { default as AiChatPanel } from "@/components/AiChatPanel.vue";
 
+/** Host assistants reuse Studio Copilot tools instead of mounting AiChatPanel. */
+export {
+  useStudioFrontendTools,
+  type StudioToolGuard,
+} from "@/chat/useStudioFrontendTools";
+export {
+  runStudioChatTool,
+  type StudioChatToolName,
+  type StudioChatToolCall,
+  type StudioChatToolResult,
+} from "@/chat/studioTools";
+export {
+  getStudioEditBridge,
+  registerStudioEditBridge,
+  type StudioEditBridge,
+  type StudioEditSnapshot,
+} from "@/chat/editBridge";
+export {
+  registerChatUpload,
+  listChatUploads,
+  clearChatUploads,
+  type ChatUploadKind,
+} from "@/chat/chatUploads";
+
 export {
   createInteract,
   InteractViewport,

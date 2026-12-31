@@ -17,6 +17,8 @@ import {
   listRootAnimOpens,
   nodeKindAtPath,
   readAttrsAtPath,
+  readElementTextAtPath,
+  replaceElementTextAtPath,
 } from "@/utils/nodeXmlEdit";
 import { extractClassRules, extractDefsGroups, extractRootProps } from "@/utils/styleClasses";
 import {
@@ -41,7 +43,44 @@ export type ListedNode = {
   id: string | null;
   parent: string | null;
   href?: string;
+  /** Element body for text, label, and dimension. */
+  text?: string;
 };
+
+const TEXT_BODY_KINDS = new Set(["text", "label", "dimension"]);
+const BODY_UPDATE_NAMES = new Set(["text", "body", "__textBody"]);
+
+export function hasElementTextBody(kind: string): boolean {
+  return TEXT_BODY_KINDS.has(kind);
+}
+
+export function normalizeElementTextBody(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+export function readNodeTextBody(
+  content: string,
+  handle: string
+): string | null {
+  const kind = nodeKindAtPath(content, handle)?.kind;
+  if (!kind || !hasElementTextBody(kind)) return null;
+  const raw = readElementTextAtPath(content, handle);
+  if (raw == null) return null;
+  return normalizeElementTextBody(raw);
+}
+
+export function splitAttrAndTextUpdates(updates: Record<string, string>): {
+  attrs: Record<string, string>;
+  text?: string;
+} {
+  const attrs = { ...updates };
+  if (!Object.prototype.hasOwnProperty.call(attrs, "__textBody")) {
+    return { attrs };
+  }
+  const text = attrs.__textBody ?? "";
+  delete attrs.__textBody;
+  return { attrs, text };
+}
 
 export type InstanceRef = {
   handle: string;
@@ -455,24 +494,24 @@ const KIND_NOTES: Record<
   },
   label: {
     coords:
-      "Label with its own text. Captions are planar glyphs on local XY, like s3dx:text. Text anchor is the local origin. Optional from draws a leader. Pose with s3dx:transform. Body is a single-line string. Screen HTML plates are optional host chrome.",
+      "Label with its own text. Captions are planar glyphs on local XY, like s3dx:text. Text anchor is the local origin. from and via are parent-assembly points and do not move with s3dx:transform. Optional from draws a leader. Pose the text with s3dx:transform. Body is a single-line string; pass it as text on insert or update. Screen HTML plates are optional host chrome.",
     params: {
       tag: "Short badge such as N1.",
-      from: "Feature point. When written, draw a leader.",
-      via: "Optional leader kink; used only with from.",
+      from: "Feature point in parent assembly coordinates. When written, draw a leader.",
+      via: "Optional leader kink in parent assembly coordinates; used only with from.",
       terminator: "arrow | dot | none. Default arrow when from is written.",
     },
   },
   dimension: {
     coords:
-      "Dimension annotation with its own value text. Captions are planar glyphs in the dimension-line or dimension-arc plane by default, on the readable front, anchored at the midpoint and offset to the outer side; text-plane=local puts them on the annotation local XY instead. Both follow s3dx:transform. Measure points are local. Empty body shows the measured value. Screen HTML plates are optional host chrome.",
+      "Dimension annotation with its own value text. Captions are planar glyphs in the dimension-line or dimension-arc plane by default, on the readable front, anchored at the midpoint and offset to the outer side; text-plane=local puts them on the annotation local XY instead. Both follow s3dx:transform. Measure points are local. Empty body shows the measured value; pass text to override that caption. Insert chooses the snippet for form. Screen HTML plates are optional host chrome.",
     params: {
       tag: "Short badge such as L. Only when it names a document parameter does editing the plate write that parameter.",
       form: "linear | diameter | radius | angle | arc. diameter and arc must be written.",
       from: "Linear/diameter start; angle/arc side or arc start.",
       to: "Linear/diameter end; radius point; angle/arc other side or arc end.",
       center: "Radius center, angle vertex, or arc center.",
-      offset: "Linear/diameter: shift the dimension line.",
+      offset: "Linear/diameter: shift the dimension line. Insert default is 0 20 0; omitted evaluator value is 0 0 0.",
       radius: "Angle arc radius or arc-length placement radius.",
       major: "true takes the major sweep.",
       spherical: "true means spherical diameter or radius.",
@@ -483,7 +522,7 @@ const KIND_NOTES: Record<
   },
   text: {
     coords:
-      "Positioned 3D text. (x, y) is the alignment point in local XY; glyphs grow along local +Y. Pose with s3dx:transform. Body is a single-line string.",
+      "Positioned 3D text. (x, y) is the alignment point in local XY; glyphs grow along local +Y. Pose with s3dx:transform. Body is a single-line string; pass it as text on insert or update.",
     params: {
       x: "Alignment point X.",
       y: "Alignment point Y.",
@@ -684,6 +723,7 @@ function nodeFromHandle(content: string, handle: string): ListedNode | null {
   const ancestors = ancestorHandles(handle);
   const parent = ancestors.length > 1 ? ancestors[ancestors.length - 2]! : null;
   const href = attrs.href?.trim() || undefined;
+  const text = readNodeTextBody(content, handle);
   return {
     handle,
     role: roleForHandle(handle),
@@ -691,6 +731,7 @@ function nodeFromHandle(content: string, handle: string): ListedNode | null {
     id: info.id || null,
     parent,
     ...(href ? { href } : {}),
+    ...(text != null ? { text } : {}),
   };
 }
 
@@ -719,6 +760,7 @@ function pushWalk(
   const attrs = readAttrsAtPath(content, handle);
   if (!info || !attrs) return true;
   const href = attrs.href?.trim() || undefined;
+  const text = readNodeTextBody(content, handle);
   out.push({
     handle,
     role,
@@ -726,6 +768,7 @@ function pushWalk(
     id: info.id || null,
     parent,
     ...(href ? { href } : {}),
+    ...(text != null ? { text } : {}),
   });
   if (role !== "definition" && role !== "instance" && role !== "model") {
     return out.length < cap;
@@ -994,10 +1037,12 @@ function attrCommitMeta(
   name: string
 ): { required: boolean; defaultHint: string | null } {
   const meta = nsdefAttrMeta(kind, name);
-  const insertDefaults = rootAttrDefaults(kind);
   return {
     required: meta?.required ?? (REQUIRED_PARAMS[kind] ?? []).includes(name),
-    defaultHint: insertDefaults[name] ?? meta?.defaultValue ?? null,
+    // Omit against the evaluator/nsdef default, not the editor insert snippet.
+    // Snippet values such as dimension offset="0 20 0" or tag="N1" must stay
+    // when written; the omitted evaluator value can differ.
+    defaultHint: meta?.defaultValue ?? null,
   };
 }
 
@@ -1021,13 +1066,21 @@ export function validateNodeAttrs(
   const notes: string[] = [];
   const errors: string[] = [];
   for (const [name, raw] of Object.entries(updates)) {
+    if (BODY_UPDATE_NAMES.has(name)) {
+      if (!hasElementTextBody(kind)) {
+        errors.push(`'${name}' is not an attribute of ${kind}. Body text is only for text, label, and dimension.`);
+        continue;
+      }
+      next.__textBody = normalizeElementTextBody(raw);
+      continue;
+    }
     if (!xmlNameOk(name)) {
       errors.push(`invalid attribute name '${name}'`);
       continue;
     }
     if (allow && !allow.has(name)) {
       errors.push(
-        `'${name}' is not an attribute of ${kind}. Allowed: ${[...allow].join(", ")}`
+        `'${name}' is not an attribute of ${kind}. Allowed: ${[...allow, ...(hasElementTextBody(kind) ? ["text"] : [])].join(", ")}`
       );
       continue;
     }
@@ -1075,6 +1128,20 @@ export function validateNodeAttrs(
       continue;
     }
     const value = commitAttrValue(kind, name, raw.trim());
+    if (kind === "dimension" && name === "form") {
+      const form = value.toLowerCase();
+      if (
+        form &&
+        !["linear", "diameter", "radius", "angle", "arc"].includes(form)
+      ) {
+        errors.push(
+          `unknown dimension form '${value}'. Use linear, diameter, radius, angle, or arc.`
+        );
+        continue;
+      }
+      next.form = form;
+      continue;
+    }
     if (name === "id" && value) {
       const taken = handle
         ? idUsedByOther(content, value, handle)
@@ -1466,7 +1533,16 @@ const TEXTURE_FNS = new Set([
   "image",
 ]);
 
-const XYZ_NAMES = new Set(["dir", "refDir", "center", "from", "mid", "to"]);
+const XYZ_NAMES = new Set([
+  "dir",
+  "refDir",
+  "center",
+  "from",
+  "mid",
+  "to",
+  "via",
+  "offset",
+]);
 
 const NUMBER_NAMES = new Set([
   "length",
@@ -1474,6 +1550,7 @@ const NUMBER_NAMES = new Set([
   "height",
   "sides",
   "radius",
+  "precision",
   "diameter",
   "diameter1",
   "diameter2",
@@ -1517,7 +1594,12 @@ const NUMBER_NAMES = new Set([
 function nsdefAttrMeta(
   kind: string,
   name: string
-): { required: boolean; defaultValue?: string } | null {
+): {
+  required: boolean;
+  defaultValue?: string;
+  type?: string;
+  enumValues?: string[];
+} | null {
   const el = getCoreNsdef().elements[kind];
   if (!el) return null;
   const a = resolvedAttrs(getCoreNsdef(), el).find((x) => x.name === name);
@@ -1525,6 +1607,8 @@ function nsdefAttrMeta(
   return {
     required: a.use === "required",
     defaultValue: a.defaultValue,
+    type: a.type,
+    enumValues: a.enumValues,
   };
 }
 
@@ -1534,7 +1618,7 @@ function schemaParam(
   fallback: string | null,
   note: string
 ): SchemaParam {
-  const values = ENUM_VALUES[`${kind}.${name}`];
+  let values = ENUM_VALUES[`${kind}.${name}`];
   const anim = kind === "animate" || kind === "animateTransform";
   const meta = nsdefAttrMeta(kind, name);
   let type = "string";
@@ -1568,6 +1652,16 @@ function schemaParam(
     (kind === "texture" && (name === "colorA" || name === "colorB" || name === "color"))
   ) {
     type = "color";
+  } else if (meta?.type === "enum" && meta.enumValues?.length) {
+    type = "enum";
+    values = meta.enumValues;
+  } else if (meta?.type === "boolean") {
+    type = "boolean";
+    values = ["true", "false"];
+  } else if (meta?.type === "point" || meta?.type === "vector") {
+    type = "xyz";
+  } else if (meta?.type === "number") {
+    type = "number";
   }
 
   let onInvalid = "The evaluator skips the primitive or ignores the attribute.";
@@ -1636,8 +1730,28 @@ function schemaParam(
     param.min = 0;
     param.max = 1;
   }
+  if (kind === "dimension" && name === "precision") {
+    param.min = 0;
+    param.max = 6;
+  }
   if (values) param.values = [...values];
   return param;
+}
+
+function textBodySchemaParam(kind: string): SchemaParam {
+  const insertDefault =
+    kind === "label" ? "标签" : kind === "text" ? "空间文字" : "";
+  return {
+    name: "text",
+    type: "string",
+    required: kind === "text",
+    insertDefault,
+    note:
+      kind === "dimension"
+        ? "Optional caption body. Empty body shows the measured value. Write with updates.text."
+        : "Single-line caption body. Write with add_child / update_node_attrs updates.text.",
+    onInvalid: "Body is a single-line string. Nested markup is not kept.",
+  };
 }
 
 const TRANSFORM_NOTE =
@@ -1815,6 +1929,9 @@ export function getNodeSchema(kind: string):
       if (!have.has(attr.name)) params.push(attr);
     }
   }
+  if (hasElementTextBody(name) && !params.some((p) => p.name === "text")) {
+    params.unshift(textBodySchemaParam(name));
+  }
   const svgLeaf = new Set(["circle", "rect", "ellipse", "polygon"]);
   const element =
     name === "group"
@@ -1837,6 +1954,28 @@ export function getNodeSchema(kind: string):
   };
 }
 
+export function applyAttrAndTextAtPath(
+  content: string,
+  handle: string,
+  updates: Record<string, string>
+): string | null {
+  const { attrs, text } = splitAttrAndTextUpdates(updates);
+  let next = content;
+  if (Object.keys(attrs).length) {
+    const patched = applyAttrsAtPath(next, handle, attrs);
+    if (!patched) return null;
+    next = patched;
+  } else if (!readAttrsAtPath(next, handle)) {
+    return null;
+  }
+  if (text !== undefined) {
+    const patched = replaceElementTextAtPath(next, handle, text);
+    if (!patched) return null;
+    next = patched;
+  }
+  return next;
+}
+
 export type NodeEdit = { handle: string; updates: Record<string, string> };
 
 export function applyNodeUpdates(
@@ -1850,6 +1989,7 @@ export function applyNodeUpdates(
         handle: string;
         resolvedFromId?: string;
         attrs: Record<string, string> | null;
+        text?: string;
         notes?: string[];
         material?: ReturnType<typeof materialView>;
       }[];
@@ -1902,7 +2042,7 @@ export function applyNodeUpdates(
   }
   let next = content;
   for (const edit of planned) {
-    const updated = applyAttrsAtPath(next, edit.handle, edit.updates);
+    const updated = applyAttrAndTextAtPath(next, edit.handle, edit.updates);
     if (!updated) {
       errors.push({ handle: edit.handle, message: "path not found during apply" });
       break;
@@ -1919,15 +2059,19 @@ export function applyNodeUpdates(
   return {
     ok: true,
     content: next,
-    results: planned.map((edit) => ({
-      handle: edit.handle,
-      ...(edit.resolvedFromId ? { resolvedFromId: edit.resolvedFromId } : {}),
-      attrs: readAttrsAtPath(next, edit.handle),
-      ...(edit.notes.length ? { notes: edit.notes } : {}),
-      ...(edit.wantMaterial
-        ? { material: materialView(next, edit.handle) }
-        : {}),
-    })),
+    results: planned.map((edit) => {
+      const text = readNodeTextBody(next, edit.handle);
+      return {
+        handle: edit.handle,
+        ...(edit.resolvedFromId ? { resolvedFromId: edit.resolvedFromId } : {}),
+        attrs: readAttrsAtPath(next, edit.handle),
+        ...(text != null ? { text } : {}),
+        ...(edit.notes.length ? { notes: edit.notes } : {}),
+        ...(edit.wantMaterial
+          ? { material: materialView(next, edit.handle) }
+          : {}),
+      };
+    }),
   };
 }
 
@@ -2100,6 +2244,39 @@ function repairFor(issue: {
   return undefined;
 }
 
+function inferDimensionForm(attrs: Record<string, string>): string {
+  const written = attrs.form?.trim();
+  if (written) return written;
+  const hasCenter = Boolean(attrs.center?.trim());
+  const hasFrom = Boolean(attrs.from?.trim());
+  const hasTo = Boolean(attrs.to?.trim());
+  if (hasCenter && hasFrom && hasTo) return "angle";
+  if (hasCenter && hasTo && !hasFrom) return "radius";
+  return "linear";
+}
+
+function dimensionMissingAttrs(
+  form: string,
+  attrs: Record<string, string>
+): string[] {
+  const missing: string[] = [];
+  const need = (name: string) => {
+    if (!attrs[name]?.trim()) missing.push(name);
+  };
+  if (form === "linear" || form === "diameter") {
+    need("from");
+    need("to");
+  } else if (form === "radius") {
+    need("center");
+    need("to");
+  } else if (form === "angle" || form === "arc") {
+    need("center");
+    need("from");
+    need("to");
+  }
+  return missing;
+}
+
 function pushIssue(issues: DocumentIssue[], issue: DocumentIssue): void {
   issues.push(issue);
 }
@@ -2203,6 +2380,63 @@ export function validateDocument(content: string): {
           severity: "error",
           message: found.message,
           fix: found.fix,
+        });
+      }
+    }
+
+    if (node.kind === "label") {
+      const body = readNodeTextBody(content, node.handle) ?? "";
+      const tag = attrs.tag?.trim() ?? "";
+      if (!tag && !body) {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: "text",
+          code: "label.empty",
+          severity: "error",
+          message: "label has an empty tag and body, so it draws nothing.",
+          fix: "Set tag or the caption body.",
+        });
+      }
+      if (!attrs.from?.trim() && (attrs.via?.trim() || attrs.terminator?.trim())) {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: attrs.via?.trim() ? "via" : "terminator",
+          code: "label.leader-unused",
+          severity: "info",
+          message: "label via/terminator are used only when from is written.",
+          fix: "Write from, or remove via and terminator.",
+        });
+      }
+    }
+
+    if (node.kind === "dimension") {
+      const form = inferDimensionForm(attrs);
+      const missing = dimensionMissingAttrs(form, attrs);
+      if (!["linear", "diameter", "radius", "angle", "arc"].includes(form)) {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: "form",
+          code: "dimension.form-unknown",
+          severity: "error",
+          message: `dimension form '${form}' is not linear, diameter, radius, angle, or arc.`,
+          fix: "form=\"linear\" | diameter | radius | angle | arc",
+        });
+      } else if (missing.length) {
+        pushIssue(issues, {
+          handle: node.handle,
+          id: node.id,
+          kind: node.kind,
+          attribute: missing[0]!,
+          code: "dimension.measure-missing",
+          severity: "error",
+          message: `dimension form=${form} needs ${missing.join(", ")}.`,
+          fix: `Write ${missing.join(", ")} for form=${form}.`,
         });
       }
     }

@@ -117,7 +117,10 @@ import {
   rewriteGroupHrefRefs,
   snippetForPathInsert,
 } from "@/utils/svgEdit";
-import { contextualAnnotationSnippet } from "@/utils/annotationInsert";
+import {
+  contextualAnnotationSnippet,
+  snippetForAnnotationInsert,
+} from "@/utils/annotationInsert";
 import {
   defaultOptimizeOptions,
   optimizeSvg3dxContent,
@@ -171,6 +174,7 @@ import {
 } from "@/utils/documentAssets";
 import { applyDocumentEdits, type DocumentOp } from "@/chat/documentEdits";
 import {
+  applyAttrAndTextAtPath,
   applyAttrsToSnippet,
   applyNodeUpdates,
   assignMissingNodeIds,
@@ -180,8 +184,10 @@ import {
   lastChildHandle,
   listDocumentNodes,
   materialView,
+  readNodeTextBody,
   resolveNodeHandle,
   RUNTIME_WARNING_SCOPE,
+  splitAttrAndTextUpdates,
   validateDocument,
   validateNodeAttrs,
 } from "@/chat/documentQuery";
@@ -864,7 +870,7 @@ const AI_TOOL_HINTS = [
   "Handles come from list_nodes or find_node_by_id. Prefer the xml id once the node has one. Index handles such as defs:main.7 expire after an insert, delete, or move of an earlier sibling; a stale index returns handle.stale instead of editing another node.",
   "assign_material writes built-ins as material=\"steel\" and document materials as material=\"url(#id)\". get_material reports fallback. validate_document lists every issue. Its outer ok means the call ran; documentValid means the document passed. repairs is an edit_document ops list and is not applied.",
   "New nodes receive an id. ensure_node_ids fills ids that are still missing. edit_document submits insert, update, delete, move, assign_material, and ensure_ids as one commit: any error writes nothing and one success is one undo. Pass validate_document.repairs to fix every mechanical error in that one undo. Set attrs.id when a later op in the same transaction must refer to a new node.",
-  "get_node_schema returns type, required, insertDefault (editor snippet), whenOmitted (evaluator), and onInvalid. kind=shared or kind=s3dx:transform returns placement attributes. capture_preview returns a JPEG, evaluator runtimeWarnings, and the same documentValid / repairs as validate_document.",
+  "get_node_schema returns type, required, insertDefault (editor snippet), whenOmitted (evaluator), and onInvalid. kind=shared or kind=s3dx:transform returns placement attributes. label and dimension carry a text body; write it with updates.text. capture_preview returns a JPEG, evaluator runtimeWarnings, and the same documentValid / repairs as validate_document.",
   "add_texture creates a document texture (mirror of add_material). list_nodes scope materials includes textures; scope textures is textures only. rename_node_id (or update_node_attrs id) rewrites material/texture/group href refs — do not rename those ids via update_nodes or edit_document.",
   "Sidecar assets: attach_document_asset puts a chat upload (glb/gltf/bin/png/jpg/webp/ktx2) next to the document; list_document_assets lists path+origin. For fn=image textures set href to that path. duplicate_node clones with remapped ids; copy_node/cut_node/paste_node use the Studio node clipboard.",
 ];
@@ -1056,7 +1062,8 @@ onMounted(async () => {
       const attrs = readAttrsAtPath(draftContent.value, path);
       if (!attrs) return editFail(`path not found: ${path}`);
       const kind = nodeKindAtPath(draftContent.value, path);
-      return editOk("attrs", { path, kind, attrs });
+      const text = readNodeTextBody(draftContent.value, path);
+      return editOk("attrs", { path, kind, attrs, ...(text != null ? { text } : {}) });
     },
     updateNodeAttrs: async (path, updates) => {
       if (!file.value) return editFail("no active file");
@@ -1082,6 +1089,7 @@ onMounted(async () => {
           : renamed && resolved.node.kind === "model" && !resolved.handle.includes(".")
             ? `model:${renamed}`
             : resolved.handle;
+      const text = readNodeTextBody(draftContent.value, readPath);
       return editOk("attrs updated", {
         path: readPath,
         ...(resolved.resolvedFromId
@@ -1089,6 +1097,7 @@ onMounted(async () => {
           : {}),
         ...(valid.notes.length ? { notes: valid.notes } : {}),
         attrs: readAttrsAtPath(draftContent.value, readPath),
+        ...(text != null ? { text } : {}),
       });
     },
     addGroup: async () => {
@@ -1162,8 +1171,20 @@ onMounted(async () => {
         );
         if (!valid.ok) return editFail(valid.message);
       }
+      const selectedPath =
+        selected.value && "path" in selected.value ? selected.value.path : null;
       const snippet =
-        opts.kind === "gltf" && href ? gltfSnippet(href) : undefined;
+        opts.kind === "gltf" && href
+          ? gltfSnippet(href)
+          : opts.kind === "label" || opts.kind === "dimension"
+            ? snippetForAnnotationInsert(
+                opts.kind,
+                "group",
+                attrs,
+                draftContent.value,
+                selectedPath
+              ) ?? undefined
+            : undefined;
       const inserted = insertChildIntoGroup(
         draftContent.value,
         parentGroupId,
@@ -1185,16 +1206,23 @@ onMounted(async () => {
           attrs
         );
         if (!valid.ok) return editFail(valid.message);
-        const patched = applyAttrsAtPath(content, handle, valid.updates);
+        const patched = applyAttrAndTextAtPath(content, handle, valid.updates);
         if (!patched) return editFail("failed to apply attrs");
         content = patched;
         notes = valid.notes;
       }
       const id = nodeKindAtPath(content, handle)?.id || inserted.childId || null;
+      const text = readNodeTextBody(content, handle);
       return commitAiContent(
         content,
         "child added",
-        { handle, kind: opts.kind, id, ...(notes.length ? { notes } : {}) },
+        {
+          handle,
+          kind: opts.kind,
+          id,
+          ...(text != null ? { text } : {}),
+          ...(notes.length ? { notes } : {}),
+        },
         parentPath
       );
     },
@@ -1221,12 +1249,21 @@ onMounted(async () => {
         return editFail("gltf insert_at_path requires href");
       }
       const parentKind = nodeKindAtPath(draftContent.value, parentPath)?.kind;
+      const selectedPath =
+        selected.value && "path" in selected.value ? selected.value.path : null;
       let snippet =
         opts.kind === "gltf" && href
           ? gltfSnippet(href)
-          : snippetForPathInsert(opts.kind, parentKind);
+          : snippetForAnnotationInsert(
+              opts.kind,
+              parentKind,
+              attrs,
+              draftContent.value,
+              selectedPath
+            );
       if (!snippet) return editFail(`unknown kind: ${opts.kind}`);
       let notes: string[] = [];
+      let bodyText: string | undefined;
       if (Object.keys(attrs).length) {
         const valid = validateNodeAttrs(
           draftContent.value,
@@ -1235,12 +1272,14 @@ onMounted(async () => {
           attrs
         );
         if (!valid.ok) return editFail(valid.message);
-        snippet = applyAttrsToSnippet(snippet, valid.updates);
+        const split = splitAttrAndTextUpdates(valid.updates);
+        snippet = applyAttrsToSnippet(snippet, split.attrs);
+        bodyText = split.text;
         notes = valid.notes;
       }
       const stamped = ensureSnippetId(snippet, draftContent.value, opts.kind);
       snippet = stamped.snippet;
-      const content = insertXmlAtPath(
+      let content = insertXmlAtPath(
         draftContent.value,
         parentPath,
         `      ${snippet}`
@@ -1248,6 +1287,14 @@ onMounted(async () => {
       if (!content) return editFail("insert failed");
       const handle = lastChildHandle(content, parentPath);
       if (!handle) return editFail("insert failed");
+      if (bodyText !== undefined) {
+        const withBody = applyAttrAndTextAtPath(content, handle, {
+          __textBody: bodyText,
+        });
+        if (!withBody) return editFail("failed to write body text");
+        content = withBody;
+      }
+      const text = readNodeTextBody(content, handle);
       return commitAiContent(
         content,
         "inserted",
@@ -1255,6 +1302,7 @@ onMounted(async () => {
           handle,
           kind: opts.kind,
           id: nodeKindAtPath(content, handle)?.id || null,
+          ...(text != null ? { text } : {}),
           ...(notes.length ? { notes } : {}),
         },
         parentPath
@@ -1555,7 +1603,10 @@ onMounted(async () => {
     },
     editDocument: async (ops: DocumentOp[]) => {
       if (!file.value) return editFail("no active file");
-      const result = applyDocumentEdits(draftContent.value, ops);
+      const result = applyDocumentEdits(draftContent.value, ops, {
+        selectedPath:
+          selected.value && "path" in selected.value ? selected.value.path : null,
+      });
       if (!result.ok) {
         return editFail(result.message, {
           code: result.code,
